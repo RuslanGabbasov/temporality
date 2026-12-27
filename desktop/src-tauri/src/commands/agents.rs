@@ -16,8 +16,8 @@ use chrono::Duration;
 use serde_json::json;
 
 use protocol::api::{
-    ArtifactReviewCommand, CancelTurnResult, RunOpResult, SendMessageCommand, StartRunCommand,
-    StartedRun, UpdateArtifactCommand,
+    ArtifactReviewCommand, CancelTurnResult, DeleteDialogResult, RunOpResult, SendMessageCommand,
+    StartRunCommand, StartedRun, UpdateArtifactCommand,
 };
 use protocol::entities::agent::{AgentActivity, AgentRun, AgentRunActivity, AgentRunDetail, DialogMessage};
 #[cfg(test)]
@@ -567,6 +567,22 @@ pub async fn delete_artifact_annotation(
 ) -> Result<(), String> {
     let api = server::api(&state).ok_or("server connection is required for annotations")?;
     api.delete_artifact_annotation(&artifact_id, &annotation_id).await.map_err(|error| {
+        if error.is_recoverable() {
+            server::mark_unavailable(&state, &error);
+        }
+        error.to_string()
+    })
+}
+
+#[tauri::command]
+pub async fn delete_dialog(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> Result<DeleteDialogResult, String> {
+    // §3.2 редизайна UX: разговор удаляется, ран/делегирование архивируются —
+    // список диалогов уменьшает сервер (DELETE /v1/desktop/agent-dialogs/{id}).
+    let api = server::api(&state).ok_or("server connection is required for dialogs")?;
+    api.delete_dialog(&thread_id).await.map_err(|error| {
         if error.is_recoverable() {
             server::mark_unavailable(&state, &error);
         }

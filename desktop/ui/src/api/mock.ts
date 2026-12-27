@@ -876,6 +876,12 @@ export class MockDesktopClient implements DesktopClient {
       case "cancel_agent_task":
         // Демо-режим: генерация визуальная — остановка всегда успешна.
         return true as T;
+      case "delete_dialog": {
+        // Демо-режим: поток диалога исчезает из списка задач агента.
+        const taskId = String(args.thread_id ?? args.threadId ?? args.agent_task_id ?? args.agentTaskId ?? "");
+        this.agentTasks = this.agentTasks.filter((task) => task.id !== taskId);
+        return { deleted: true, archived: false } as T;
+      }
       // --- Операции жизненного цикла Run (§5.2, C-04/R-04..R-06) -----------
       case "add_run_instruction": {
         const runId = String(args.run_id ?? args.runId ?? "");

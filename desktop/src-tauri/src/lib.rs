@@ -116,6 +116,7 @@ pub fn run() {
             commands::agents::list_agent_tasks,
             commands::agents::list_dialog,
             commands::agents::send_message,
+            commands::agents::delete_dialog,
             commands::agents::cancel_agent_task,
             // операции жизненного цикла Run (§5.2 контракта паритета):
             // сообщение / инструкция Run / новый Run / продолжение /
