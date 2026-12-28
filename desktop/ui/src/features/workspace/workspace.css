@@ -34,18 +34,9 @@
   border-right: 1px solid var(--color-border);
 }
 
-.rail__brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px 14px;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
+/* Поиск — первый элемент рейки: верхний угол отдан работе, а не вывеске. */
 .rail__search {
-  padding: 0 4px 10px;
+  padding: 4px 4px 10px;
 }
 
 .rail__search input {

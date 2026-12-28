@@ -102,8 +102,9 @@ export function SessionRail({
 
   return (
     <nav className="rail" aria-label={t("rail.label")}>
-      <div className="rail__brand">Temporality</div>
-
+      {/* Названия приложения здесь нет намеренно: его несут заголовок окна и
+          док, а пустая строка «Temporality» в углу не сообщает ничего и
+          отнимает место у работы (§2.3 не усложнять ради демонстрации). */}
       <div className="rail__search">
         <Input
           value={query}
