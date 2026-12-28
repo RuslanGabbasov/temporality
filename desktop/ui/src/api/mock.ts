@@ -2096,11 +2096,6 @@ export class MockDesktopClient implements DesktopClient {
         if (updated === undefined) throw new Error(`сессия не найдена: ${id}`);
         return updated as T;
       }
-      case "delete_work_session": {
-        const id = String(args.id ?? "");
-        this.workSessions = this.workSessions.filter((session) => session.id !== id);
-        return undefined as T;
-      }
       case "add_work_session_link": {
         const id = String(args.id ?? "");
         const kind = String(args.kind ?? "") as SessionLinkKind;

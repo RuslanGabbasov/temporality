@@ -47,6 +47,13 @@
   --color-action-hover: #21564f;
   --color-action-fg: #f7f5f0;
 
+  /* Опасное действие заливкой. Семантический --color-danger (#b96b61,
+     DESIGN.md §4) оставлен точкам, подписям и мягким плашкам. На заливке он
+     не читается ни светлым (3.6:1), ни темным (4.3:1) текстом, поэтому у
+     заливки свой цвет — глубже, с контрастом ≥4.5:1 к светлому тексту. */
+  --color-danger-fill: #9c4f46;
+  --color-danger-fill-fg: #f7f5f0;
+
   /* Янтарный несёт событие: внимание, переходы, важные изменения */
   --color-amber: #e09b5a;
   --color-amber-soft: #f6e7d5;
@@ -103,6 +110,14 @@
   --shadow-sm: 0 1px 2px rgba(15, 31, 29, 0.08);
   --shadow-md: 0 4px 12px rgba(15, 31, 29, 0.12);
   --shadow-lg: 0 12px 32px rgba(15, 31, 29, 0.18);
+
+  /* Движение и слои. Объявлены здесь, а не только использовались:
+     необъявленная переменная делает `z-index` равным auto, и модальное окно
+     оказывалось под выпадающими панелями. */
+  --transition-fast: 120ms ease;
+  --z-dropdown: 30;
+  --z-modal: 100;
+  --z-tooltip: 120;
 }
 
 /* Явный выбор темы: атрибут data-theme на <html> (design/theme.ts). */
@@ -128,6 +143,8 @@
   --color-action: #2a6b63;
   --color-action-hover: #21564f;
   --color-action-fg: #f7f5f0;
+  --color-danger-fill: #9c4f46;
+  --color-danger-fill-fg: #f7f5f0;
 
   --color-success-soft: #e4ebe8;
   --color-warning-soft: #f6e7d5;
@@ -162,6 +179,9 @@
     --color-action: #e09b5a;
     --color-action-hover: #c8843f;
     --color-action-fg: #0f1f1d;
+    /* Опасное действие: светло-кирпичная заливка, тёмный текст (6.2:1). */
+    --color-danger-fill: #cf8a80;
+    --color-danger-fill-fg: #0f1f1d;
 
     --color-success: #7faa9c;
     --color-success-soft: #21332e;
@@ -201,6 +221,8 @@
   --color-action: #e09b5a;
   --color-action-hover: #c8843f;
   --color-action-fg: #0f1f1d;
+  --color-danger-fill: #cf8a80;
+  --color-danger-fill-fg: #0f1f1d;
 
   --color-success: #7faa9c;
   --color-success-soft: #21332e;

@@ -6,12 +6,14 @@ import { ru } from "./ru";
 import { en } from "./en";
 import {
   I18nProvider,
+  adoptLocale,
   detectLocale,
   getLocale,
   getStoredLanguage,
   resolveLocale,
   setLocale,
   storeLanguage,
+  storedLanguageRaw,
   subscribeLocale,
   t,
   translate,
@@ -112,5 +114,36 @@ describe("locale switching", () => {
     expect(html).toContain("Загрузка");
     setLocale("en");
     expect(renderToString(createElement(I18nProvider, null, createElement(probe)))).toContain("Loading");
+  });
+
+  it("явный setLocale сохраняется как выбор, а adoptLocale — нет", () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => void data.set(key, value),
+      removeItem: (key: string) => void data.delete(key),
+    });
+    setLocale("ru");
+    expect(getStoredLanguage()).toBe("ru");
+
+    data.clear();
+    adoptLocale("ru");
+    expect(getLocale()).toBe("ru");
+    expect(storedLanguageRaw(), "выведенный язык не записывается как выбор").toBeNull();
+  });
+
+  it("недоступное хранилище не мешает переключить язык", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+      removeItem: () => undefined,
+    });
+    expect(() => setLocale("ru")).not.toThrow();
+    expect(getLocale()).toBe("ru");
+    expect(storedLanguageRaw()).toBeNull();
   });
 });

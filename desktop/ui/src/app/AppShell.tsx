@@ -26,11 +26,11 @@ import { useAttentionCount } from "../features/attention/store";
 import { SessionWorkspace } from "../features/workspace/SessionWorkspace";
 import { SettingsPanel } from "../features/settings/SettingsPanel";
 import { EmptyWorkspace } from "../features/workspace/EmptyWorkspace";
-import { createWorkSession, listWorkSessions } from "../features/session/api";
+import { createWorkSession, deleteWorkSession, listWorkSessions } from "../features/session/api";
 import { suggestSessionTitle } from "../features/session/sessionsModel";
 import { onSessionJump } from "../features/session/navigation";
-import { sessionWorkingFolder } from "../features/workspace/model";
-import { attachCheckout } from "../features/workspace/model";
+import { attachCheckout, forgetSessionLocally, sessionDialogIds, sessionWorkingFolder } from "../features/workspace/model";
+import { DeleteSessionDialog } from "../features/workspace/DeleteSessionDialog";
 import { useHomeDir } from "../features/environment/repos/api";
 
 export function AppShell() {
@@ -44,6 +44,11 @@ export function AppShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  // Удаление сессии спрашивает подтверждение: действие необратимо и общее для
+  // всей команды (§5.1 ТЗ).
+  const [deleting, setDeleting] = useState<WorkSession | undefined>();
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | undefined>();
 
   const connection = useConnectionStatus();
   const attentionCount = useAttentionCount();
@@ -145,6 +150,49 @@ export function AppShell() {
     [reloadSessions, openSession],
   );
 
+  const askDelete = useCallback((session: WorkSession) => {
+    setDeleteError(undefined);
+    setDeleting(session);
+  }, []);
+
+  const confirmDelete = useCallback(async () => {
+    if (deleting === undefined || deleteBusy) return;
+    setDeleteBusy(true);
+    try {
+      await deleteWorkSession(deleting.id);
+      // Локальное состояние удалённой сессии забывается: новая сессия не
+      // должна унаследовать чужие каталоги и вкладки.
+      forgetSessionLocally(deleting.id);
+      const rest = await reloadSessions();
+      if (activeSessionId === deleting.id) {
+        const next = pickMostRecent(rest);
+        setActiveSessionId(next?.id);
+      }
+      setDeleting(undefined);
+      setDeleteError(undefined);
+    } catch (err) {
+      // Диалог остаётся открытым: причина должна быть там, где действие, а не
+      // на баннере под затемнением модального окна. Если сессии на сервере уже
+      // нет (удаление прошло, но ответ потерялся) — закрываем и освобождаем
+      // рабочее место; нет и списка — оставляем диалог с ошибкой.
+      setDeleteError(err instanceof Error ? err.message : String(err));
+      let rest: WorkSession[] | undefined;
+      try {
+        rest = await listWorkSessions({ archived: false });
+      } catch {
+        rest = undefined;
+      }
+      if (rest !== undefined && !rest.some((session) => session.id === deleting.id)) {
+        setSessions(rest);
+        setActiveSessionId((current) => (current === deleting.id ? pickMostRecent(rest)?.id : current));
+        setDeleting(undefined);
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setDeleteBusy(false);
+    }
+  }, [deleting, deleteBusy, reloadSessions, activeSessionId]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // ⌘1 / ⌘2 — две области приложения: работа и внимание.
@@ -194,6 +242,7 @@ export function AppShell() {
         connection={connection.view}
         creating={creating}
         onOpenSession={openSession}
+        onDeleteSession={askDelete}
         onCreateSession={(title) => void createSession(title)}
         onOpenAttention={() => setAttentionOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -214,12 +263,23 @@ export function AppShell() {
             projects={projects}
             home={home}
             onSessionChanged={() => void reloadSessions()}
+            onDelete={askDelete}
           />
         ) : (
           <EmptyWorkspace creating={creating} onCreate={() => void createSession()} />
         )}
       </main>
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
+      {deleting !== undefined && (
+        <DeleteSessionDialog
+          session={deleting}
+          dialogCount={sessionDialogIds(deleting).length}
+          busy={deleteBusy}
+          error={deleteError}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setDeleting(undefined)}
+        />
+      )}
     </div>
   );
 }

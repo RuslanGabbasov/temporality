@@ -89,6 +89,22 @@ describe("css рабочего места", () => {
     expect(unprotected, "точка без запрета сжатия превратится в овал").toEqual([]);
   });
 
+  it("каждая переменная цвета объявлена: var(--нет-такого) молча обнуляет свойство", () => {
+    const declared = new Set<string>();
+    for (const content of cssFiles.values()) {
+      for (const match of content.matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)) declared.add(match[1]);
+    }
+    const unknown: string[] = [];
+    for (const [file, content] of cssFiles) {
+      for (const match of content.matchAll(/var\((--[a-z0-9-]+)\s*(,)?/g)) {
+        // Запасное значение делает неизвестную переменную безобидной.
+        if (match[2] !== undefined || declared.has(match[1])) continue;
+        unknown.push(`${file}: ${match[1]}`);
+      }
+    }
+    expect([...new Set(unknown)], "цвета мимо палитры").toEqual([]);
+  });
+
   it("узкое окно скрывает второстепенное, а не сжимает всё", () => {
     const workspace = cssFiles.get("features/workspace/workspace.css") ?? "";
     expect(workspace, "брейкпоинт узкого окна объявлен").toContain("@media (max-width: 1180px)");

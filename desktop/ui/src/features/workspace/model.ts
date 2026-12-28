@@ -185,3 +185,24 @@ export function sessionTaskIds(session: WorkSession): string[] {
 export function folderMention(path: string): string {
   return `@folder:${path} `;
 }
+
+/**
+ * Забыть всё, что эта машина помнила об удалённой сессии.
+ *
+ * Удаление — общее действие на сервере, а локальное состояние принадлежит
+ * человеку: привязанные каталоги, выбранная вкладка и диалог. Оставить их
+ * значило бы, что новая сессия с тем же id унаследует чужое рабочее место.
+ */
+export function forgetSessionLocally(sessionId: string): void {
+  try {
+    const environments = loadEnvironments();
+    delete environments[sessionId];
+    writeJson(ENVIRONMENT_KEY, environments);
+
+    const states = loadWorkspaceStates();
+    delete states[sessionId];
+    writeJson(WORKSPACE_KEY, states);
+  } catch {
+    // Недоступное хранилище не мешает удалению: сессии уже нет на сервере.
+  }
+}

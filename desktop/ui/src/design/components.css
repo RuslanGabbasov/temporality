@@ -21,6 +21,16 @@
   cursor: default;
 }
 
+/* Недоступное опасное действие видно, но неактивно: нейтральная поверхность
+   и приглушённый, ещё читаемый текст. Полупрозрачная заливка давала
+   контраст 1.4:1, а мягкая красная плашка — 3.1:1 в светлой теме. */
+.btn--danger:disabled {
+  opacity: 1;
+  background: var(--color-surface-2);
+  border-color: var(--color-border);
+  color: var(--color-text-muted);
+}
+
 .btn--sm {
   padding: 3px var(--space-2);
   font-size: var(--text-sm);
@@ -67,8 +77,12 @@
 }
 
 .btn--danger {
-  background: var(--color-danger);
-  color: var(--color-on-accent);
+  background: var(--color-danger-fill);
+  color: var(--color-danger-fill-fg);
+}
+
+.btn--danger:hover:not(:disabled) {
+  filter: brightness(0.94);
 }
 
 .btn-icon {

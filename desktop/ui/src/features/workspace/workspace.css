@@ -112,14 +112,6 @@
   background: var(--color-surface-2);
 }
 
-.rail__session--active {
-  background: var(--color-accent-soft);
-}
-
-.rail__session--muted {
-  opacity: 0.72;
-}
-
 .rail__session-body {
   display: flex;
   flex-direction: column;
@@ -1561,4 +1553,149 @@
 .envmenu__note {
   margin: 0;
   font-size: 11.5px;
+}
+
+/* --- Удаление сессии ------------------------------------------------------ */
+
+/* Строка сессии и действие удаления: кнопка появляется по наведению, чтобы не
+   шуметь в списке, но остаётся доступной с клавиатуры. Фон активной сессии
+   живёт на строке, а не на кнопке открытия, иначе удаление выглядело бы
+   вставленным в подсвеченный прямоугольник. */
+.rail__session-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 10px;
+}
+
+.rail__session-row--active {
+  background: var(--color-accent-soft);
+}
+
+.rail__session-row--muted {
+  opacity: 0.72;
+}
+
+.rail__session-row .rail__session {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Наведение подсвечивает неактивную строку целиком, а активная остаётся
+   акцентной: фон строки не мигает при переходе к кнопке удаления. */
+.rail__session-row--active .rail__session:hover {
+  background: none;
+}
+
+.rail__session-delete {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 5px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.rail__session-row:hover .rail__session-delete,
+.rail__session-delete:focus-visible {
+  opacity: 1;
+}
+
+.rail__session-delete:hover {
+  background: var(--color-surface);
+  color: var(--color-danger);
+}
+
+.del-session {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.del-session__lead {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text);
+}
+
+.del-session__list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.del-session__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+.del-session__input {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.del-session__input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.del-session__error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-size: 13px;
+}
+
+.del-session__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Удаление сессии из её же рабочего пространства: человек ищёт это действие и
+   внутри работы, а не только в списке. */
+.ws__delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ws__delete:hover {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
 }

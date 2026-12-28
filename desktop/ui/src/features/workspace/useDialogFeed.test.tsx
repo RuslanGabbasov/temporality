@@ -10,7 +10,7 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DialogMessage, ServerMessage } from "../../api/types";
 import { MockDesktopClient } from "../../api/mock";

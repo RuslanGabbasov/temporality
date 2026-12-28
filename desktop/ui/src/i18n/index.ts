@@ -34,25 +34,32 @@ export function resolveLocale(setting: LanguageSetting): Locale {
   return setting === "system" ? detectLocale() : setting;
 }
 
-export function getStoredLanguage(): LanguageSetting {
-  const value = (globalThis as { localStorage?: Storage }).localStorage?.getItem(LOCALE_STORAGE_KEY);
-  return value === "ru" || value === "en" || value === "system" ? value : "system";
+export function isLanguageSetting(value: unknown): value is LanguageSetting {
+  return value === "system" || value === "ru" || value === "en";
 }
 
-/** Сырое значение ключа языка (null — выбора не было): для resolveUiPreferences
- *  различает «пользователь выбрал system» и «ключа нет вообще». */
+export function getStoredLanguage(): LanguageSetting {
+  const value = storedLanguageRaw();
+  return isLanguageSetting(value) ? value : "system";
+}
+
+export function storeLanguage(setting: LanguageSetting): void {
+  try {
+    // «system» сохраняется как явный выбор (не снятие ключа): без этого
+    // осознанное «следовать системе» неотличимо от отсутствия выбора.
+    (globalThis as { localStorage?: Storage }).localStorage?.setItem(LOCALE_STORAGE_KEY, setting);
+  } catch {
+    // Хранилище недоступно (приватный режим) — язык применяется без сохранения.
+  }
+}
+
+/** Сырое значение ключа языка (null — выбора не было): для resolveUiPreferences. */
 export function storedLanguageRaw(): string | null {
   try {
     return (globalThis as { localStorage?: Storage }).localStorage?.getItem(LOCALE_STORAGE_KEY) ?? null;
   } catch {
     return null;
   }
-}
-
-export function storeLanguage(setting: LanguageSetting): void {
-  // «system» сохраняется как явный выбор (не снятие ключа): без этого
-  // осознанное «следовать системе» неотличимо от отсутствия выбора.
-  (globalThis as { localStorage?: Storage }).localStorage?.setItem(LOCALE_STORAGE_KEY, setting);
 }
 
 let current: Locale = resolveLocale(getStoredLanguage());
@@ -67,7 +74,24 @@ export function getLocaleTag(): string {
   return LOCALE_TAGS[current];
 }
 
+/**
+ * Переключение языка — выбор человека: он сохраняется на этой машине и
+ * переживает перезапуск. Без сохранения запуск оболочки заново выводил язык
+ * из настроек и системы, и выбранный в этом сеансе русский сбрасывался.
+ */
 export function setLocale(locale: Locale): void {
+  storeLanguage(locale);
+  if (current === locale) return;
+  current = locale;
+  for (const listener of listeners) listener(locale);
+}
+
+/**
+ * Язык, выведенный из настроек приложения или системы, а не выбранный
+ * человеком: применяется, но не записывается как его выбор — иначе первая же
+ * загрузка превратила бы «следовать системе» в закреплённый язык.
+ */
+export function adoptLocale(locale: Locale): void {
   if (current === locale) return;
   current = locale;
   for (const listener of listeners) listener(locale);

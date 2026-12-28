@@ -29,6 +29,8 @@ export interface SessionRailProps {
   creating: boolean;
   onOpenSession: (sessionId: string) => void;
   onCreateSession: (title?: string) => void;
+  /** Удалить сессию: спрашиваем подтверждение, действие необратимо. */
+  onDeleteSession: (session: WorkSession) => void;
   onOpenAttention: () => void;
   onOpenSettings: () => void;
 }
@@ -52,6 +54,7 @@ export function SessionRail({
   creating,
   onOpenSession,
   onCreateSession,
+  onDeleteSession,
   onOpenAttention,
   onOpenSettings,
 }: SessionRailProps) {
@@ -79,25 +82,43 @@ export function SessionRail({
   }, [visible, activeSessionId]);
 
   const renderSession = (session: WorkSession, muted: boolean) => (
-    <button
+    // Строка сессии — не одна кнопка: внутри ещё действие удаления, а вложенные
+    // кнопки в разметке недопустимы.
+    <div
       key={session.id}
-      type="button"
       className={cx(
-        "rail__session",
-        session.id === activeSessionId && "rail__session--active",
-        muted && "rail__session--muted",
+        "rail__session-row",
+        session.id === activeSessionId && "rail__session-row--active",
+        muted && "rail__session-row--muted",
       )}
-      aria-current={session.id === activeSessionId ? "true" : undefined}
-      onClick={() => onOpenSession(session.id)}
     >
-      <span className={cx("rail__dot", session.id === activeSessionId && "rail__dot--live")} aria-hidden="true" />
-      <span className="rail__session-body">
-        <span className="rail__session-title">{session.title}</span>
-        {(session.description ?? "") !== "" && (
-          <span className="rail__session-subject">{session.description}</span>
-        )}
-      </span>
-    </button>
+      <button
+        type="button"
+        className="rail__session"
+        aria-current={session.id === activeSessionId ? "true" : undefined}
+        onClick={() => onOpenSession(session.id)}
+      >
+        <span className={cx("rail__dot", session.id === activeSessionId && "rail__dot--live")} aria-hidden="true" />
+        <span className="rail__session-body">
+          <span className="rail__session-title">{session.title}</span>
+          {(session.description ?? "") !== "" && (
+            <span className="rail__session-subject">{session.description}</span>
+          )}
+        </span>
+      </button>
+      <button
+        type="button"
+        className="rail__session-delete"
+        title={t("session.delete")}
+        aria-label={t("session.deleteNamed", { name: session.title })}
+        onClick={(event) => {
+          event.stopPropagation();
+          onDeleteSession(session);
+        }}
+      >
+        ✕
+      </button>
+    </div>
   );
 
   return (

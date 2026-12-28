@@ -13,11 +13,12 @@
  */
 
 import { getDesktopClient } from "../api/client";
-import { applyTheme, isThemeSetting, storedThemeRaw, type ThemeSetting } from "../design";
+import { applyTheme, isThemeSetting, storeTheme, storedThemeRaw, type ThemeSetting } from "../design";
 import {
+  adoptLocale,
+  isLanguageSetting,
   resolveLocale,
   setLocale,
-  storeLanguage,
   storedLanguageRaw,
   type LanguageSetting,
 } from "../i18n";
@@ -26,10 +27,6 @@ import {
 export interface UiPreferenceHints {
   theme?: string;
   language?: string;
-}
-
-function isLanguageSetting(value: unknown): value is LanguageSetting {
-  return value === "system" || value === "ru" || value === "en";
 }
 
 /** Чистое разрешение предпочтений — тестируется без DOM. */
@@ -52,13 +49,15 @@ export function resolveUiPreferences(
 
 /** Применяет тему и локаль (DOM + локализация нативной оболочки). */
 export function applyUiPreferences(settings?: UiPreferenceHints | null): void {
-  const resolved = resolveUiPreferences(
-    { theme: storedThemeRaw(), language: storedLanguageRaw() },
-    settings,
-  );
+  const stored = { theme: storedThemeRaw(), language: storedLanguageRaw() };
+  const resolved = resolveUiPreferences(stored, settings);
   applyTheme(resolved.theme);
-  storeLanguage(resolved.language);
-  setLocale(resolveLocale(resolved.language));
+  // Выведенное из настроек или системы значение применяется, но не записывается
+  // как выбор человека: ключ хранилища остаётся прежним (или отсутствует), и
+  // при следующем запуске клиент по-прежнему следует настройкам.
+  if (!isThemeSetting(stored.theme)) storeTheme(resolved.theme);
+  if (isLanguageSetting(stored.language)) setLocale(resolveLocale(resolved.language));
+  else adoptLocale(resolveLocale(resolved.language));
   // Меню трея живёт в нативном слое — его язык следует за интерфейсом.
   void getDesktopClient()
     .invoke("set_ui_locale", { locale: resolveLocale(resolved.language) })

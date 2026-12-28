@@ -51,6 +51,8 @@ export interface SessionWorkspaceProps {
   projects: Project[];
   home?: string;
   onSessionChanged: () => void;
+  /** Удалить эту сессию — спрашивает подтверждение. */
+  onDelete?: (session: WorkSession) => void;
 }
 
 const TABS: WorkspaceTab[] = ["dialog", "changes", "terminals"];
@@ -60,6 +62,7 @@ export function SessionWorkspace({
   projects,
   home,
   onSessionChanged,
+  onDelete,
 }: SessionWorkspaceProps) {
   const { t } = useLocale();
   const [state, setState] = useState(() => loadWorkspaceState(session.id));
@@ -306,6 +309,17 @@ export function SessionWorkspace({
                 <span className="ws__live-dot" aria-hidden="true" />
                 {workingAgents === 1 ? t("ws.agentWorkingOne") : t("ws.agentsWorking", { count: workingAgents })}
               </span>
+            )}
+            {onDelete !== undefined && (
+              <button
+                type="button"
+                className="ws__delete"
+                title={t("session.delete")}
+                aria-label={t("session.deleteNamed", { name: session.title })}
+                onClick={() => onDelete(session)}
+              >
+                <span aria-hidden="true">🗑</span>
+              </button>
             )}
             <EnvironmentMenu
               sessionId={session.id}
