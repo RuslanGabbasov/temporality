@@ -169,4 +169,80 @@ describe("очередь внимания (§5.3)", () => {
     await seed([{ ...question, resolved: true }]);
     expect(text()).not.toContain("Какую ветку использовать");
   });
+
+  // §5.3: «Из любого элемента очереди должно быть возможно вернуться
+  // непосредственно к месту возникновения события». Артефакт и задача были
+  // строками, с которыми нельзя было ничего сделать.
+  describe("артефакты и задачи открываются из очереди", () => {
+    const artifactItem: WaitingItem = {
+      id: "artifact:art-1",
+      kind: "artifact_review",
+      title: "Согласование: Сводка встречи по бюджету",
+      created_at: "2026-12-27T11:00:00Z",
+      critical: false,
+      resolved: false,
+      link: { artifact_id: "art-1" },
+    };
+
+    const taskItem: WaitingItem = {
+      id: "task:task-1",
+      kind: "obligation",
+      title: "Review Q4 planning draft",
+      detail: "Требует внимания: скоро срок или нет движения",
+      created_at: "2026-12-27T09:00:00Z",
+      deadline: "2026-12-27T18:00:00Z",
+      critical: false,
+      resolved: false,
+      link: { task_id: "task-1" },
+    };
+
+    it("артефакт на согласование можно открыть и решить", async () => {
+      await render();
+      await seed([artifactItem]);
+      expect(buttons("Показать артефакт").length).toBe(1);
+      expect(buttons("Согласовать").length).toBe(1);
+      expect(buttons("Отклонить").length).toBe(1);
+      expect(buttons("На доработку").length).toBe(1);
+
+      await act(async () => {
+        buttons("Показать артефакт")[0]!.click();
+      });
+      await settle();
+      // Содержимое артефакта видно в самой очереди: согласуют то, что видят.
+      const card = container.querySelector(".attention__artifact");
+      expect(card, "артефакт раскрывается").not.toBeNull();
+      expect(card?.textContent).toContain("Сводка");
+    });
+
+    it("задача открывается: состояние, срок и проект", async () => {
+      await render();
+      await seed([taskItem]);
+      expect(buttons("Показать задачу").length).toBe(1);
+      expect(buttons("Выполнено").length).toBe(1);
+
+      await act(async () => {
+        buttons("Показать задачу")[0]!.click();
+      });
+      await settle();
+      const card = container.querySelector(".attention__task");
+      expect(card, "задача раскрывается").not.toBeNull();
+      expect(card?.textContent).toContain("Состояние");
+      expect(card?.textContent).toContain("Проект");
+    });
+
+    it("из задачи есть переход в сессию, если она там лежит", async () => {
+      await render();
+      await seed([taskItem]);
+      await act(async () => {
+        buttons("Показать задачу")[0]!.click();
+      });
+      await settle();
+      const jump = container.querySelector(".attention__task-session");
+      expect(jump, "задача этой сессии даёт переход в неё").not.toBeNull();
+      await act(async () => {
+        (jump as HTMLElement).click();
+      });
+      expect(openedSessions.length, "переход в сессию состоялся").toBe(1);
+    });
+  });
 });

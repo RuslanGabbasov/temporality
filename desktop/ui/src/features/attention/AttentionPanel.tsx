@@ -21,6 +21,8 @@ import { classifyWaitingItem, sortByEventClass, type AgentEventClass } from "./e
 import type { WaitingItem } from "./aggregate";
 import { requestSessionJump } from "../session/navigation";
 import { AttentionCard } from "./AttentionCard";
+import { ArtifactReviewCard } from "./ArtifactReviewCard";
+import { AttentionTaskCard } from "./AttentionTaskCard";
 import { useAttentionState, waitingStore } from "./store";
 import "./attention.css";
 
@@ -72,8 +74,18 @@ export function AttentionPanel({ onClose, onOpenSession }: AttentionPanelProps) 
     onOpenSession(sessionId);
   };
 
+  const toggle = (id: string): void => {
+    setExpandedId((prev) => (prev === id ? undefined : id));
+  };
+
   const decide = (item: WaitingItem, kind: HITLDecisionKind): void => {
     void waitingStore.decide(item, kind, {}, "user");
+  };
+
+  // Артефакт и задача решаются тем же стором, что и запрос к человеку:
+  // второй механизм согласования завёл бы два разных состояния одного и того же.
+  const review = (item: WaitingItem, action: HITLDecisionKind): void => {
+    void waitingStore.decide(item, action, {}, "user");
   };
 
   return (
@@ -135,6 +147,38 @@ export function AttentionPanel({ onClose, onOpenSession }: AttentionPanelProps) 
                       </Button>
                     </>
                   )}
+
+                  {/* Артефакт на согласование: посмотреть и решить, не уходя из
+                      очереди. Отдельного раздела артефактов больше нет. */}
+                  {item.kind === "artifact_review" && (
+                    <>
+                      <Button size="sm" variant="secondary" onClick={() => toggle(item.id)}>
+                        {expanded ? t("attention.hideArtifact") : t("attention.showArtifact")}
+                      </Button>
+                      <Button size="sm" variant="primary" onClick={() => review(item, "approve")}>
+                        {t("attention.approve")}
+                      </Button>
+                      <Button size="sm" variant="danger" onClick={() => review(item, "reject")}>
+                        {t("attention.reject")}
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => review(item, "request_changes")}>
+                        {t("attention.requestChanges")}
+                      </Button>
+                    </>
+                  )}
+
+                  {/* Задача: посмотреть и закрыть, не разыскивая её по доскам. */}
+                  {item.kind === "obligation" && (
+                    <>
+                      <Button size="sm" variant="secondary" onClick={() => toggle(item.id)}>
+                        {expanded ? t("attention.hideTask") : t("attention.showTask")}
+                      </Button>
+                      <Button size="sm" variant="primary" onClick={() => review(item, "approve")}>
+                        {t("attention.completeTask")}
+                      </Button>
+                    </>
+                  )}
+
                   {item.request?.session_id !== undefined && (
                     <Button size="sm" variant="ghost" onClick={() => openOrigin(item)}>
                       {t("attention.openOrigin")}
@@ -143,6 +187,10 @@ export function AttentionPanel({ onClose, onOpenSession }: AttentionPanelProps) 
                 </div>
                 {expanded && item.request !== undefined && (
                   <AttentionCard item={item} onDecide={(kind) => decide(item, kind)} />
+                )}
+                {expanded && item.kind === "artifact_review" && <ArtifactReviewCard item={item} />}
+                {expanded && item.kind === "obligation" && (
+                  <AttentionTaskCard item={item} onOpenSession={onOpenSession} />
                 )}
               </li>
             );
