@@ -119,4 +119,36 @@ describe("терминал рабочего места (§8.4)", () => {
     expect(text()).toContain("Выберите каталог");
     expect(buttons("Новый терминал").length).toBe(0);
   });
+
+  // «неверный рабочий каталог: ~/Projects/workspace» — именно это человек
+  // видел на вкладке «Терминалы». Путь пишется так, как его пишет человек, и
+  // терминал обязан раскрыть его так же, как оболочка.
+  it("раскрывает ~ в рабочем каталоге, а не отвечает «неверный рабочий каталог»", async () => {
+    await render("wsess-sync", "~/Projects/workspace");
+    await act(async () => {
+      buttons("Новый терминал")[0]!.click();
+    });
+    await settle();
+
+    expect(text()).not.toContain("неверный рабочий каталог");
+    expect(text()).not.toContain("папка не найдена");
+    expect(container.querySelector(".term__input"), "терминал открылся").not.toBeNull();
+
+    // Каталог, в котором на самом деле открылась оболочка, — раскрытый:
+    // человек должен видеть фактическое состояние, а не свои тильду.
+    const opened = await client.invoke<{ cwd: string }[]>("terminal_list", { session_id: "wsess-sync" });
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.cwd).toBe("/Users/dev/Projects/workspace");
+  });
+
+  it("отсутствующий каталог называет и введённый путь, и место, где искали", async () => {
+    await render("wsess-sync", "~/Projects/missing-place");
+    await act(async () => {
+      buttons("Новый терминал")[0]!.click();
+    });
+    await settle();
+
+    expect(text()).toContain("~/Projects/missing-place");
+    expect(text()).toContain("/Users/dev/Projects/missing-place");
+  });
 });

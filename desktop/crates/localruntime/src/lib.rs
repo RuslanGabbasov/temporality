@@ -14,11 +14,13 @@ pub mod executor;
 pub mod inspect;
 pub mod monitor;
 pub mod node;
+pub mod paths;
 pub mod policy;
 pub mod session;
 pub mod terminal;
 pub mod tool_request;
 
+pub use paths::{expand_user_path, home_dir};
 pub use policy::LocalPolicy;
 pub use session::{LocalRuntimeService, RunError, SessionRecord};
 pub use terminal::{TerminalInfo, TerminalRegistry};

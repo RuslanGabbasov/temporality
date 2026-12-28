@@ -68,6 +68,23 @@ function today(h: number, m = 0, dayOffset = 0): string {
   return d.toISOString();
 }
 
+/** Домашний каталог выдуманной машины мока — тот же, что отдаёт get_home_dir. */
+const MOCK_HOME = "/Users/dev";
+
+/**
+ * Путь, как его пишет человек, — в путь файловой системы: `~` и `$HOME`
+ * раскрываются так же, как в оболочке. Повторяет localruntime::paths в
+ * настоящем клиенте, чтобы dev-режим не расходился с приложением.
+ */
+function expandMockHome(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === "~" || trimmed === "$HOME") return MOCK_HOME;
+  for (const prefix of ["~/", "$HOME/"]) {
+    if (trimmed.startsWith(prefix)) return `${MOCK_HOME}/${trimmed.slice(prefix.length)}`;
+  }
+  return trimmed;
+}
+
 export class MockDesktopClient implements DesktopClient {
   private handlers = new Set<EventHandler>();
   private snapshotHandlers = new Set<() => void>();
@@ -2348,8 +2365,16 @@ export class MockDesktopClient implements DesktopClient {
       }
       case "terminal_open": {
         const sessionId = String(args.session_id ?? "");
-        const cwd = String(args.path ?? "");
-        if (cwd === "" || cwd.includes("missing")) throw new Error(`папка не найдена: ${cwd}`);
+        const typed = String(args.path ?? "");
+        if (typed === "") throw new Error("рабочий каталог не указан");
+        // Настоящий клиент раскрывает `~` и `$HOME` так же, как оболочка
+        // (localruntime::paths::expand_user_path). Мок обязан делать то же
+        // самое, иначе он скрывает ровно ту ошибку, ради которой написан этот
+        // комментарий: раньше мок принимал `~/Projects/workspace`, а
+        // настоящий терминал отвечал «неверный рабочий каталог», и в dev-режиме
+        // баг было не поймать.
+        const cwd = expandMockHome(typed);
+        if (cwd.includes("missing")) throw new Error(`папка не найдена: ${typed} (искали: ${cwd})`);
         const info = {
           id: `term-${sessionId}-${this.terminals.length + 1}`,
           session_id: sessionId,

@@ -17,7 +17,6 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -82,6 +81,23 @@ pub struct TerminalRegistry {
     counter: Mutex<u64>,
 }
 
+/// Что показать человеку, когда рабочий каталог не подошёл.
+///
+/// Если путь пришлось раскрыть (`~/…` → `/Users/me/…`), в отказе видны оба:
+/// что человек написал и где именно искали. Иначе «папка не найдена» на
+/// `~/Projects/workspace` неотличима от опечатки, и человек ищет её не там.
+fn bad_directory_detail(typed: &str, resolved: &std::path::Path) -> String {
+    let typed = typed.trim();
+    let resolved = resolved.to_string_lossy().to_string();
+    if typed.is_empty() {
+        return "рабочий каталог не указан".to_string();
+    }
+    if typed == resolved {
+        return resolved;
+    }
+    format!("{typed} (искали: {resolved})")
+}
+
 /// Куда уходит вывод терминала. Приложение передаёт сюда отправку события в
 /// вебвью; тесты собирают вывод в память.
 pub type OutputSink = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -103,9 +119,13 @@ impl TerminalRegistry {
         rows: u16,
         sink: OutputSink,
     ) -> Result<TerminalInfo, TerminalError> {
-        let dir = PathBuf::from(cwd.trim());
+        // Путь приходит от человека: UI показывает домашний каталог как `~`,
+        // и человек называет его так же. Без раскрытия `PathBuf::from("~/…")`
+        // искал бы каталог с именем «~» и честно отвечал «неверный рабочий
+        // каталог: ~/Projects/workspace» — так и было до 2026-12-28.
+        let dir = crate::paths::expand_user_path(cwd);
         if !dir.is_dir() {
-            return Err(TerminalError::BadDirectory(dir.to_string_lossy().to_string()));
+            return Err(TerminalError::BadDirectory(bad_directory_detail(cwd, &dir)));
         }
         let shell = default_shell();
         let pair = native_pty_system()
@@ -316,6 +336,7 @@ fn default_shell() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -435,6 +456,62 @@ mod tests {
         let (sink, _rx) = collecting_sink();
         let result = registry.open("wsess-a", "/nope/definitely/missing", 80, 24, sink);
         assert!(matches!(result, Err(TerminalError::BadDirectory(_))));
+    }
+
+    /// «неверный рабочий каталог: ~/Projects/workspace» на экране терминалов —
+    /// этого больше не должно быть. `~` обязан раскрыться так же, как в
+    /// оболочке: до 2026-12-28 терминал искал каталог с именем «~».
+    #[test]
+    fn expands_the_home_tilde_in_the_working_directory() {
+        let Some(home) = crate::paths::home_dir() else {
+            return; // без HOME раскрывать нечего — и это не ошибка теста
+        };
+        let registry = TerminalRegistry::new();
+        let (sink, _rx) = collecting_sink();
+        let typed = format!("~/temporality-pty-missing-{}", std::process::id());
+
+        let error = registry
+            .open("wsess-a", &typed, 80, 24, sink)
+            .expect_err("такого каталога нет — ожидаем отказ");
+        let detail = match error {
+            TerminalError::BadDirectory(detail) => detail,
+            other => panic!("ожидали отказ по каталогу, получили {other:?}"),
+        };
+
+        // Путь раскрыт: в отказе виден домашний каталог, а не только «~/…».
+        assert!(
+            detail.contains(&home.to_string_lossy().to_string()),
+            "отказ должен показывать, где именно искали: {detail}",
+        );
+        // И человеку видно, что он написал, — иначе «папка не найдена»
+        // неотличима от опечатки.
+        assert!(detail.contains(&typed), "отказ должен показывать введённый путь: {detail}");
+    }
+
+    /// Абсолютный путь в отказе не обрастает пояснением: человек и так видит,
+    /// где искали.
+    #[test]
+    fn keeps_a_plain_absolute_path_in_the_refusal() {
+        let registry = TerminalRegistry::new();
+        let (sink, _rx) = collecting_sink();
+        let typed = "/nope/definitely/missing";
+        let detail = match registry.open("wsess-a", typed, 80, 24, sink) {
+            Err(TerminalError::BadDirectory(detail)) => detail,
+            other => panic!("ожидали отказ по каталогу, получили {other:?}"),
+        };
+        assert_eq!(detail, typed);
+    }
+
+    /// Пустая строка — это «каталог не указан», а не запуск в каталоге процесса.
+    #[test]
+    fn refuses_an_empty_working_directory() {
+        let registry = TerminalRegistry::new();
+        let (sink, _rx) = collecting_sink();
+        let detail = match registry.open("wsess-a", "   ", 80, 24, sink) {
+            Err(TerminalError::BadDirectory(detail)) => detail,
+            other => panic!("ожидали отказ по каталогу, получили {other:?}"),
+        };
+        assert_eq!(detail, "рабочий каталог не указан");
     }
 
     /// Ввод в закрытый терминал — отказ, а не тишина.
