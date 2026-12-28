@@ -358,6 +358,7 @@ export function SessionWorkspace({
                 <ChangesView
                   sessionId={session.id}
                   checkouts={checkouts}
+                  folders={folders}
                   compact
                   onAttach={(path) => {
                     attach(path);
@@ -388,8 +389,9 @@ export function SessionWorkspace({
           <ChangesView
             sessionId={session.id}
             checkouts={checkouts}
+            folders={folders}
             onAttach={(path) => {
-              attachCheckout(session.id, path);
+              attach(path);
               void reload();
             }}
           />

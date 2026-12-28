@@ -347,7 +347,7 @@ fn run_git_status(path: &Path) -> Result<String, String> {
 /// Состояние Git рабочей копии по пути (§4.2, §6.3).
 #[tauri::command(rename_all = "snake_case")]
 pub fn inspect_checkout(path: String) -> Result<CheckoutGitState, String> {
-    Ok(inspect_checkout_at(Path::new(path.trim())))
+    Ok(inspect_checkout_at(&crate::commands::expand_user_path(&path)))
 }
 
 // -- Worktree репозитория (§6.2) --------------------------------------------
@@ -431,7 +431,7 @@ pub fn list_worktrees_at(path: &Path) -> Result<Vec<RepoWorktree>, String> {
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn list_repo_worktrees(path: String) -> Result<Vec<RepoWorktree>, String> {
-    list_worktrees_at(Path::new(path.trim()))
+    list_worktrees_at(&crate::commands::expand_user_path(&path))
 }
 
 // -- Diff рабочей копии (§6.3, §6.4) ----------------------------------------
@@ -523,7 +523,7 @@ fn truncate_diff(output: &str) -> (String, bool) {
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn checkout_diff(path: String, staged: Option<bool>, file: Option<String>) -> Result<CheckoutDiff, String> {
-    Ok(checkout_diff_at(Path::new(path.trim()), staged.unwrap_or(false), file.filter(|value| !value.trim().is_empty())))
+    Ok(checkout_diff_at(&crate::commands::expand_user_path(&path), staged.unwrap_or(false), file.filter(|value| !value.trim().is_empty())))
 }
 
 // -- Применение результата агента (§7.2) -----------------------------------
@@ -619,12 +619,12 @@ pub fn patch_files(patch: &str) -> Vec<String> {
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn check_apply_patch(path: String, patch: String) -> Result<PatchCheck, String> {
-    Ok(check_patch_at(Path::new(path.trim()), &patch))
+    Ok(check_patch_at(&crate::commands::expand_user_path(&path), &patch))
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn apply_patch(path: String, patch: String) -> Result<PatchApplyResult, String> {
-    Ok(apply_patch_at(Path::new(path.trim()), &patch))
+    Ok(apply_patch_at(&crate::commands::expand_user_path(&path), &patch))
 }
 
 /// Выполняет git в каталоге, подавая вход в stdin, и возвращает stdout.

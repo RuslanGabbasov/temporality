@@ -25,6 +25,7 @@ import { loadDialog, sendMessage } from "../agent/api";
 import { loadDraft, saveDraft } from "../agent/drafts";
 import { mentionTokenAt, insertMention, type MentionOption } from "../agent/mentions";
 import { useAgentStream } from "./useAgentStream";
+import { useDialogFeed } from "./useDialogFeed";
 import { ComposerSuggest } from "./ComposerSuggest";
 import { ProgressSteps } from "./ProgressSteps";
 import { extractFolders } from "./folders";
@@ -75,6 +76,19 @@ export function AgentChat({
   const draftKey = dialog?.id ?? `session:${session.id}`;
   const stream = useAgentStream(dialog?.id);
   const agentName = agents.find((agent) => agent.id === dialog?.agent_id)?.name;
+
+  // Ответ агента приходит асинхронно: лента узнаёт о нём сама — по событиям
+  // журнала и страховочному догону. Без этого сообщение уходило, а ответ не
+  // появлялся вовсе.
+  useDialogFeed({
+    dialogId: dialog?.id,
+    isJustCreated: (id) => justCreated.current === id,
+    onHistory: (id, history) => {
+      if (id !== dialog?.id) return;
+      setMessages((prev) => mergeHistory(prev, history));
+    },
+    onAgentReply: () => undefined,
+  });
 
   // Черновик переживает переключение сессий и перезапуск.
   useEffect(() => {
@@ -291,6 +305,25 @@ export function AgentChat({
       </div>
     </aside>
   );
+}
+
+/**
+ * История с сервера — источник истины, но показанное человеком не исчезает:
+ * его оптимистичное сообщение заменяется серверным, как только оно пришло, и
+ * не двоится в ленте.
+ */
+function mergeHistory(shown: DialogMessage[], history: DialogMessage[]): DialogMessage[] {
+  if (history.length === 0) return shown;
+  const serverIds = new Set(history.map((message) => message.id));
+  const serverTexts = new Set(history.filter((m) => m.role === "user").map((m) => m.content.trim()));
+  // Локальные сообщения остаются только те, которых сервер ещё не знает.
+  const pending = shown.filter(
+    (message) =>
+      !serverIds.has(message.id) &&
+      message.id.startsWith("local-") &&
+      !serverTexts.has(message.content.trim()),
+  );
+  return [...history, ...pending];
 }
 
 function formatClock(iso: string | undefined): string {

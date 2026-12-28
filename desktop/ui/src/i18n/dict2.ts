@@ -66,6 +66,8 @@ export const ru2 = {
   "changes.conflicts": "Конфликтов: {count}",
   "changes.fileConflict": "конфликт",
   "changes.allFiles": "Все изменения",
+  "changes.notGitFolder": "не git-репозиторий",
+  "changes.notGitHint": "В этом каталоге нет git — изменения кода здесь показать не получится.",
 
   // Терминалы и сервисы
   "terminals.title": "Рабочее окружение",
@@ -289,6 +291,8 @@ export const en2 = {
   "changes.conflicts": "Conflicts: {count}",
   "changes.fileConflict": "conflict",
   "changes.allFiles": "All changes",
+  "changes.notGitFolder": "not a git repository",
+  "changes.notGitHint": "This folder has no git — code changes cannot be shown here.",
 
   "terminals.title": "Working environment",
   "terminals.noFolder": "No working folder selected",

@@ -2,9 +2,12 @@
  * Изменения кода в рабочем пространстве (§8.3 ТЗ next-ux-refactoring2).
  *
  * «Разработчик должен иметь возможность быстро увидеть: какие файлы изменены;
- * кем они изменены; в какой рабочей копии; что изменилось; какие изменения
- * принадлежат агентам; какие изменения сделаны человеком; есть ли конфликты.
- * Diff должен быть доступен без перехода в отдельный административный раздел».
+ * в какой рабочей копии; что изменилось… Diff должен быть доступен без
+ * перехода в отдельный административный раздел».
+ *
+ * Каталоги сессии и git-копии — разные вещи, и путать их нельзя: каталог может
+ * быть указан, но не быть git-репозиторием. Тогда честный ответ — «в этом
+ * каталоге нечего показать», а не «укажите каталог», который человек уже указал.
  *
  * Git только читается: ни pull, ни fetch, ни checkout здесь нет (§11.7 ТЗ).
  */
@@ -21,37 +24,45 @@ import { loadWorkspaceState, saveWorkspaceState } from "./model";
 
 export interface ChangesViewProps {
   sessionId: string;
+  /** Git-копии сессии — по ним читаются изменения. */
   checkouts: RepositoryCheckout[];
+  /** Каталоги сессии, выбранные человеком: их может не быть вовсе. */
+  folders: string[];
   /** Компактный вид для вкладки «Диалог»: один файл и его diff. */
   compact?: boolean;
   onAttach: (path: string) => void;
 }
 
-export function ChangesView({ sessionId, checkouts, compact = false, onAttach }: ChangesViewProps) {
+export function ChangesView({ sessionId, checkouts, folders, compact = false, onAttach }: ChangesViewProps) {
   const { t } = useLocale();
   const [states, setStates] = useState<Record<string, CheckoutGitState>>({});
   const [selectedPath, setSelectedPath] = useState<string | undefined>(
-    () => loadWorkspaceState(sessionId).checkoutPath ?? checkouts[0]?.path,
+    () => loadWorkspaceState(sessionId).checkoutPath,
   );
-  const [selectedFile, setSelectedFile] = useState<string | undefined>(
-    () => loadWorkspaceState(sessionId).file,
-  );
+  const [selectedFile, setSelectedFile] = useState<string | undefined>(() => loadWorkspaceState(sessionId).file);
   const [diff, setDiff] = useState<CheckoutDiff | undefined>();
   const [diffLoading, setDiffLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [picking, setPicking] = useState(false);
 
-  useEffect(() => {
-    if (selectedPath === undefined && checkouts[0] !== undefined) setSelectedPath(checkouts[0].path);
-  }, [checkouts, selectedPath]);
+  // Что можно смотреть: git-копии сессии и её каталоги. Каталог без git — не
+  // ошибка, просто изменений в нём не будет.
+  const paths = [
+    ...checkouts.map((checkout) => ({ path: checkout.path, git: true })),
+    ...folders.filter((folder) => !checkouts.some((checkout) => checkout.path === folder)).map((path) => ({ path, git: false })),
+  ];
 
-  // Состояние копий читается при открытии вкладки, ничего не меняя на диске.
+  useEffect(() => {
+    if (selectedPath === undefined && paths[0] !== undefined) setSelectedPath(paths[0].path);
+  }, [paths, selectedPath]);
+
+  // Состояние читается один раз на открытие вкладки, ничего не меняя на диске.
   useEffect(() => {
     let cancelled = false;
     void Promise.all(
-      checkouts.map((checkout) =>
-        inspectCheckout(checkout.path)
-          .then((state) => [checkout.path, state] as const)
+      paths.map((entry) =>
+        inspectCheckout(entry.path)
+          .then((state) => [entry.path, state] as const)
           .catch(() => undefined),
       ),
     ).then((entries) => {
@@ -63,12 +74,10 @@ export function ChangesView({ sessionId, checkouts, compact = false, onAttach }:
     return () => {
       cancelled = true;
     };
-  }, [checkouts]);
+  }, [paths.map((entry) => entry.path).join("|")]);
 
   const current = selectedPath === undefined ? undefined : states[selectedPath];
   const files = current === undefined ? [] : [...current.unstaged, ...current.staged, ...current.untracked];
-  // Показываем выбранный файл, а если человек ещё не выбирал — первый
-  // изменённый: пустой заголовок «Все изменения» ничего не сообщает.
   const activeFile = selectedFile ?? files[0];
 
   const showDiff = useCallback(
@@ -91,14 +100,12 @@ export function ChangesView({ sessionId, checkouts, compact = false, onAttach }:
   useEffect(() => {
     if (selectedPath === undefined) return;
     void showDiff(selectedPath, selectedFile ?? files[0]);
-    // Перечитываем при смене копии; выбранный файл подхватывается выше.
+    // Перечитываем при смене каталога; выбранный файл подхватывается выше.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPath]);
 
-  // Каталог не выбран: пустой блок на пол-экрана — это не рабочее место, а
-  // заглушка. В компактном виде (вкладка «Диалог») показываем одну строку с
-  // действием, а не пустую панель.
-  if (checkouts.length === 0) {
+  // Каталогов нет вовсе — вот тогда предложить выбрать, а не требовать.
+  if (paths.length === 0) {
     return (
       <section className={cx("changes", compact && "changes--compact", "changes--empty")}>
         {picking ? (
@@ -125,18 +132,18 @@ export function ChangesView({ sessionId, checkouts, compact = false, onAttach }:
 
   return (
     <section className={cx("changes", compact && "changes--compact")}>
-      {!compact && (
+      {!compact && paths.length > 1 && (
         <div className="changes__repos">
-          {checkouts.map((checkout) => {
-            const state = states[checkout.path];
+          {paths.map((entry) => {
+            const state = states[entry.path];
             return (
               <button
-                key={checkout.path}
+                key={entry.path}
                 type="button"
-                className={cx("changes__repo", checkout.path === selectedPath && "changes__repo--active")}
-                onClick={() => setSelectedPath(checkout.path)}
+                className={cx("changes__repo", entry.path === selectedPath && "changes__repo--active")}
+                onClick={() => setSelectedPath(entry.path)}
               >
-                <span className="changes__repo-name">{checkout.path.split("/").pop()}</span>
+                <span className="changes__repo-name">{entry.path.split("/").pop()}</span>
                 <span className="changes__repo-meta muted">
                   {state?.branch ?? "—"}
                   {state !== undefined && !state.clean && ` · ±${state.changed_count}`}
@@ -155,20 +162,25 @@ export function ChangesView({ sessionId, checkouts, compact = false, onAttach }:
             {activeFile !== undefined && files.length > 1 && (
               <span className="muted">{fileLabel(files.length)}</span>
             )}
+            {/* Каталог указан, но git в нём нет — так и говорим, а не просим
+                указать каталог, который человек уже указал. */}
+            {current.error !== undefined && current.error !== "" && (
+              <span className="muted">{t("changes.notGitFolder")}</span>
+            )}
             {current.conflicted.length > 0 && (
               <Badge tone="danger">{t("changes.conflicts", { count: current.conflicted.length })}</Badge>
             )}
           </div>
           <div className="changes__head-actions">
             {current.branch !== undefined && <Badge tone="neutral">{current.branch}</Badge>}
-            <Button variant="secondary" size="sm" onClick={() => openInIde(selectedFile ?? current.path)}>
+            <Button variant="secondary" size="sm" onClick={() => openInIde(activeFile ?? current.path)}>
               {t("changes.openInIde")}
             </Button>
           </div>
         </header>
       )}
 
-      {!compact && files.length > 0 && (
+      {files.length > 0 && (
         <ul className="changes__files">
           {files.map((file) => (
             <li key={file}>
@@ -192,7 +204,9 @@ export function ChangesView({ sessionId, checkouts, compact = false, onAttach }:
       <div className="changes__diff">
         {diffLoading && <p className="muted">{t("changes.diffLoading")}</p>}
         {!diffLoading && (diff === undefined || diff.files.length === 0) && (
-          <p className="muted changes__clean">{t("changes.clean")}</p>
+          <p className="muted changes__clean">
+            {current?.error !== undefined && current.error !== "" ? t("changes.notGitHint") : t("changes.clean")}
+          </p>
         )}
         {!diffLoading && diff !== undefined && diff.files.length > 0 && <GitDiff diff={diff.diff} />}
       </div>

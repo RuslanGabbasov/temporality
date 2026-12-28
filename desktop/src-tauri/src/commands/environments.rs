@@ -238,7 +238,7 @@ fn parse_ports(publishers: Option<&serde_json::Value>) -> Vec<String> {
 /// Состояние локальной среды в каталоге (§7.3).
 #[tauri::command(rename_all = "snake_case")]
 pub fn inspect_environment(path: String) -> Result<EnvironmentState, String> {
-    Ok(inspect_environment_at(Path::new(path.trim())))
+    Ok(inspect_environment_at(&crate::commands::expand_user_path(&path)))
 }
 
 /// Выполняет команду в каталоге среды (§7.3 «терминалы»).
@@ -252,7 +252,7 @@ pub async fn env_run_command(
     path: String,
     command: String,
 ) -> Result<EnvCommandResult, String> {
-    let dir = std::path::PathBuf::from(path.trim());
+    let dir = crate::commands::expand_user_path(&path);
     if !dir.is_dir() {
         return Err(format!("папка не найдена: {}", dir.to_string_lossy()));
     }
@@ -280,7 +280,7 @@ pub async fn env_compose_action(
     path: String,
     action: String,
 ) -> Result<EnvCommandResult, String> {
-    let dir = std::path::PathBuf::from(path.trim());
+    let dir = crate::commands::expand_user_path(&path);
     if !dir.is_dir() {
         return Err(format!("папка не найдена: {}", dir.to_string_lossy()));
     }
@@ -388,7 +388,7 @@ async fn run_local_tool(
 /// терминалом»). Действие явное и человеческое — агент через него не ходит.
 #[tauri::command(rename_all = "snake_case")]
 pub fn open_terminal(path: String) -> Result<(), String> {
-    let dir = PathBuf::from(path.trim());
+    let dir = crate::commands::expand_user_path(&path);
     if !dir.is_dir() {
         return Err(format!("папка не найдена: {}", dir.to_string_lossy()));
     }
@@ -399,7 +399,7 @@ pub fn open_terminal(path: String) -> Result<(), String> {
 /// установлен, иначе — системное открытие каталога.
 #[tauri::command(rename_all = "snake_case")]
 pub fn open_in_ide(path: String) -> Result<(), String> {
-    let dir = PathBuf::from(path.trim());
+    let dir = crate::commands::expand_user_path(&path);
     if !dir.is_dir() {
         return Err(format!("папка не найдена: {}", dir.to_string_lossy()));
     }
