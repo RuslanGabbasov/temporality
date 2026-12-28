@@ -16,6 +16,7 @@ import { Badge, Button, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { checkoutDiff, inspectCheckout } from "../environment/repos/api";
 import { GitDiff } from "./GitDiff";
+import { FolderPicker } from "./FolderPicker";
 import { loadWorkspaceState, saveWorkspaceState } from "./model";
 
 export interface ChangesViewProps {
@@ -38,6 +39,7 @@ export function ChangesView({ sessionId, checkouts, compact = false, onAttach }:
   const [diff, setDiff] = useState<CheckoutDiff | undefined>();
   const [diffLoading, setDiffLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     if (selectedPath === undefined && checkouts[0] !== undefined) setSelectedPath(checkouts[0].path);
@@ -99,13 +101,24 @@ export function ChangesView({ sessionId, checkouts, compact = false, onAttach }:
   if (checkouts.length === 0) {
     return (
       <section className={cx("changes", compact && "changes--compact", "changes--empty")}>
-        <div className="changes__empty">
-          <p className="changes__empty-title">{t("changes.noFolder")}</p>
-          <p className="muted">{t("changes.noFolderHint")}</p>
-          <Button variant="secondary" size="sm" onClick={() => onAttach("")}>
-            {t("changes.attach")}
-          </Button>
-        </div>
+        {picking ? (
+          <FolderPicker
+            autoFocus
+            onPick={(chosen) => {
+              setPicking(false);
+              onAttach(chosen);
+            }}
+            onCancel={() => setPicking(false)}
+          />
+        ) : (
+          <div className="changes__empty">
+            <p className="changes__empty-title">{t("changes.noFolder")}</p>
+            <p className="muted">{t("changes.noFolderHint")}</p>
+            <Button variant="secondary" size="sm" onClick={() => setPicking(true)}>
+              {t("changes.attach")}
+            </Button>
+          </div>
+        )}
       </section>
     );
   }

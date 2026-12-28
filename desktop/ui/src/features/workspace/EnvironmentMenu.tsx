@@ -13,9 +13,9 @@
 import { useState } from "react";
 
 import type { RepositoryCheckout } from "../../api/types";
-import { Button, cx } from "../../design";
+import { cx } from "../../design";
 import { useLocale } from "../../i18n";
-import { FolderSuggest } from "../../shared";
+import { FolderPicker } from "./FolderPicker";
 import { loadEnvironment } from "./model";
 
 export interface EnvironmentMenuProps {
@@ -28,7 +28,7 @@ export interface EnvironmentMenuProps {
 export function EnvironmentMenu({ sessionId, home, checkouts, onAttach }: EnvironmentMenuProps) {
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
-  const [path, setPath] = useState("");
+  const [picking, setPicking] = useState(false);
   const environment = loadEnvironment(sessionId);
   const current = environment.checkoutPath ?? environment.folders[0] ?? checkouts[0]?.path;
   const label = current === undefined ? t("env.notChosen") : shorten(current, home);
@@ -70,28 +70,24 @@ export function EnvironmentMenu({ sessionId, home, checkouts, onAttach }: Enviro
               ))}
             </ul>
           )}
-          <div className="envmenu__add">
-            <input
-              className="envmenu__input"
-              value={path}
-              placeholder={t("env.pathPlaceholder")}
-              aria-label={t("env.pathLabel")}
-              onChange={(event) => setPath(event.target.value)}
-            />
-            <FolderSuggest text={path} onPick={(suggestion) => setPath(suggestion.insert.trim())} />
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={path.trim() === ""}
-              onClick={() => {
-                onAttach(path.trim());
-                setPath("");
+          {picking ? (
+            /* Выбор каталога с дополнением: набирать путь руками никто не
+               станет, подсказки даёт сама машина. */
+            <FolderPicker
+              value={current}
+              autoFocus
+              onPick={(chosen) => {
+                onAttach(chosen);
+                setPicking(false);
                 setOpen(false);
               }}
-            >
-              {t("env.attach")}
-            </Button>
-          </div>
+              onCancel={() => setPicking(false)}
+            />
+          ) : (
+            <button type="button" className="envmenu__add" onClick={() => setPicking(true)}>
+              {t("env.chooseFolder")}
+            </button>
+          )}
         </div>
       )}
     </div>

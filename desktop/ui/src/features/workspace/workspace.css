@@ -1317,3 +1317,175 @@
   font-family: var(--font-mono);
   font-size: 12.5px;
 }
+
+/* --- Переименование сессии ----------------------------------------------- */
+
+/* Название работы — заголовок, а не поле: кликабельность видна только по
+   подсказке, интерфейс остаётся спокойным. */
+.ws__rename {
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: text;
+  border-radius: 8px;
+}
+
+.ws__rename:hover h1 {
+  background: var(--color-surface-2);
+}
+
+.ws__rename h1 {
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: 8px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.ws__rename-input {
+  width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--color-accent);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  outline: none;
+}
+
+/* --- Выбор рабочего каталога --------------------------------------------- */
+
+.folderpicker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folderpicker__input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  outline: none;
+}
+
+.folderpicker__input:focus {
+  border-color: var(--color-accent);
+}
+
+.folderpicker__base,
+.folderpicker__note,
+.folderpicker__error {
+  margin: 0;
+  font-size: 12px;
+}
+
+.folderpicker__base {
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folderpicker__error {
+  color: var(--color-danger);
+}
+
+.folderpicker__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.folderpicker__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folderpicker__row--active {
+  background: var(--color-accent-soft);
+}
+
+.folderpicker__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folderpicker__sub {
+  flex: 0 1 auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folderpicker__empty {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.folderpicker__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folderpicker__use {
+  padding: 6px 12px;
+  border: 1px solid var(--color-accent);
+  border-radius: 8px;
+  background: var(--color-accent-soft);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.folderpicker__use:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.folderpicker__cancel {
+  padding: 6px 8px;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}

@@ -28,6 +28,8 @@ export const ru2 = {
   "ws.tab.changes": "Изменения",
   "ws.tab.terminals": "Терминалы",
   "ws.attention": "Внимание",
+  "ws.renameHint": "Нажмите, чтобы переименовать сессию",
+  "ws.renameLabel": "Название сессии",
 
   // Диалог с агентом
   "chat.label": "Диалог с агентом",
@@ -87,11 +89,24 @@ export const ru2 = {
 
   // Рабочее окружение
   "env.label": "Окружение",
+  "folder.label": "Рабочий каталог",
+  "folder.placeholder": "Начните набирать путь…",
+  "folder.base": "Каталог: {path}",
+  "folder.choose": "Выбрать каталог «{name}»",
+  "folder.gitRepo": "git-репозиторий",
+  "folder.notGit": "не git-репозиторий",
+  "folder.notGitNote": "Это не git-репозиторий: изменения кода здесь показать не получится, но работать можно.",
+  "folder.missing": "Такого каталога нет",
+  "folder.empty": "Подходящих каталогов нет",
+  "folder.useTyped": "Использовать {path}",
+  "folder.useThis": "Выбрать этот каталог",
+  "folder.cancel": "Отмена",
   "env.notChosen": "каталог не выбран",
   "env.hint": "Каталог, в котором будет работать агент этой сессии.",
   "env.pathPlaceholder": "/Users/dev/project",
   "env.pathLabel": "Путь к рабочему каталогу",
   "env.attach": "Привязать",
+  "env.chooseFolder": "Выбрать другой каталог…",
 
   // Пустое рабочее место
   "empty.title": "Рабочее место пустое",
@@ -191,6 +206,8 @@ export const en2 = {
   "ws.tab.changes": "Changes",
   "ws.tab.terminals": "Terminals",
   "ws.attention": "Attention",
+  "ws.renameHint": "Click to rename the session",
+  "ws.renameLabel": "Session name",
 
   "chat.label": "Dialog with the agent",
   "chat.loading": "Loading dialog…",
@@ -245,11 +262,24 @@ export const en2 = {
     "Actual state is shown. Processes started outside Temporality are not restored and are not stopped when you switch sessions.",
 
   "env.label": "Environment",
+  "folder.label": "Working folder",
+  "folder.placeholder": "Start typing a path…",
+  "folder.base": "Folder: {path}",
+  "folder.choose": "Choose folder “{name}”",
+  "folder.gitRepo": "git repository",
+  "folder.notGit": "not a git repository",
+  "folder.notGitNote": "This is not a git repository: code changes cannot be shown here, but work is possible.",
+  "folder.missing": "No such folder",
+  "folder.empty": "No matching folders",
+  "folder.useTyped": "Use {path}",
+  "folder.useThis": "Choose this folder",
+  "folder.cancel": "Cancel",
   "env.notChosen": "no folder selected",
   "env.hint": "The folder this session's agent will work in.",
   "env.pathPlaceholder": "/Users/dev/project",
   "env.pathLabel": "Working folder path",
   "env.attach": "Attach",
+  "env.chooseFolder": "Choose another folder…",
 
   "empty.title": "Your workspace is empty",
   "empty.hint": "Create a session for a task — dialogs, changes and the local environment will gather in it.",

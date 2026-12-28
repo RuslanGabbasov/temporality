@@ -21,6 +21,7 @@ import { useLocale } from "../../i18n";
 import { inspectEnvironment, openInIde, openTerminal } from "../environment/env";
 import { TerminalPane } from "./TerminalPane";
 import { getDesktopClient } from "../../api/client";
+import { FolderPicker } from "./FolderPicker";
 import { loadEnvironment } from "./model";
 
 export interface TerminalsViewProps {
@@ -71,10 +72,25 @@ export function TerminalsView({ sessionId, folder }: TerminalsViewProps) {
     void reload();
   }, [reload]);
 
+  const [picking, setPicking] = useState(false);
+
   if (path === undefined || path === "") {
     return (
       <section className="terminals">
-        <EmptyState compact title={t("terminals.noFolder")} description={t("terminals.noFolderHint")} />
+        {picking ? (
+          <FolderPicker autoFocus onPick={() => setPicking(false)} onCancel={() => setPicking(false)} />
+        ) : (
+          <EmptyState
+            compact
+            title={t("terminals.noFolder")}
+            description={t("terminals.noFolderHint")}
+            action={
+              <Button variant="secondary" size="sm" onClick={() => setPicking(true)}>
+                {t("changes.attach")}
+              </Button>
+            }
+          />
+        )}
       </section>
     );
   }

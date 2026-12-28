@@ -200,6 +200,55 @@ describe("рабочее место разработчика (§5, §8)", () => 
     expect(container.querySelector(".chat")).not.toBeNull();
   });
 
+  it("имя сессии задаётся кликом по заголовку (§5.1)", async () => {
+    await render(sessionA);
+    expect(container.querySelector(".ws__rename")).not.toBeNull();
+
+    await act(async () => {
+      (container.querySelector(".ws__rename") as HTMLElement).click();
+    });
+    await settle();
+    const input = container.querySelector(".ws__rename-input") as HTMLInputElement;
+    expect(input, "заголовок превращается в поле").not.toBeNull();
+    expect(input.value).toContain("Тикет #1842");
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "Починить истечение токена");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle();
+
+    // Имя применяется сразу и сообщается наверх, чтобы рейка обновилась.
+    expect(container.querySelector(".ws__title h1")?.textContent).toBe("Починить истечение токена");
+    expect(changed).toBeGreaterThan(0);
+  });
+
+  it("Escape в переименовании возвращает прежнее имя", async () => {
+    await render(sessionA);
+    const before = container.querySelector(".ws__title h1")?.textContent;
+    await act(async () => {
+      (container.querySelector(".ws__rename") as HTMLElement).click();
+    });
+    await settle();
+    const input = container.querySelector(".ws__rename-input") as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "совсем другое имя");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await settle();
+    expect(container.querySelector(".ws__title h1")?.textContent).toBe(before);
+  });
+
   it("каталог не выбран — предлагает выбрать, а не показывает пустую панель", async () => {
     await render(sessionB);
     // У сессии B нет привязанной рабочей копии.

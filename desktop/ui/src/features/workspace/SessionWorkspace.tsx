@@ -22,6 +22,7 @@ import type {
   WorkSession,
 } from "../../api/types";
 import { Badge, cx } from "../../design";
+import { updateWorkSession } from "../session/api";
 import { useLocale } from "../../i18n";
 import { loadAgentRuns, loadAgentTasks, loadAgents } from "../agent/api";
 import type { Agent } from "../../api/types";
@@ -66,6 +67,11 @@ export function SessionWorkspace({
   const [checkouts, setCheckouts] = useState<RepositoryCheckout[]>([]);
   const [error, setError] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
+  // Имя работы правится там же, где показано: опечатка в названии — не повод
+  // заводить новую сессию (§5.1 ТЗ).
+  const [renaming, setRenaming] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [savedTitle, setSavedTitle] = useState<string | undefined>();
 
   const environment = useMemo(() => loadEnvironment(session.id), [session.id]);
 
@@ -135,6 +141,28 @@ export function SessionWorkspace({
     attachCheckout(session.id, checkouts[0]!.path);
   }, [checkouts, session.id]);
 
+  const startRename = useCallback(() => {
+    setDraftTitle(session.title ?? "");
+    setRenaming(true);
+  }, [session.title]);
+
+  const submitRename = useCallback(async () => {
+    const next = draftTitle.trim();
+    setRenaming(false);
+    if (next === "" || next === session.title) return;
+    // Название применяется сразу: ждать ответа сервера, чтобы человек увидел
+    // своё же имя, незачем.
+    setSavedTitle(next);
+    try {
+      await updateWorkSession({ id: session.id, title: next });
+      onSessionChanged();
+      setError(undefined);
+    } catch (err) {
+      setSavedTitle(undefined);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [draftTitle, session.id, session.title, onSessionChanged]);
+
   const tab: WorkspaceTab = state.tab ?? "dialog";
   const activeDialog =
     dialogs.find((dialog) => dialog.id === state.dialogId) ?? dialogs[0];
@@ -144,7 +172,8 @@ export function SessionWorkspace({
     [dialogs],
   );
   const folder = environment.checkoutPath ?? environment.folders[0] ?? checkouts[0]?.path;
-  const title = sessionTitleParts(session);
+  const shown = savedTitle === undefined ? session : { ...session, title: savedTitle };
+  const title = sessionTitleParts(shown);
   const projectName = projects.find((project) => project.id === session.project_id)?.name;
 
   return (
@@ -164,7 +193,35 @@ export function SessionWorkspace({
             &lt;/&gt;
           </span>
           <div className="ws__title">
-            <h1>{title.title}</h1>
+            {renaming ? (
+              <input
+                className="ws__rename-input"
+                value={draftTitle}
+                autoFocus
+                aria-label={t("ws.renameLabel")}
+                onChange={(event) => setDraftTitle(event.target.value)}
+                onBlur={() => void submitRename()}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void submitRename();
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setRenaming(false);
+                  }
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="ws__rename"
+                title={t("ws.renameHint")}
+                onClick={startRename}
+              >
+                <h1>{title.title}</h1>
+              </button>
+            )}
             <p className="ws__subject">
               {[
                 projectName,

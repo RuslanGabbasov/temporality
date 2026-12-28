@@ -1591,7 +1591,15 @@ export class MockDesktopClient implements DesktopClient {
         // набранному. Фикстура домашнего каталога одинакова в тестах.
         const prefix = String(args.prefix ?? "").trim();
         const home = "/Users/dev";
-        const known = ["Projects", "Projects/temporality", "Projects/infra", "Projects/notes", "Documents"];
+        const known = [
+            "Projects",
+            "Projects/backend",
+            "Projects/frontend",
+            "Projects/temporality",
+            "Projects/infra",
+            "Projects/notes",
+            "Documents",
+          ];
         const normalized =
           prefix === "" || prefix === "~"
             ? ""
@@ -1618,10 +1626,12 @@ export class MockDesktopClient implements DesktopClient {
             path: `${home}/${dir}`,
             display: `~/${dir}`,
             name: dir.split("/").pop() ?? dir,
-            is_git: dir === "Projects/temporality",
+            is_git: dir === "Projects/temporality" || dir === "Projects/backend" || dir === "Projects/frontend",
           }));
-        const typedPath = normalized === "" ? home : `${home}/${normalized}`;
-        const typedExists = normalized === "" || known.includes(normalized);
+        // Завершающий слеш — это тот же каталог: «~/Projects/frontend/» и
+        // «~/Projects/frontend» обязаны опознаваться одинаково.
+        const typedPath = normalizedClean === "" ? home : `${home}/${normalizedClean}`;
+        const typedExists = normalizedClean === "" || known.includes(normalizedClean);
         return {
           base: displayBase,
           current: typedExists
@@ -1629,7 +1639,7 @@ export class MockDesktopClient implements DesktopClient {
                 path: typedPath,
                 display: normalized === "" ? "~" : `~/${normalized}`,
                 name: normalized === "" ? "dev" : normalized.split("/").pop() ?? normalized,
-                is_git: normalized === "Projects/temporality",
+                is_git: ["Projects/temporality", "Projects/backend", "Projects/frontend"].includes(normalized),
               }
             : null,
           candidates,
@@ -1749,6 +1759,597 @@ export class MockDesktopClient implements DesktopClient {
       }
       case "save_artifact_file": {
         return `/mock/${(args.name ?? "file") as string}` as T;
+      }
+      case "probe_folder": {
+        const path = String(args.path ?? "").trim().replace(/\/+$/, "");
+        const isGit = path.includes("git") || path.includes("backend") || path.includes("frontend");
+        const probe: RepositoryProbe = {
+          path,
+          exists: path !== "" && !path.includes("missing"),
+          is_dir: !path.includes("file"),
+          is_git: isGit,
+          name: path.split("/").filter(Boolean).pop() ?? "",
+          branch: isGit ? "main" : undefined,
+          remote: isGit ? "git@github.com:me/backend.git" : undefined,
+          under_home: path.startsWith("/Users/dev") || path.startsWith("~"),
+        };
+        return probe as T;
+      }
+      case "inspect_environment": {
+        const path = String(args.path ?? "").trim();
+        if (path.includes("missing")) {
+          return { path, services: [], env_vars: [], is_git: false, error: "папка не найдена" } as T;
+        }
+        return {
+          path,
+          compose_file: `${path}/docker-compose.yml`,
+          services: [
+            { name: "api", state: "running", ports: ["8080->80"], health: "healthy" },
+            { name: "db", state: "running", ports: ["5432->5432"], health: "" },
+          ],
+          env_vars: ["DATABASE_URL", "API_KEY"],
+          is_git: true,
+        } as T;
+      }
+      case "env_run_command": {
+        const command = String(args.command ?? "");
+        return { output: `выполнено: ${command}\n`, exit_code: 0 } as T;
+      }
+      case "env_compose_action": {
+        const action = String(args.action ?? "");
+        return { output: `docker compose ${action}\n`, exit_code: 0 } as T;
+      }
+      case "open_terminal":
+      case "open_in_ide":
+        return undefined as T;
+      case "list_work_session_members": {
+        const id = String(args.id ?? "");
+        if (!this.workSessions.some((session) => session.id === id)) {
+          throw new Error(`сессия не найдена: ${id}`);
+        }
+        return [
+          { session_id: id, user_id: "dev", role: "owner", added_by: "dev", added_at: now(), name: "Вы" },
+          { session_id: id, user_id: "maria", role: "member", added_by: "dev", added_at: now(), name: "Мария" },
+        ] as T;
+      }
+      case "add_work_session_member":
+      case "remove_work_session_member":
+        return undefined as T;
+      case "session_member_changes": {
+        return [
+          {
+            event_id: "ev-1",
+            occurred_at: now(),
+            actor: "Мария",
+            actor_id: "maria",
+            type: "task.updated",
+            text: "изменил задачу",
+            ref: "task-1",
+          },
+        ] as T;
+      }
+      case "summarize_work_session": {
+        const id = String(args.id ?? "");
+        // Мок повторяет правила §8.1: вывод модели отделён от фактов,
+        // предположения отдельным списком, ссылки на источники сохранены.
+        return {
+          session_id: id,
+          summary: "Агент довёл работу над очередью синхронизации до конца, результат ждёт проверки [run-1].",
+          assumptions: ["Тесты проходили локально на машине агента"],
+          next_step: "проверить результат и применить его в рабочую копию",
+          significant: [{ text: "агент завершил работу над очередью", ref: "run-1" }],
+          problems: [{ text: "в ветке остались конфликты слияния", ref: "run-2" }],
+          next_steps: [{ text: "применить результат в рабочую копию", ref: "run-1" }],
+          classification: [
+            { ref: "run-1", text: "запуск завершён", class: "significant" },
+            { ref: "run-2", text: "конфликт слияния", class: "problem" },
+          ],
+          facts: [
+            { kind: "session", text: "Работа над сессией: Переработка архитектуры синхронизации", ref: id },
+            { kind: "run", text: "Запуск завершён: Починить очередь синхронизации", ref: "run-1" },
+          ],
+          model: "mock-model",
+          generated_at: now(),
+        } as T;
+      }
+      case "session_git_activity": {
+        const id = String(args.id ?? "");
+        // Мок повторяет сервер: фактические git-операции агентов этой сессии.
+        if (!this.workSessions.some((session) => session.id === id)) {
+          throw new Error(`сессия не найдена: ${id}`);
+        }
+        return {
+          session_id: id,
+          events: [
+            {
+              event_id: "git-1",
+              occurred_at: now(),
+              run_id: "run-1",
+              operation: "commit",
+              result: "success",
+              repository: "/Users/dev/Projects/backend",
+              branch: "feature/sync",
+              commit_sha: "9f1c2ab",
+              author: "agent-1",
+              files: ["src/sync.rs"],
+            },
+          ],
+          commits: [
+            {
+              sha: "9f1c2ab",
+              branch: "feature/sync",
+              author: "agent-1",
+              run_id: "run-1",
+              repository: "/Users/dev/Projects/backend",
+              at: now(),
+            },
+          ],
+          branches: ["feature/sync"],
+          repositories: ["/Users/dev/Projects/backend"],
+          files: ["src/sync.rs"],
+          conflicts: [],
+        } as T;
+      }
+      case "list_sagas":
+        return this.sagas as T;
+      case "check_apply_patch": {
+        const path = String(args.path ?? "").trim();
+        const patch = String(args.patch ?? "");
+        const files = [...patch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => match[1]!);
+        if (path.includes("missing")) {
+          return { path, clean: false, reason: "не git-репозиторий", files } as T;
+        }
+        if (patch.includes("КОНФЛИКТ")) {
+          return { path, clean: false, reason: "patch does not apply", files } as T;
+        }
+        return { path, clean: true, files } as T;
+      }
+      case "apply_patch": {
+        const path = String(args.path ?? "").trim();
+        const patch = String(args.patch ?? "");
+        const files = [...patch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => match[1]!);
+        if (patch.includes("КОНФЛИКТ") || path.includes("missing")) {
+          return { path, applied: false, files, reason: "patch does not apply" } as T;
+        }
+        return { path, applied: true, files } as T;
+      }
+      case "list_repo_worktrees": {
+        const path = String(args.path ?? "").trim();
+        if (path === "" || path.includes("missing")) return [] as T;
+        return [
+          { path, branch: "main", commit: "9f1c2ab", detached: false, main: true, prunable: false },
+          {
+            path: `${path}-wt-feature`,
+            branch: "feature/x",
+            commit: "1234567",
+            detached: false,
+            main: false,
+            prunable: false,
+          },
+        ] as T;
+      }
+      case "checkout_diff": {
+        const path = String(args.path ?? "").trim();
+        const staged = args.staged === true;
+        const file = args.file === null || args.file === undefined ? undefined : String(args.file);
+        if (path === "" || path.includes("missing")) {
+          return { path, staged, file, diff: "", truncated: false, files: [], error: "не git-репозиторий" } as T;
+        }
+        const changedFiles = ["auth/session.ts", "auth/session.test.ts", "src/sync.rs"];
+        const selected = file ?? changedFiles[0]!;
+        const body =
+          selected === "auth/session.ts"
+            ? [
+                "diff --git a/auth/session.ts b/auth/session.ts",
+                "--- a/auth/session.ts",
+                "+++ b/auth/session.ts",
+                "@@ -42,10 +42,13 @@ export async function refreshSession(token: string) {",
+                "   const payload = await decodeToken(token);",
+                "-  if (payload.exp < Date.now() / 1000) {",
+                "-    return null;",
+                "-  }",
+                "+  const isExpired = payload.exp < Date.now() / 1000;",
+                "+  if (isExpired) {",
+                "+    throw new SessionExpiredError(payload.sub);",
+                "+  }",
+                "   return {",
+                "     userId: payload.sub,",
+                "-    expiresAt: payload.exp,",
+                "+    expiresAt: payload.exp * 1000,",
+                "   };",
+                " }",
+              ].join("\n")
+            : [
+                `diff --git a/${selected} b/${selected}`,
+                `--- a/${selected}`,
+                `+++ b/${selected}`,
+                "@@ -1,3 +1,5 @@",
+                " use crate::queue::Queue;",
+                "+",
+                "+/// Разбирает очередь до конца, включая хвост после отмены.",
+                "+pub fn drain_queue(queue: &mut Queue) -> usize {",
+                "+    queue.drain_all()",
+                "+}",
+              ].join("\n");
+        return {
+          path,
+          staged,
+          file: selected,
+          diff: body,
+          truncated: false,
+          files: changedFiles,
+        } as T;
+      }
+      case "inspect_checkout": {
+        // Мок повторяет Rust: git-состояние читается, ничего не меняется.
+        const path = String(args.path ?? "").trim().replace(/\/+$/, "");
+        const missing = path === "" || path.includes("missing");
+        if (missing) {
+          return {
+            path,
+            detached: false,
+            ahead: 0,
+            behind: 0,
+            upstream_gone: false,
+            no_commits: false,
+            staged: [],
+            unstaged: [],
+            untracked: [],
+            conflicted: [],
+            changed_count: 0,
+            clean: false,
+            error: "папка не найдена",
+            checked_at: now(),
+          } as T;
+        }
+        // Рабочая копия с реальной работой: dev-режим показывает изменения,
+        // конфликт и отставание от удалённой ветки так же, как настоящий git.
+        const unstaged = ["auth/session.ts", "src/sync.rs"];
+        const untracked = ["auth/session.test.ts"];
+        return {
+          path,
+          branch: "main",
+          commit: "9f1c2ab",
+          detached: false,
+          upstream: "origin/main",
+          ahead: 1,
+          behind: 0,
+          upstream_gone: false,
+          no_commits: false,
+          staged: [],
+          unstaged,
+          untracked,
+          conflicted: [],
+          changed_count: unstaged.length + untracked.length,
+          clean: false,
+          checked_at: now(),
+        } as T;
+      }
+      // -- work sessions (§12 этап 1) ---------------------------------------
+      case "list_work_sessions": {
+        const query = String(args.query ?? "").trim().toLowerCase();
+        const archived = args.archived === true;
+        const projectId = String(args.project_id ?? "").trim();
+        const sessions = this.workSessions
+          .filter((session) => (session.archived_at !== undefined) === archived)
+          .filter((session) => projectId === "" || session.project_id === projectId)
+          .filter(
+            (session) =>
+              query === "" ||
+              `${session.title} ${session.description ?? ""}`.toLowerCase().includes(query),
+          );
+        return sessions as T;
+      }
+      case "create_work_session": {
+        const title = String(args.title ?? "").trim();
+        if (title === "") throw new Error("title is required");
+        const session: WorkSession = {
+          id: `wsess-${Math.random().toString(36).slice(2, 8)}`,
+          title,
+          description: String(args.description ?? "").trim() || undefined,
+          project_id: String(args.project_id ?? "").trim() || undefined,
+          saga_id: String(args.saga_id ?? "").trim() || undefined,
+          created_by: "dev",
+          created_at: now(),
+          updated_at: now(),
+          last_activity_at: now(),
+          links: [],
+        };
+        this.workSessions = [session, ...this.workSessions];
+        return session as T;
+      }
+      case "get_work_session": {
+        const id = String(args.id ?? "");
+        const session = this.workSessions.find((item) => item.id === id);
+        if (session === undefined) throw new Error(`сессия не найдена: ${id}`);
+        return session as T;
+      }
+      case "update_work_session": {
+        const id = String(args.id ?? "");
+        let updated: WorkSession | undefined;
+        this.workSessions = this.workSessions.map((session) => {
+          if (session.id !== id) return session;
+          updated = {
+            ...session,
+            title: String(args.title ?? "").trim() || session.title,
+            description: String(args.description ?? "").trim() || session.description,
+            project_id: String(args.project_id ?? "").trim() || session.project_id,
+            saga_id: String(args.saga_id ?? "").trim() || session.saga_id,
+            last_change_summary: String(args.last_change_summary ?? "").trim() || session.last_change_summary,
+            updated_at: now(),
+            last_activity_at: now(),
+          };
+          return updated;
+        });
+        if (updated === undefined) throw new Error(`сессия не найдена: ${id}`);
+        return updated as T;
+      }
+      case "archive_work_session": {
+        const id = String(args.id ?? "");
+        const archived = args.archived === true;
+        let updated: WorkSession | undefined;
+        this.workSessions = this.workSessions.map((session) => {
+          if (session.id !== id) return session;
+          updated = { ...session, archived_at: archived ? now() : undefined, updated_at: now() };
+          return updated;
+        });
+        if (updated === undefined) throw new Error(`сессия не найдена: ${id}`);
+        return updated as T;
+      }
+      case "delete_work_session": {
+        const id = String(args.id ?? "");
+        this.workSessions = this.workSessions.filter((session) => session.id !== id);
+        return undefined as T;
+      }
+      case "add_work_session_link": {
+        const id = String(args.id ?? "");
+        const kind = String(args.kind ?? "") as SessionLinkKind;
+        const refId = String(args.ref_id ?? "");
+        this.workSessions = this.workSessions.map((session) => {
+          if (session.id !== id) return session;
+          const links = session.links ?? [];
+          if (links.some((link) => link.kind === kind && link.ref_id === refId)) return session;
+          const link: SessionLink = { session_id: id, kind, ref_id: refId, added_at: now() };
+          return { ...session, links: [...links, link], last_activity_at: now() };
+        });
+        return undefined as T;
+      }
+      case "remove_work_session_link": {
+        const id = String(args.id ?? "");
+        const kind = String(args.kind ?? "") as SessionLinkKind;
+        const refId = String(args.ref_id ?? "");
+        this.workSessions = this.workSessions.map((session) =>
+          session.id === id
+            ? { ...session, links: (session.links ?? []).filter((link) => !(link.kind === kind && link.ref_id === refId)) }
+            : session,
+        );
+        return undefined as T;
+      }
+      case "complete_folder": {
+        // Мок повторяет поведение Rust: домашний каталог сразу, дальше — по
+        // набранному. Фикстура домашнего каталога одинакова в тестах.
+        const prefix = String(args.prefix ?? "").trim();
+        const home = "/Users/dev";
+        const known = [
+            "Projects",
+            "Projects/backend",
+            "Projects/frontend",
+            "Projects/temporality",
+            "Projects/infra",
+            "Projects/notes",
+            "Documents",
+          ];
+        const normalized =
+          prefix === "" || prefix === "~"
+            ? ""
+            : prefix.startsWith("~/")
+              ? prefix.slice(2)
+              : prefix.startsWith("/")
+                ? prefix.slice(home.length + 1)
+                : prefix;
+        const listingSelf = prefix === "" || prefix.endsWith("/") || prefix === "~";
+        const normalizedClean = normalized.replace(/\/+$/, "");
+        const base = listingSelf ? normalizedClean : normalizedClean.split("/").slice(0, -1).join("/");
+        const partial = listingSelf ? "" : normalizedClean.split("/").pop() ?? "";
+        const basePath = base === "" ? home : `${home}/${base}`;
+        void basePath;
+        const displayBase = base === "" ? "~" : `~/${base}`;
+        const candidates = known
+          .filter((dir) => {
+            const parent = dir.split("/").slice(0, -1).join("/");
+            if (parent !== base) return false;
+            const name = dir.split("/").pop() ?? dir;
+            return partial === "" || name.toLowerCase().includes(partial.toLowerCase());
+          })
+          .map((dir) => ({
+            path: `${home}/${dir}`,
+            display: `~/${dir}`,
+            name: dir.split("/").pop() ?? dir,
+            is_git: dir === "Projects/temporality" || dir === "Projects/backend" || dir === "Projects/frontend",
+          }));
+        // Завершающий слеш — это тот же каталог: «~/Projects/frontend/» и
+        // «~/Projects/frontend» обязаны опознаваться одинаково.
+        const typedPath = normalizedClean === "" ? home : `${home}/${normalizedClean}`;
+        const typedExists = normalizedClean === "" || known.includes(normalizedClean);
+        return {
+          base: displayBase,
+          current: typedExists
+            ? {
+                path: typedPath,
+                display: normalized === "" ? "~" : `~/${normalized}`,
+                name: normalized === "" ? "dev" : normalized.split("/").pop() ?? normalized,
+                is_git: ["Projects/temporality", "Projects/backend", "Projects/frontend"].includes(normalized),
+              }
+            : null,
+          candidates,
+        } as T;
+      }
+      case "list_calendar_events": {
+        const from = args.from as string | undefined;
+        const to = args.to as string | undefined;
+        const lo = from ? new Date(from).getTime() : Number.NEGATIVE_INFINITY;
+        const hi = to ? new Date(to).getTime() : Number.POSITIVE_INFINITY;
+        // Вырожденный/пустой диапазон — без фильтра (совместимо с mock-клиентами).
+        if (!(hi > lo)) return this.calendarEvents as T;
+        return this.calendarEvents.filter((e) => {
+          const start = new Date(e.start).getTime();
+          const end = new Date(e.end).getTime();
+          return start < hi && end > lo;
+        }) as T;
+      }
+      case "list_time_blocks": {
+        const day = args.day as string | undefined;
+        if (day === undefined) return this.timeBlocks as T;
+        const lo = Date.parse(`${day}T00:00:00Z`);
+        const hi = lo + 24 * 60 * 60 * 1000;
+        return this.timeBlocks.filter((block) => {
+          const start = new Date(block.start).getTime();
+          const end = new Date(block.end).getTime();
+          return start < hi && end > lo;
+        }) as T;
+      }
+      case "list_planning_suggestions":
+        return this.planningSuggestions as T;
+      case "resolve_planning_suggestion": {
+        const id = args.id as string;
+        this.planningSuggestions = this.planningSuggestions.filter((s) => s.id !== id);
+        return undefined as unknown as T;
+      }
+      case "list_workspaces":
+      case "list_goals":
+        return [] as T;
+      case "create_goal": {
+        const cmd = args.cmd as { title: string; description?: string; workspace_id: string };
+        return {
+          id: `goal-local-${Math.random().toString(36).slice(2, 8)}`,
+          workspace_id: cmd.workspace_id,
+          title: cmd.title,
+          description: cmd.description,
+          status: "active",
+          updated_at: new Date().toISOString(),
+        } as T;
+      }
+      case "upload_chat_attachment": {
+        const name = (args.name ?? "file.txt") as string;
+        return {
+          id: `art-local-${Math.random().toString(36).slice(2, 8)}`,
+          kind: "document",
+          title: name,
+          mime_type: "text/plain",
+          created_at: new Date().toISOString(),
+          current_version: "v1",
+          versions: [{ id: "v1", version: 1, created_at: new Date().toISOString() }],
+          review_state: "pending",
+        } as unknown as T;
+      }
+      case "set_task_recurrence": {
+        const cmd = args.cmd as { task_id: string; frequency: string; interval?: number; by_weekday?: string[] };
+        this.tasks = this.tasks.map((t) =>
+          t.id === cmd.task_id
+            ? {
+                ...t,
+                recurrence: {
+                  frequency: cmd.frequency,
+                  interval: cmd.interval ?? 1,
+                  by_weekday: cmd.by_weekday ?? [],
+                },
+                updated_at: now(),
+              }
+            : t,
+        );
+        return undefined as unknown as T;
+      }
+      case "clear_task_recurrence": {
+        const taskId = (args.task_id ?? args.taskId) as string;
+        this.tasks = this.tasks.map((t) =>
+          t.id === taskId ? { ...t, recurrence: undefined, updated_at: now() } : t,
+        );
+        return undefined as unknown as T;
+      }
+      case "list_users":
+        return [
+          {
+            id: "alice",
+            display_name: "Алиса",
+            email: "alice@example.com",
+            availability: "unknown",
+          },
+          {
+            id: "bob",
+            display_name: "Борис",
+            email: "bob@example.com",
+            availability: "unknown",
+          },
+        ] as T;
+      case "undelegate_task": {
+        const taskId = (args.task_id ?? args.taskId) as string;
+        this.tasks = this.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                delegated_agent_id: undefined,
+                delegated_agent_task_id: undefined,
+                status: "planned" as const,
+                updated_at: now(),
+              }
+            : t,
+        );
+        return this.tasks.find((t) => t.id === taskId) as T;
+      }
+      case "save_artifact_file": {
+        return `/mock/${(args.name ?? "file") as string}` as T;
+      }
+      case "complete_folder": {
+        // Дополнение каталогов: dev-режим отвечает так же, как настоящая
+        // машина, — домашний каталог при пустом вводе и его подкаталоги.
+        const prefix = String(args.prefix ?? "").trim();
+        const home = "/Users/dev";
+        if (prefix === "" || prefix === "~") {
+          return {
+            base: home,
+            current: { path: home, display: "~", name: "dev", is_git: false },
+            candidates: [
+              { path: `${home}/Projects`, display: "~/Projects", name: "Projects", is_git: false },
+              { path: `${home}/Documents`, display: "~/Documents", name: "Documents", is_git: false },
+              { path: `${home}/tmp`, display: "~/tmp", name: "tmp", is_git: false },
+            ],
+          } as T;
+        }
+        const normalized = prefix.replace(/\/$/, "");
+        const known: Record<string, { name: string; is_git: boolean }[]> = {
+          "/Users/dev/Projects": [
+            { name: "backend", is_git: true },
+            { name: "frontend", is_git: true },
+            { name: "temporality", is_git: true },
+            { name: "notes", is_git: false },
+          ],
+        };
+        const children = known[normalized] ?? [];
+        return {
+          base: normalized,
+          current: { path: normalized, display: normalized.replace(home, "~"), name: normalized.split("/").pop() ?? normalized, is_git: children.length > 0 },
+          candidates: children
+            .filter((child) => child.name.toLowerCase().startsWith(normalized.split("/").pop() === "" ? "" : "") || true)
+            .map((child) => ({
+              path: `${normalized}/${child.name}`,
+              display: `${normalized.replace(home, "~")}/${child.name}`,
+              name: child.name,
+              is_git: child.is_git,
+            })),
+        } as T;
+      }
+      case "probe_folder": {
+        const path = String(args.path ?? "").trim().replace(/\/$/, "");
+        const isGit = path.includes("backend") || path.includes("frontend") || path.includes("temporality");
+        return {
+          path,
+          exists: !path.includes("missing"),
+          is_dir: !path.includes("missing"),
+          is_git: isGit,
+          name: path.split("/").pop() ?? path,
+          branch: isGit ? "main" : undefined,
+          under_home: path.startsWith("/Users/dev"),
+        } as T;
       }
       case "terminal_open": {
         const sessionId = String(args.session_id ?? "");
