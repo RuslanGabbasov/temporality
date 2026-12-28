@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button, cx } from "../../design";
+import { Button, cx, currentTheme } from "../../design";
 import { useLocale } from "../../i18n";
 import {
   TERMINAL_DATA_EVENT,
@@ -22,7 +22,8 @@ import {
   writeTerminal,
   type TerminalInfo,
 } from "../../api/terminal";
-import { parseAnsi } from "./ansi";
+import { parseAnsi, type TerminalSpan } from "./ansi";
+import { readableOn, type AnsiTheme } from "./ansiPalette";
 import { subscribeTerminalData } from "./terminalEvents";
 
 export interface TerminalPaneProps {
@@ -105,7 +106,19 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
     observer.observe(node);
     return () => observer.disconnect();
   }, [active?.id]);
-  const lines = useMemo(() => parseAnsi(activeId === undefined ? "" : (output[activeId] ?? "")), [activeId, output]);
+  // Палитра терминала следует теме приложения: в тёмной и светлой расцветка
+  // вывода разная, иначе часть цветов не читается.
+  const [theme, setTheme] = useState<AnsiTheme>(() => (currentTheme() === "dark" ? "dark" : "light"));
+  useEffect(() => {
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => setTheme(currentTheme() === "dark" ? "dark" : "light"));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
+  const lines = useMemo(
+    () => parseAnsi(activeId === undefined ? "" : (output[activeId] ?? ""), theme),
+    [activeId, output, theme],
+  );
 
   useEffect(() => {
     const node = outputRef.current;
@@ -197,14 +210,7 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
                   " "
                 ) : (
                   line.spans.map((span, spanIndex) => (
-                    <span
-                      key={spanIndex}
-                      className={cx(
-                        span.color !== undefined && `term__color-${span.color}`,
-                        span.bold === true && "term__bold",
-                        span.dim === true && "term__dim",
-                      )}
-                    >
+                    <span key={spanIndex} style={spanStyle(span)}>
                       {span.text}
                     </span>
                   ))
@@ -246,3 +252,28 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
 }
 
 export { TERMINAL_DATA_EVENT, resizeTerminal };
+
+/**
+ * Оформление фрагмента вывода.
+ *
+ * Цвета приходят данными из самой палитры терминала, поэтому здесь inline-стиль,
+ * а не классы: 256-цветный режим и truecolor нельзя выразить таблицей классов.
+ * Инверсия (SGR 7) меняет местами цвет текста и фона — так выделяют найденное
+ * в `rg` и подсвечивают курсор.
+ */
+function spanStyle(span: TerminalSpan): React.CSSProperties {
+  const background = span.inverse === true ? span.color : span.background;
+  const explicit = span.inverse === true ? span.background : span.color;
+  // Фон задан, а цвет текста — нет: подбираем контрастный, иначе в тёмной теме
+  // светлый текст ложится на светлый фон (так красят `rg` и подсветка поиска).
+  const color = explicit ?? (background !== undefined ? readableOn(background) : undefined);
+  return {
+    ...(color !== undefined ? { color } : {}),
+    ...(background !== undefined ? { backgroundColor: background } : {}),
+    ...(span.bold === true ? { fontWeight: 600 } : {}),
+    ...(span.dim === true ? { opacity: 0.65 } : {}),
+    ...(span.italic === true ? { fontStyle: "italic" } : {}),
+    ...(span.underline === true ? { textDecoration: "underline" } : {}),
+    ...(span.strike === true ? { textDecoration: "line-through" } : {}),
+  };
+}

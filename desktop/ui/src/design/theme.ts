@@ -61,3 +61,15 @@ export function systemPrefersDark(): boolean {
   const match = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
   return match?.matches ?? false;
 }
+
+/**
+ * Тема, применённая к документу прямо сейчас: явный выбор человека важнее
+ * системной настройки. Нужна там, где цвет нельзя выразить токеном — например,
+ * палитре терминала, у которой своя семантика и два набора цветов.
+ */
+export function currentTheme(): ResolvedTheme {
+  const root = globalThis.document?.documentElement;
+  const explicit = root?.getAttribute("data-theme");
+  if (explicit === "dark" || explicit === "light") return explicit;
+  return systemPrefersDark() ? "dark" : "light";
+}

@@ -1294,31 +1294,6 @@
   min-height: 1.5em;
 }
 
-.term__bold {
-  font-weight: 600;
-}
-
-.term__dim {
-  opacity: 0.7;
-}
-
-.term__color-black { color: var(--color-text-muted); }
-.term__color-red,
-.term__color-brightRed { color: var(--color-danger); }
-.term__color-green,
-.term__color-brightGreen { color: var(--color-success); }
-.term__color-yellow,
-.term__color-brightYellow { color: var(--color-warning); }
-.term__color-blue,
-.term__color-brightBlue,
-.term__color-cyan,
-.term__color-brightCyan { color: var(--color-info); }
-.term__color-magenta,
-.term__color-brightMagenta { color: var(--color-accent); }
-.term__color-white,
-.term__color-brightWhite,
-.term__color-brightBlack { color: var(--color-text); }
-
 .term__input-row {
   display: flex;
   align-items: center;

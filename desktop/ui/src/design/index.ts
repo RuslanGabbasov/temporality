@@ -55,5 +55,14 @@ export {
   isSameDay,
   startOfDay,
 } from "./format";
-export { applyTheme, isThemeSetting, loadStoredTheme, resolveTheme, storeTheme, storedThemeRaw, systemPrefersDark } from "./theme";
+export {
+  applyTheme,
+  currentTheme,
+  isThemeSetting,
+  loadStoredTheme,
+  resolveTheme,
+  storeTheme,
+  storedThemeRaw,
+  systemPrefersDark,
+} from "./theme";
 export type { ResolvedTheme, ThemeSetting } from "./theme";

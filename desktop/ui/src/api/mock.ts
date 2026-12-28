@@ -1761,12 +1761,18 @@ export class MockDesktopClient implements DesktopClient {
           command === ""
             ? "\r\n"
             : command === "ls"
-              ? "auth  src  README.md\r\n"
-              : command.startsWith("echo ")
-                ? `${command.slice(5)}\r\n`
-                : command === "pwd"
-                  ? `${terminal.cwd}\r\n`
-                  : `выполнено в ${terminal.cwd}: ${command}\r\n`;
+              // Настоящий цветной вывод: 256-цветный режим, жирный и приглушённый —
+              // так красит ls --color, и терминал обязан это показать.
+              ? "\u001b[1;34mauth\u001b[0m  \u001b[1;34msrc\u001b[0m  README.md  \u001b[38;5;208mdeploy.sh\u001b[0m\r\n"
+              : command === "git"
+                ? "\u001b[32mизменено:   auth/session.ts\u001b[0m\r\n\u001b[31mудалено:    legacy/token.ts\u001b[0m\r\n\u001b[33mновый файл: auth/session.test.ts\u001b[0m\r\n"
+                : command === "colors"
+                  ? "\u001b[31mкрасный\u001b[0m \u001b[32mзелёный\u001b[0m \u001b[33mжёлтый\u001b[0m \u001b[34mсиний\u001b[0m \u001b[35mпурпурный\u001b[0m \u001b[36mголубой\u001b[0m\r\n\u001b[1mжирный\u001b[0m \u001b[3mкурсив\u001b[0m \u001b[4mподчёркнутый\u001b[0m \u001b[7mинверсия\u001b[0m\r\n\u001b[38;5;196m256-цветный красный\u001b[0m \u001b[38;2;255;128;0mtruecolor оранжевый\u001b[0m\r\n\u001b[44mфон синий\u001b[0m \u001b[42mфон зелёный\u001b[0m\r\n"
+                  : command.startsWith("echo ")
+                    ? `${command.slice(5)}\r\n`
+                    : command === "pwd"
+                      ? `${terminal.cwd}\r\n`
+                      : `выполнено в ${terminal.cwd}: ${command}\r\n`;
         terminal.scrollback += `$ ${command}\r\n${answer}`;
         for (const handler of this.terminalHandlers) {
           handler({ terminal_id: terminalId, chunk: `$ ${command}\r\n${answer}` });

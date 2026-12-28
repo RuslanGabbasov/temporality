@@ -171,6 +171,8 @@
     --color-danger-soft: #382622;
     --color-info: #7fa39e;
     --color-info-soft: #21312e;
+    --color-amber: #e09b5a;
+    --color-amber-soft: #3a2e20;
     --color-overlay: rgba(0, 0, 0, 0.55);
     --color-focus: #7fb8ae;
   }
@@ -208,6 +210,8 @@
   --color-danger-soft: #382622;
   --color-info: #7fa39e;
   --color-info-soft: #21312e;
+  --color-amber: #e09b5a;
+  --color-amber-soft: #3a2e20;
   --color-overlay: rgba(0, 0, 0, 0.55);
   --color-focus: #7fb8ae;
 }
