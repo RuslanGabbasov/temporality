@@ -239,9 +239,11 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 		return StartBackgroundTaskResult{}, err
 	}
 	prompt := buildBackgroundTaskPrompt(request)
-	// The `@folder:` mention rides the user's message, not the Lead's brief: a
-	// paraphrased objective must not drop the folder the user actually named.
+	// The `@folder:` and `@env:` mentions ride the user's message, not the
+	// Lead's brief: a paraphrased objective must not drop the folder or the
+	// execution surface the user actually named.
 	prompt = agent.AppendFolderMentions(prompt, conversationOriginFolderText(origin))
+	prompt = agent.AppendEnvMentions(prompt, conversationOriginFolderText(origin))
 	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
 	// Внешнее исполнение — из разговора: явный тумблер чата/десктопа
 	// наследуется фоновой задачей, дети делегирования наследуют его дальше.
@@ -505,6 +507,7 @@ func (l *conversationTaskLauncher) AmendBackgroundTask(ctx context.Context, conv
 	// Same rule as a fresh launch: the folder the user named in this message
 	// reaches the continuation run even when the instruction paraphrases it.
 	prompt = agent.AppendFolderMentions(prompt, conversationOriginFolderText(origin))
+	prompt = agent.AppendEnvMentions(prompt, conversationOriginFolderText(origin))
 	input := agent.RunInput{RunID: runID, Project: task.ProjectID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: task.Title, Prompt: prompt}
 	input.ExternalExecution = conversationExternalExecution(conversation)
 	input.HintQuery = strings.TrimSpace(task.Title + "\n" + strings.TrimSpace(instruction))

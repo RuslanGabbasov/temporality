@@ -212,3 +212,113 @@ func TestResolveMentionsMentionsOnlyEntitiesThatExist(t *testing.T) {
 		t.Fatalf("prose token reported as a reference:\n%s", block)
 	}
 }
+
+// The `@env:` mention: the user names WHERE the task should run — their own
+// machine, the server sandbox, or a named external target. It is parsed like
+// the folder mention and rendered as its own prompt block.
+func TestParseEnvMentions(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{name: "sandbox", text: "прогони тесты @env:sandbox", want: []string{"sandbox"}},
+		{name: "local", text: "@env:local проверь сборку", want: []string{"local"}},
+		{name: "named target", text: "задеплой @env:stand-2", want: []string{"stand-2"}},
+		{name: "deduplicated", text: "@env:stand-2 и ещё @env:stand-2", want: []string{"stand-2"}},
+		{name: "case kept as written", text: "@env:Stand-2", want: []string{"Stand-2"}},
+		{name: "none", text: "обычная просьба без среды", want: nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := EnvMentionsFromText(test.text)
+			if len(got) != len(test.want) {
+				t.Fatalf("EnvMentionsFromText(%q) = %v, want %v", test.text, got, test.want)
+			}
+			for i := range got {
+				if got[i] != test.want[i] {
+					t.Fatalf("EnvMentionsFromText(%q) = %v, want %v", test.text, got, test.want)
+				}
+			}
+		})
+	}
+}
+
+// `@env:` is a surface, not a registry entity: it must not reach the entity
+// lookup and must not be reported as an unresolved workspace id.
+func TestEnvMentionIsNotAWorkspaceEntity(t *testing.T) {
+	refs := ParseMentions("выполни @env:sandbox и @task:razbor")
+	for _, ref := range refs {
+		if ref.Kind == "env" && ref.ID != "sandbox" {
+			t.Fatalf("unexpected env ref: %+v", ref)
+		}
+		if ref.Kind == "" && ref.ID == "sandbox" {
+			t.Fatalf("env word leaked into the plain-id pass: %+v", ref)
+		}
+	}
+	// A bare `@env` scaffold names nothing and must not become an entity.
+	for _, ref := range ParseMentions("@env сделай это") {
+		if ref.ID == "env" {
+			t.Fatalf("bare @env scaffold must be masked, got %+v", ref)
+		}
+	}
+}
+
+func TestRenderExecutionSurfaceBlock(t *testing.T) {
+	// The server sandbox: run_command, never local_shell.
+	block := RenderExecutionSurfaceBlock("прогони @env:sandbox", true)
+	if !strings.Contains(block, "run_command") || !strings.Contains(block, "local_shell") {
+		t.Fatalf("sandbox block must name both surfaces: %q", block)
+	}
+	// The user's own machine: local_shell.
+	block = RenderExecutionSurfaceBlock("проверь @env:local", true)
+	if !strings.Contains(block, "local_shell") {
+		t.Fatalf("local block must steer local_shell: %q", block)
+	}
+	// Without local execution the agent must say so instead of silently
+	// running somewhere else.
+	block = RenderExecutionSurfaceBlock("проверь @env:local", false)
+	if !strings.Contains(block, "no local execution") {
+		t.Fatalf("local block without local execution must refuse: %q", block)
+	}
+	// A named external target: resolve it in the registry and ask for a mandate.
+	block = RenderExecutionSurfaceBlock("задеплой @env:stand-2", true)
+	if !strings.Contains(block, "execution.targets.list") ||
+		!strings.Contains(block, "execution.exec") ||
+		!strings.Contains(block, "execution.mandate.request") ||
+		!strings.Contains(block, "stand-2") {
+		t.Fatalf("target block must steer the external tools: %q", block)
+	}
+	// The directive never widens reach: the kernel's access checks are named.
+	if !strings.Contains(block, "access checks") {
+		t.Fatalf("block must keep the mandate boundary explicit: %q", block)
+	}
+	// No mention, but local execution is available: the user's own machine is
+	// the default, and that is stated rather than left to the model's choice.
+	got := RenderExecutionSurfaceBlock("обычная задача", true)
+	if !strings.Contains(got, "local_shell") || !strings.Contains(got, "default") {
+		t.Fatalf("no mention with local execution must state the default: %q", got)
+	}
+	// No mention and no local execution: nothing to say.
+	if got := RenderExecutionSurfaceBlock("обычная задача", false); got != "" {
+		t.Fatalf("no mention without local execution must render nothing, got %q", got)
+	}
+}
+
+// The surface named by the user must survive a paraphrased brief, like the
+// folder does.
+func TestAppendEnvMentions(t *testing.T) {
+	got := AppendEnvMentions("Прогони тесты", "прогони тесты @env:sandbox")
+	if !strings.Contains(got, "@env:sandbox") {
+		t.Fatalf("surface mention must reach the prompt: %q", got)
+	}
+	// Already present — not repeated.
+	again := AppendEnvMentions("Прогони тесты @env:sandbox", "прогони тесты @env:sandbox")
+	if strings.Count(again, "@env:sandbox") != 1 {
+		t.Fatalf("surface mention must not be duplicated: %q", again)
+	}
+	// Nothing named — prompt unchanged.
+	if plain := AppendEnvMentions("Прогони тесты", "прогони тесты"); plain != "Прогони тесты" {
+		t.Fatalf("prompt without mentions must stay unchanged: %q", plain)
+	}
+}

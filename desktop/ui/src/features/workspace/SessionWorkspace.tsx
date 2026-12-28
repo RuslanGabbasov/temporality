@@ -12,7 +12,7 @@
  * этот разговор меняет в коде.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   AgentRun,
@@ -32,6 +32,7 @@ import { TerminalsView } from "./TerminalsView";
 import { EnvironmentMenu } from "./EnvironmentMenu";
 import {
   attachCheckout,
+  detachCheckout,
   loadEnvironment,
   loadWorkspaceState,
   markVisited,
@@ -40,6 +41,7 @@ import {
   sessionRepositoryIds,
   type WorkspaceTab,
 } from "./model";
+import { addWorkSessionLink } from "../session/api";
 import { listCheckouts } from "../environment/repos/api";
 import { sessionTitleParts } from "./title";
 
@@ -67,13 +69,19 @@ export function SessionWorkspace({
   const [checkouts, setCheckouts] = useState<RepositoryCheckout[]>([]);
   const [error, setError] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
+  // Каталоги сессии на этой машине: их может не быть вовсе, и это нормально.
+  const [folders, setFolders] = useState<string[]>(() => loadEnvironment(session.id).folders);
+  // Диалоги, созданные в этом сеансе. Сервер о них ещё не знает, и перечитка
+  // списка не должна их стирать — иначе человек напишет агенту и его диалог
+  // исчезнет у него на глазах.
+  const [draftDialogs, setDraftDialogs] = useState<AgentTask[]>([]);
   // Имя работы правится там же, где показано: опечатка в названии — не повод
   // заводить новую сессию (§5.1 ТЗ).
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [savedTitle, setSavedTitle] = useState<string | undefined>();
 
-  const environment = useMemo(() => loadEnvironment(session.id), [session.id]);
+  const environment = useMemo(() => loadEnvironment(session.id), [session.id, folders]);
 
   // Персональное состояние рабочего места (§4.4): вкладка и выбранный диалог
   // переживают переключение сессий и перезапуск приложения.
@@ -88,6 +96,9 @@ export function SessionWorkspace({
     [session.id],
   );
 
+  const draftRef = useRef<AgentTask[]>([]);
+  draftRef.current = draftDialogs;
+
   const reload = useCallback(async () => {
     try {
       const [loadedTasks, loadedAgents, loadedRuns, loadedCheckouts] = await Promise.all([
@@ -97,7 +108,15 @@ export function SessionWorkspace({
         listCheckouts().catch(() => [] as RepositoryCheckout[]),
       ]);
       const dialogIds = new Set(sessionDialogIds(session));
-      setDialogs(loadedTasks.filter((task) => dialogIds.has(task.id)));
+      // Диалоги сессии с сервера плюс созданные только что: черновик живёт до
+      // первого сообщения и подтверждается сервером позже.
+      const fromServer = loadedTasks.filter((task) => dialogIds.has(task.id));
+      setDialogs((prev) => {
+        const created = draftRef.current.filter(
+          (draft) => !fromServer.some((task) => task.id === draft.id),
+        );
+        return [...created, ...fromServer, ...prev.filter((task) => !dialogIds.has(task.id) && !created.some((d) => d.id === task.id) && draftRef.current.some((d) => d.id === task.id))];
+      });
       setAgents(loadedAgents);
       setRuns(loadedRuns);
       // Копии этой сессии: привязанные к её репозиториям либо выбранные
@@ -129,17 +148,55 @@ export function SessionWorkspace({
     markVisited(session.id);
   }, [session.id]);
 
-  // Рабочее окружение восстанавливается само (§4.2 ТЗ): если человек ещё не
-  // выбирал каталог, но сессии уже известна рабочая копия — она и есть её
-  // окружение, а не «каталог не выбран» рядом с показанным diff.
-  useEffect(() => {
-    if (checkouts.length === 0) return;
-    const environment = loadEnvironment(session.id);
-    if (environment.checkoutPath !== undefined && checkouts.some((item) => item.path === environment.checkoutPath)) {
-      return;
-    }
-    attachCheckout(session.id, checkouts[0]!.path);
-  }, [checkouts, session.id]);
+  // Каталог сессии не привязывается сам: к сессии может быть привязано
+  // несколько каталогов, а может не быть ни одного — работа идёт и на сервере.
+  // Автопривязка первой попавшейся копии делала локальный путь обязательным,
+  // хотя человек его не выбирал.
+
+  const attach = useCallback(
+    (path: string) => {
+      attachCheckout(session.id, path);
+      setFolders(loadEnvironment(session.id).folders);
+    },
+    [session.id],
+  );
+
+  const detach = useCallback(
+    (path: string) => {
+      detachCheckout(session.id, path);
+      setFolders(loadEnvironment(session.id).folders);
+    },
+    [session.id],
+  );
+
+  // Диалог создаётся первым сообщением в чате: ждать, пока человек найдёт
+  // кнопку «начать диалог», — это и есть блокирующий путь.
+  const createDialog = useCallback(
+    async (dialogId: string, firstText: string): Promise<void> => {
+      const at = new Date().toISOString();
+      const draft = {
+        id: dialogId,
+        agent_id: agents[0]?.id ?? "",
+        // Имя диалога — первые слова человека без служебных упоминаний:
+        // «Посмотри код в @folder:~/Projects» называет разговор «Посмотри код
+        // в», а не строкой с путём.
+        title: dialogTitle(firstText, t("chat.newDialog")),
+        status: "idle",
+        artifact_ids: [],
+        created_at: at,
+        updated_at: at,
+      } as AgentTask;
+      setDraftDialogs((prev) => [draft, ...prev]);
+      setDialogs((prev) => [draft, ...prev.filter((task) => task.id !== dialogId)]);
+      try {
+        await addWorkSessionLink(session.id, "dialog", dialogId);
+      } catch {
+        // Связь создастся, когда диалог материализуется на сервере: сбой здесь
+        // не должен мешать человеку написать агенту.
+      }
+    },
+    [agents, session.id, t],
+  );
 
   const startRename = useCallback(() => {
     setDraftTitle(session.title ?? "");
@@ -171,7 +228,9 @@ export function SessionWorkspace({
     () => dialogs.filter((dialog) => dialog.status === "running" || dialog.status === "waiting").length,
     [dialogs],
   );
-  const folder = environment.checkoutPath ?? environment.folders[0] ?? checkouts[0]?.path;
+  const folder = folders[0] ?? environment.checkoutPath ?? checkouts[0]?.path;
+  // Изменения показываются, только если есть где их смотреть.
+  const hasChanges = folders.length > 0 || checkouts.length > 0;
   const shown = savedTitle === undefined ? session : { ...session, title: savedTitle };
   const title = sessionTitleParts(shown);
   const projectName = projects.find((project) => project.id === session.project_id)?.name;
@@ -226,7 +285,7 @@ export function SessionWorkspace({
               {[
                 projectName,
                 checkouts.length > 0 ? repositoryLabel(checkouts.length) : undefined,
-                folder,
+                folders.length > 1 ? t("ws.folders", { count: folders.length }) : folder,
               ]
                 .filter((part): part is string => part !== undefined && part !== "")
                 .map((part, index) => (
@@ -251,11 +310,16 @@ export function SessionWorkspace({
             <EnvironmentMenu
               sessionId={session.id}
               home={home}
+              folders={folders}
               checkouts={checkouts}
               onAttach={(path) => {
-                attachCheckout(session.id, path);
+                attach(path);
                 onSessionChanged();
                 void reload();
+              }}
+              onDetach={(path) => {
+                detach(path);
+                onSessionChanged();
               }}
             />
           </div>
@@ -285,26 +349,34 @@ export function SessionWorkspace({
 
       <div className="ws__body">
         {tab === "dialog" && (
-          <div className="ws__split">
-            <div className="ws__split-main">
-              <ChangesView
-                sessionId={session.id}
-                checkouts={checkouts}
-                compact
-                onAttach={(path) => {
-                  attachCheckout(session.id, path);
-                  void reload();
-                }}
-              />
-            </div>
+          /* Каталогов нет — чат занимает всё место. Пустая панель «укажите
+             каталог» во весь экран делала локальный путь обязательным, хотя
+             работа может идти на сервере. */
+          <div className={cx("ws__split", !hasChanges && "ws__split--full")}>
+            {hasChanges && (
+              <div className="ws__split-main">
+                <ChangesView
+                  sessionId={session.id}
+                  checkouts={checkouts}
+                  compact
+                  onAttach={(path) => {
+                    attach(path);
+                    void reload();
+                  }}
+                />
+              </div>
+            )}
             <AgentChat
               session={session}
               dialogs={dialogs}
               agents={agents}
               runs={runs}
+              folders={folders}
               activeDialogId={activeDialog?.id}
               loading={loading}
               onSelectDialog={(dialogId) => patch({ dialogId })}
+              onCreateDialog={createDialog}
+              onFolderMentioned={attach}
               onChanged={() => {
                 onSessionChanged();
                 void reload();
@@ -335,4 +407,15 @@ function repositoryLabel(count: number): string {
   if (mod10 === 1 && mod100 !== 11) return `${count} репозиторий`;
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} репозитория`;
   return `${count} репозиториев`;
+}
+
+/** Имя диалога по первому сообщению: без упоминаний и без лишней длины. */
+function dialogTitle(text: string, fallback: string): string {
+  const cleaned = text
+    .replace(/@folder:[^\s]+/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned === "") return fallback;
+  const line = cleaned.split("\n")[0] ?? cleaned;
+  return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line;
 }

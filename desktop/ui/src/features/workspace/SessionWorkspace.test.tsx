@@ -200,6 +200,53 @@ describe("рабочее место разработчика (§5, §8)", () => 
     expect(container.querySelector(".chat")).not.toBeNull();
   });
 
+  // «Я хочу, чтобы вся работа шла на сервере… Чат должен быть доступен сразу».
+  it("в сессии без диалогов можно писать агенту сразу, первое сообщение создаёт диалог", async () => {
+    // Сессия без единого диалога: именно здесь раньше чат был недоступен.
+    const emptySession = {
+      id: "wsess-notes",
+      title: "Разбор заметок по архитектуре",
+      created_at: "2026-12-22T10:00:00Z",
+      updated_at: "2026-12-22T10:00:00Z",
+      links: [],
+    } as unknown as WorkSession;
+    await render(emptySession);
+    const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
+    expect(input, "поле ввода есть и без диалогов").not.toBeNull();
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(input, "Разбери падение сборки на стенде");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    await act(async () => {
+      buttons("Отправить")[0]!.click();
+    });
+    await settle();
+
+    // Сообщение осталось в ленте, а диалог создался и назван по словам человека.
+    expect(text()).toContain("Разбери падение сборки на стенде");
+    expect(container.querySelector(".chat__dialog-title")?.textContent).toContain("Разбери падение сборки");
+  });
+
+  it("каталог, названный в чате, появляется в папках сессии", async () => {
+    await render(sessionB);
+    const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(input, "Посмотри код в @folder:~/Projects/frontend");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    await act(async () => {
+      buttons("Отправить")[0]!.click();
+    });
+    await settle();
+
+    expect(container.querySelector(".envmenu__current")?.textContent).toContain("~/Projects/frontend");
+  });
+
   it("имя сессии задаётся кликом по заголовку (§5.1)", async () => {
     await render(sessionA);
     expect(container.querySelector(".ws__rename")).not.toBeNull();
@@ -249,10 +296,14 @@ describe("рабочее место разработчика (§5, §8)", () => 
     expect(container.querySelector(".ws__title h1")?.textContent).toBe(before);
   });
 
-  it("каталог не выбран — предлагает выбрать, а не показывает пустую панель", async () => {
+  // «К сессии может быть привязано несколько каталогов, а может вовсе не быть
+  // ни одного, потому что я хочу, чтобы вся работа шла на сервере. А сейчас это
+  // блокирующий путь интерфейса».
+  it("без каталога работа не блокируется — чат занимает всё место", async () => {
     await render(sessionB);
-    // У сессии B нет привязанной рабочей копии.
-    expect(text()).toContain("Рабочая копия не выбрана");
-    expect(buttons("Указать каталог").length).toBe(1);
+    // Ни заглушки на пол-экрана, ни требования сначала указать папку.
+    expect(text()).not.toContain("Рабочая копия не выбрана");
+    expect(container.querySelector(".ws__split--full"), "чат занимает всю ширину").not.toBeNull();
+    expect(container.querySelector(".chat__input"), "написать агенту можно сразу").not.toBeNull();
   });
 });

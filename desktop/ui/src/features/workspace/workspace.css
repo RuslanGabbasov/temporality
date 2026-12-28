@@ -1480,3 +1480,85 @@
   font-size: 13px;
   cursor: pointer;
 }
+
+/* Каталогов нет — разговор занимает всё рабочее место. */
+.ws__split--full {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Подсказка упоминаний в композере диалога. */
+.composer-suggest {
+  margin: 0 0 8px;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md, 0 12px 28px rgba(15, 31, 29, 0.14));
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.composer-suggest__item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-suggest__item:hover {
+  background: var(--color-surface-2);
+}
+
+.composer-suggest__item--first {
+  background: var(--color-accent-soft);
+}
+
+.composer-suggest__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.composer-suggest__sub {
+  flex: 0 1 auto;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat__composer-hint {
+  font-size: 11.5px;
+}
+
+/* Список каталогов сессии: строка каталога и её удаление. */
+.envmenu__detach {
+  padding: 2px 6px;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.envmenu__detach:hover {
+  color: var(--color-danger);
+}
+
+.envmenu__note {
+  margin: 0;
+  font-size: 11.5px;
+}

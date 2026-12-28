@@ -1507,7 +1507,15 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	// user's own instruction, so it rides the turn even when no mention block
 	// would otherwise be rendered.
 	if trigger >= 0 {
-		if block := kernelagent.RenderWorkingFolderBlock(conversationMessageText(history[trigger].Content), externalExecution); block != "" {
+		text := conversationMessageText(history[trigger].Content)
+		if block := kernelagent.RenderWorkingFolderBlock(text, externalExecution); block != "" {
+			messages = append(messages, llm.Message{Role: "system", Content: block})
+		}
+		// The `@env:` mention of the message being answered: «выполни в
+		// песочнице / на стенде / на моём ноуте» must steer THIS turn's choice
+		// of shell surface, not only a run launched afterwards. The surface is
+		// the user's own instruction, so it rides the turn like the folder does.
+		if block := kernelagent.RenderExecutionSurfaceBlock(text, externalExecution); block != "" {
 			messages = append(messages, llm.Message{Role: "system", Content: block})
 		}
 	}

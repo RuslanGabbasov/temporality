@@ -37,6 +37,12 @@ var (
 	// user's machine for local execution) — the two forms are told apart at
 	// resolution time, not by the token shape.
 	mentionFolderRe = regexp.MustCompile(`(?i)@folder:([A-Za-z0-9~./_-]+)`)
+	// The execution-surface mention: `@env:sandbox`, `@env:local`, `@env:stand-2`.
+	// The user names WHERE the task should run — their own machine, the kernel's
+	// server sandbox, or a named external target. The word is an alias for the
+	// agent, not a hard routing rule: the kernel's mandate checks still decide
+	// what is actually allowed (see renderExecutionSurfaceBlock).
+	mentionEnvRe = regexp.MustCompile(`(?i)@env:([A-Za-z0-9][A-Za-z0-9._-]*)`)
 )
 
 // MentionRef is one candidate reference found in a prompt.
@@ -87,6 +93,16 @@ func ParseMentions(text string) []MentionRef {
 		}
 		add(MentionRef{Kind: "folder", ID: path, Explicit: true}, m[0], m[1])
 	}
+	// The execution-surface pass follows the folder one and masks the same way:
+	// `@env:sandbox` is a surface, never a bare `@env` plus a plain `sandbox`.
+	for _, m := range mentionEnvRe.FindAllStringSubmatchIndex(text, -1) {
+		name := text[m[2]:m[3]]
+		if name == "" {
+			masked = append(masked, span{m[0], m[1]})
+			continue
+		}
+		add(MentionRef{Kind: "env", ID: name, Explicit: true}, m[0], m[1])
+	}
 	for _, m := range mentionExplicitRe.FindAllStringSubmatchIndex(text, -1) {
 		add(MentionRef{Kind: strings.ToLower(text[m[2]:m[3]]), ID: text[m[4]:m[5]], Explicit: true}, m[0], m[1])
 	}
@@ -123,9 +139,10 @@ func isMentionWordByte(b byte) bool {
 }
 
 func isMentionKindName(id string) bool {
-	// "folder" is a mention kind too, but it resolves to a path, never to a
-	// registry entity — a bare `@folder` scaffold is masked like any other.
-	if id == "folder" {
+	// "folder" and "env" are mention kinds too, but they resolve to a path or
+	// an execution surface, never to a registry entity — a bare `@folder` or
+	// `@env` scaffold is masked like any other.
+	if id == "folder" || id == "env" {
 		return true
 	}
 	for _, kind := range mentionKinds {
@@ -170,6 +187,95 @@ func FolderMentionsFromText(text string) []string {
 // prompt). Empty when the text names no folder.
 func RenderWorkingFolderBlock(text string, localExecution bool) string {
 	return renderWorkingFolderBlock(FolderMentionsFromText(text), localExecution)
+}
+
+// EnvMentionsFromText returns every `@env:<name>` of a text in reading order,
+// deduplicated, as the user wrote them. The names stay unresolved here: the
+// agent maps them to the surface it actually has.
+func EnvMentionsFromText(text string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, ref := range ParseMentions(text) {
+		if ref.Kind != "env" || ref.ID == "" || seen[strings.ToLower(ref.ID)] {
+			continue
+		}
+		seen[strings.ToLower(ref.ID)] = true
+		names = append(names, ref.ID)
+	}
+	return names
+}
+
+// RenderExecutionSurfaceBlock is the exported execution-surface block for
+// callers that compose a prompt outside a run. Empty when the text names no
+// surface.
+func RenderExecutionSurfaceBlock(text string, localExecution bool) string {
+	return renderExecutionSurfaceBlock(EnvMentionsFromText(text), localExecution)
+}
+
+// renderExecutionSurfaceBlock is the `@env:` part of the run prompt: the user
+// named WHERE the task should run. Like the folder block, this is a directive
+// the user wrote and the agent follows — but it is not a routing rule the
+// kernel obeys blindly: every surface keeps its own mandate and policy checks,
+// and the agent must request a mandate when the surface needs one. Naming a
+// surface therefore never widens the agent's reach by itself.
+func renderExecutionSurfaceBlock(surfaces []string, localExecution bool) string {
+	if len(surfaces) == 0 {
+		// The user named nothing: the default is their own machine. Without
+		// this the model picks between the surfaces on its own, and «выполни на
+		// моём ноуте» turns into a guess instead of the user's stated default.
+		if !localExecution {
+			return ""
+		}
+		return "[Execution surface]\nNo surface was named, so the user's own machine is the default: use local_shell for commands that run code, and the server sandbox (run_command) only when the task needs no access to their machine. If the user named a target elsewhere in this conversation, that wins.\n"
+	}
+	var b strings.Builder
+	b.WriteString("[Execution surface]\n")
+	for _, raw := range surfaces {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		switch strings.ToLower(name) {
+		case "local", "me", "laptop", "desktop":
+			if !localExecution {
+				b.WriteString("The user asked to run this on their own machine, but this run has no local execution available — say so instead of running it somewhere else silently.\n")
+				continue
+			}
+			b.WriteString("The user asked you to run this on their own machine. Use local_shell for these commands and nothing else for them.\n")
+		case "sandbox", "server", "kernel", "server-sandbox":
+			b.WriteString("The user asked you to run this in the server sandbox. Use run_command for these commands (it executes in the kernel's own container), and do not use local_shell for them.\n")
+		default:
+			// A named external target: the agent resolves it against the registry
+			// it can actually see, and asks for a mandate when the target needs one.
+			b.WriteString(fmt.Sprintf("The user asked you to run this on the execution target %q. Call execution.targets.list to find that target by name or id, then run the commands there with execution.exec and its target_id. External targets require an explicit mandate: request one with execution.mandate.request when you do not have it, and never substitute another target if this one is unavailable — say so instead.\n", name))
+		}
+	}
+	b.WriteString("This names the surface for these commands only. Everything else in the task keeps its usual behaviour, and the kernel's own access checks still decide what is allowed there.\n")
+	return b.String()
+}
+
+// AppendEnvMentions carries the `@env:` mentions of a user message into a run
+// prompt the model composed, for the same reason as the folder ones: the
+// surface the user named must reach the executing agent verbatim even when the
+// wording around it is paraphrased.
+func AppendEnvMentions(prompt, userText string) string {
+	names := EnvMentionsFromText(userText)
+	if len(names) == 0 {
+		return prompt
+	}
+	var missing []string
+	for _, name := range names {
+		if !strings.Contains(prompt, "@env:"+name) {
+			missing = append(missing, "@env:"+name)
+		}
+	}
+	if len(missing) == 0 {
+		return prompt
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return strings.Join(missing, " ")
+	}
+	return strings.TrimRight(prompt, " \n") + "\n\n" + strings.Join(missing, " ")
 }
 
 // AppendFolderMentions carries the `@folder:` mentions of a user message into
@@ -231,10 +337,18 @@ func (a *Activities) ResolveMentions(ctx context.Context, request MentionRequest
 	// block. The block rides along even when the entity registries fail — the
 	// working folder is the user's explicit instruction, not a lookup result.
 	var folderPaths []string
+	var surfaces []string
 	entityRefs := make([]MentionRef, 0, len(refs))
 	for _, ref := range refs {
 		if ref.Kind == "folder" {
 			folderPaths = append(folderPaths, ref.ID)
+			continue
+		}
+		// Execution-surface mentions resolve to a SURFACE, never to a registry
+		// entity: like the folder ones, they are the user's instruction and
+		// render as their own block.
+		if ref.Kind == "env" {
+			surfaces = append(surfaces, ref.ID)
 			continue
 		}
 		entityRefs = append(entityRefs, ref)
@@ -297,13 +411,13 @@ func (a *Activities) ResolveMentions(ctx context.Context, request MentionRequest
 			unresolved = append(unresolved, "@"+name)
 		}
 	}
-	if len(resolved) == 0 && len(unresolved) == 0 && len(folderPaths) == 0 {
+	if len(resolved) == 0 && len(unresolved) == 0 && len(folderPaths) == 0 && len(surfaces) == 0 {
 		return "", nil
 	}
 	if len(unresolved) > mentionMaxEntries {
 		unresolved = append(unresolved[:mentionMaxEntries], "…")
 	}
-	return renderMentionBlock(resolved, unresolved, folderPaths, request.ExternalExecution), nil
+	return renderMentionBlock(resolved, unresolved, folderPaths, surfaces, request.ExternalExecution), nil
 }
 
 // mentionIndex fetches the metadata registry of one kind. Every source is
@@ -448,7 +562,7 @@ func (a *Activities) journalDo(ctx context.Context, method, endpoint string) (st
 	return string(body), response.StatusCode, nil
 }
 
-func renderMentionBlock(entities []mentionEntity, unresolved []string, folderPaths []string, localExecution bool) string {
+func renderMentionBlock(entities []mentionEntity, unresolved []string, folderPaths, surfaces []string, localExecution bool) string {
 	var b strings.Builder
 	if len(entities) > 0 || len(unresolved) > 0 {
 		b.WriteString("[Referenced workspace entities]\n")
@@ -469,6 +583,7 @@ func renderMentionBlock(entities []mentionEntity, unresolved []string, folderPat
 		}
 	}
 	b.WriteString(renderWorkingFolderBlock(folderPaths, localExecution))
+	b.WriteString(renderExecutionSurfaceBlock(surfaces, localExecution))
 	return b.String()
 }
 
