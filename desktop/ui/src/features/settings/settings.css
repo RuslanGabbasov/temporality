@@ -23,11 +23,18 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
-.settings__row > :first-child {
-  flex: 1;
+/* Поля сжимаются, кнопка — нет: в узком окне форма переносится, а не
+   обрезается. */
+.settings__row > :is(input, .input, select) {
+  flex: 1 1 140px;
   min-width: 0;
+}
+
+.settings__row > button {
+  flex: 0 0 auto;
 }
 
 .settings__status {
@@ -36,4 +43,44 @@
   gap: 10px;
   margin: 0;
   font-size: 12px;
+}
+
+.settings__token-toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.settings__token-toggle:hover {
+  color: var(--color-text);
+  text-decoration: underline;
+}
+
+.settings__note {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* Итог действия: вход, проверка связи, синхронизация. Цвет — только для
+   различения «получилось / не получилось», без ярких плашек. */
+.settings__message {
+  margin: 0;
+  font-size: 13px;
+}
+
+.settings__message--ok {
+  color: var(--color-success);
+}
+
+.settings__message--error {
+  color: var(--color-danger);
+}
+
+.settings__message--info {
+  color: var(--color-text-muted);
 }

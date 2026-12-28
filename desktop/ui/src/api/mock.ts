@@ -117,6 +117,9 @@ export class MockDesktopClient implements DesktopClient {
     scrollback: string;
   }[] = [];
   private terminalHandlers = new Set<(chunk: { terminal_id: string; chunk: string }) => void>();
+  // Вход на сервер: dev-режим начинает без входа, чтобы форму входа можно было
+  // пройти целиком, а не увидеть всегда «вы вошли».
+  private auth: { auth_state: string; user_id?: string } = { auth_state: "unauthenticated" };
   private cursor = 0;
 
   constructor() {
@@ -739,7 +742,7 @@ export class MockDesktopClient implements DesktopClient {
           queued_mutations: 0,
           reconnect_attempts: 0,
           protocol_version: "temporality.desktop/1",
-          auth_state: "authenticated",
+          auth_state: this.auth.auth_state,
           rejected_mutations: 0,
         } as T;
       }
@@ -748,18 +751,36 @@ export class MockDesktopClient implements DesktopClient {
           protocol_version: "temporality.desktop/1",
           server_time: now(),
         } as T;
-      case "login_server":
+      case "login_server": {
+        const login = String(args.login ?? "").trim();
+        const password = String(args.password ?? "");
+        // Настоящий сервер отвечает 401 на неверные данные — dev-режим ведёт
+        // себя так же, иначе ветку ошибки входа нельзя проверить.
+        if (login === "" || password === "" || password === "wrong") {
+          throw new Error("401: unauthorized");
+        }
+        this.auth = { auth_state: "authenticated", user_id: login };
         return {
           token: `mock-token-${Math.random().toString(36).slice(2, 8)}`,
-          user_id: "demo-user",
-          subject: "Demo User",
+          user_id: login,
+          subject: login,
         } as T;
-      case "set_server_token":
+      }
+      case "set_server_token": {
+        const token = String(args.token ?? "").trim();
+        if (token === "") throw new Error("токен не может быть пустым");
+        this.auth = { auth_state: "authenticated", user_id: "token-user" };
+        return {
+          base_url: this.settings.server_url ?? "http://localhost:8090",
+          auth_state: this.auth.auth_state,
+          user_id: this.auth.user_id,
+        } as T;
+      }
       case "get_server_auth":
         return {
           base_url: this.settings.server_url ?? "http://localhost:8090",
-          auth_state: "authenticated",
-          user_id: "demo-user",
+          auth_state: this.auth.auth_state,
+          user_id: this.auth.user_id,
         } as T;
       case "sync_state":
         return this.snapshot() as T;

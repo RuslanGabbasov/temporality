@@ -1,21 +1,36 @@
 /**
  * Настройки приложения — компактная панель (§9.2 ТЗ next-ux-refactoring2).
  *
- * Только то, что человек действительно настраивает: подключение к серверу,
- * оформление, уведомления, локальный исполнитель и запуск при входе. Никаких
- * панелей мониторинга: «Локальное окружение» со списком всех операций
- * исполнения удалено — им было невозможно пользоваться, а для работы оно не
- * нужно (§2.3 «не усложнять интерфейс ради демонстрации возможностей»).
+ * Только то, что человек действительно настраивает: подключение к серверу и
+ * вход, оформление, уведомления, локальный исполнитель и запуск при входе.
+ *
+ * Форма входа здесь обязательна, а не «дополнительно»: сессии, диалоги и
+ * очередь внимания живут на сервере, и без входа рабочее место пустое. Вход
+ * возможен двумя путями — логином с паролем и готовым токеном (OIDC или
+ * выданным вручную).
+ *
+ * Никаких панелей мониторинга: прежнее «Локальное окружение» со списком всех
+ * операций исполнения удалено — им было невозможно пользоваться.
  */
 
 import { useEffect, useState } from "react";
 
-import type { AppSettings, NotificationClass } from "../../api/types";
+import type { AppSettings } from "../../api/types";
 import { getDesktopClient } from "../../api/client";
 import { Badge, Button, Input, Modal, Select, Toggle } from "../../design";
 import { applyTheme, type ThemeSetting } from "../../design";
 import { resolveLocale, setLocale, storeLanguage, useLocale, type LanguageSetting } from "../../i18n";
 import { useConnectionStatus } from "../../app/connection";
+import {
+  explainLoginError,
+  loadAuthStatus,
+  normalizeServerUrl,
+  pingServer,
+  signIn,
+  signInWithToken,
+  syncState,
+  type ServerAuthStatus,
+} from "../../api/serverAuth";
 import "./settings.css";
 
 export interface SettingsPanelProps {
@@ -27,8 +42,14 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const connection = useConnectionStatus();
   const [settings, setSettings] = useState<AppSettings | undefined>();
   const [serverUrl, setServerUrl] = useState("");
+  const [login, setLogin] = useState("");
+  const [password, setPassword] = useState("");
+  const [token, setToken] = useState("");
+  const [tokenOpen, setTokenOpen] = useState(false);
+  const [auth, setAuth] = useState<ServerAuthStatus | null>(null);
+  const [status, setStatus] = useState<string | undefined>();
+  const [statusTone, setStatusTone] = useState<"ok" | "error" | "info">("info");
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [executor, setExecutor] = useState<string | undefined>();
 
   useEffect(() => {
@@ -37,8 +58,10 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
       .then((loaded) => {
         setSettings(loaded);
         setServerUrl(loaded.server_url ?? "");
+        setLogin(loaded.last_login ?? "");
       })
       .catch(() => undefined);
+    void loadAuthStatus().then(setAuth);
     // Состояние локального исполнителя — одной строкой, без списка операций.
     void getDesktopClient()
       .invoke<{ id: string; name?: string; connection_state: string }[]>("list_execution_nodes")
@@ -53,29 +76,102 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     if (settings === undefined) return;
     const merged = { ...settings, ...next };
     setSettings(merged);
-    setSaved(false);
     try {
       await getDesktopClient().invoke("update_settings", { settings: merged });
-      setSaved(true);
     } catch {
       // Настройка не сохранилась — состояние осталось прежним на сервере.
     }
   };
 
-  const connect = async (): Promise<void> => {
+  const say = (text: string, tone: "ok" | "error" | "info"): void => {
+    setStatus(text);
+    setStatusTone(tone);
+  };
+
+  const checkConnection = async (): Promise<void> => {
+    const normalized = normalizeServerUrl(serverUrl);
+    if (normalized === null) {
+      say(t("settings.invalidUrl"), "error");
+      return;
+    }
     setBusy(true);
-    setSaved(false);
+    say(t("settings.checking"), "info");
     try {
-      await getDesktopClient().invoke("update_settings", {
-        settings: { ...settings, server_url: serverUrl },
-      });
-      await getDesktopClient().invoke("sync_now");
-      await connection.refresh();
-      setSaved(true);
+      await getDesktopClient().invoke("update_settings", { settings: { ...settings, server_url: normalized } });
+      const ping = await pingServer();
+      say(t("settings.serverStatus", { info: ping.protocol_version }), "ok");
+    } catch (err) {
+      say(err instanceof Error ? err.message : String(err), "error");
     } finally {
       setBusy(false);
     }
   };
+
+  const doSignIn = async (): Promise<void> => {
+    const normalized = normalizeServerUrl(serverUrl);
+    if (normalized === null) {
+      say(t("settings.invalidUrl"), "error");
+      return;
+    }
+    if (login.trim() === "" || password === "") {
+      say(t("settings.loginRequired"), "error");
+      return;
+    }
+    setBusy(true);
+    say(t("settings.signingIn"), "info");
+    try {
+      await signIn({ serverUrl: normalized, login: login.trim(), password });
+      // Пароль не задерживается в состоянии ни на секунду дольше нужного.
+      setPassword("");
+      setAuth(await loadAuthStatus());
+      // Состояние входа показывает бейдж выше — здесь только итог действия,
+      // иначе одно и то же сообщалось бы дважды.
+      say(t("settings.signedIn"), "ok");
+      void connection.refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setPassword("");
+      say(
+        explainLoginError(message) === "credentials" ? t("settings.loginErrorHint") : message,
+        "error",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doSignInWithToken = async (): Promise<void> => {
+    if (token.trim() === "") return;
+    setBusy(true);
+    say(t("settings.savingToken"), "info");
+    try {
+      const result = await signInWithToken(token.trim());
+      setToken("");
+      setAuth(result);
+      say(t("settings.tokenSaved"), "ok");
+      void connection.refresh();
+    } catch (err) {
+      say(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doSync = async (): Promise<void> => {
+    setBusy(true);
+    say(t("settings.syncing"), "info");
+    try {
+      await syncState();
+      say(t("settings.stateSynced"), "ok");
+      void connection.refresh();
+    } catch (err) {
+      say(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signedIn = auth?.auth_state === "authenticated";
 
   return (
     <Modal open title={t("settings.title")} onClose={onClose} size="md">
@@ -89,15 +185,83 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               placeholder="http://server:3000"
               aria-label={t("settings.serverUrl")}
             />
-            <Button variant="secondary" size="sm" disabled={busy} onClick={() => void connect()}>
-              {t("settings.apply")}
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => void checkConnection()}>
+              {t("settings.check")}
             </Button>
           </div>
           <p className="settings__status">
             <Badge tone={connection.view.tone === "success" ? "success" : "warning"}>{connection.view.label}</Badge>
-            {saved && <span className="muted">{t("settings.saved")}</span>}
+            {connection.view.queuedMutations > 0 && (
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void doSync()}>
+                {t("settings.syncNow")}
+              </Button>
+            )}
           </p>
         </section>
+
+        {/* Вход: без него рабочее место пустое — сессии живут на сервере. */}
+        <section className="settings__group">
+          <h3>{t("settings.signIn")}</h3>
+          <p className="settings__status">
+            {signedIn ? (
+              <Badge tone="success">
+                {t("settings.signedInAs", { user: auth?.user_id ?? login })}
+              </Badge>
+            ) : (
+              <Badge tone="neutral">{t("settings.notSignedIn")}</Badge>
+            )}
+          </p>
+          <div className="settings__row">
+            <Input
+              value={login}
+              onValueChange={setLogin}
+              placeholder={t("settings.login")}
+              aria-label={t("settings.login")}
+              autoComplete="username"
+            />
+            <Input
+              type="password"
+              value={password}
+              onValueChange={setPassword}
+              placeholder={t("settings.password")}
+              aria-label={t("settings.password")}
+              autoComplete="current-password"
+            />
+            <Button variant="primary" size="sm" disabled={busy} onClick={() => void doSignIn()}>
+              {t("settings.signInAction")}
+            </Button>
+          </div>
+          <button
+            type="button"
+            className="settings__token-toggle"
+            aria-expanded={tokenOpen}
+            onClick={() => setTokenOpen((value) => !value)}
+          >
+            {tokenOpen ? t("settings.hideToken") : t("settings.useToken")}
+          </button>
+          {tokenOpen && (
+            <div className="settings__row">
+              <Input
+                type="password"
+                value={token}
+                onValueChange={setToken}
+                placeholder={t("settings.tokenPlaceholder")}
+                aria-label={t("settings.token")}
+                autoComplete="off"
+              />
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => void doSignInWithToken()}>
+                {t("settings.saveToken")}
+              </Button>
+            </div>
+          )}
+          <p className="muted settings__note">{t("settings.credentialsNote")}</p>
+        </section>
+
+        {status !== undefined && (
+          <p className={`settings__message settings__message--${statusTone}`} role="status">
+            {status}
+          </p>
+        )}
 
         <section className="settings__group">
           <h3>{t("settings.appearance")}</h3>
@@ -162,5 +326,3 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     </Modal>
   );
 }
-
-export type { NotificationClass };
