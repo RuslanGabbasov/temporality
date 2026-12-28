@@ -1,77 +1,39 @@
-/* Settings: секции настроек, статистика подключения и данных. */
+/* Настройки — компактная панель, а не страница мониторинга (§2.3 ТЗ). */
 
-.settings-sections {
+.settings {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  max-width: 720px;
+  gap: 18px;
 }
 
-.settings-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--space-4);
-  margin-bottom: var(--space-3);
-}
-
-.settings-stats {
+.settings__group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 10px;
 }
 
-.settings-stat {
+.settings__group h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.settings__row {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
+  gap: 8px;
 }
 
-.settings-stat-label {
-  min-width: 150px;
-  color: var(--color-text-muted);
+.settings__row > :first-child {
+  flex: 1;
+  min-width: 0;
 }
 
-.settings-origins {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-
-.settings-preview {
-  margin-top: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-2);
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-}
-
-.settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-
-.settings-muted {
-  margin: var(--space-2) 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-/* Мой компьютер (§13.1): тумблер доступности и состояние Connector. */
-.settings-workstation {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.settings-workstation-status {
+.settings__status {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  font-size: var(--text-sm);
+  gap: 10px;
+  margin: 0;
+  font-size: 12px;
 }

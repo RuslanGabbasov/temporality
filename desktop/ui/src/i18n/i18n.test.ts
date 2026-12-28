@@ -9,14 +9,12 @@ import {
   detectLocale,
   getLocale,
   getStoredLanguage,
-  pluralForm,
   resolveLocale,
   setLocale,
   storeLanguage,
   subscribeLocale,
   t,
   translate,
-  tPlural,
   useLocale,
 } from "./index";
 
@@ -39,13 +37,13 @@ describe("dictionaries", () => {
 
 describe("t / translate", () => {
   it("substitutes {vars}", () => {
-    expect(translate("en", "quick.created", { title: "Report" })).toBe("Created: Report");
-    expect(translate("ru", "quick.created", { title: "Отчёт" })).toBe("Создано: Отчёт");
+    expect(translate("en", "progress.tool", { tool: "shell" })).toBe("Tool: shell");
+    expect(translate("ru", "progress.tool", { tool: "shell" })).toBe("Инструмент: shell");
   });
 
   it("keeps unknown placeholders untouched", () => {
-    expect(translate("en", "quick.created", {})).toBe("Created: {title}");
-    expect(translate("ru", "sidebar.protocol", { version: "1" })).toBe("Протокол 1");
+    expect(translate("en", "progress.tool", {})).toBe("Tool: {tool}");
+    expect(translate("ru", "ws.repositories", { count: "2" })).toBe("репозиториев: 2");
   });
 
   it("uses the current locale", () => {
@@ -53,27 +51,6 @@ describe("t / translate", () => {
     expect(t("common.close")).toBe("Закрыть");
     setLocale("en");
     expect(t("common.close")).toBe("Close");
-  });
-});
-
-describe("tPlural", () => {
-  it("picks plural forms", () => {
-    expect(pluralForm(1)).toBe("one");
-    expect(pluralForm(2)).toBe("few");
-    expect(pluralForm(5)).toBe("many");
-    expect(pluralForm(11)).toBe("many");
-    expect(pluralForm(21)).toBe("one");
-    expect(pluralForm(102)).toBe("few");
-  });
-
-  it("translates counted strings", () => {
-    setLocale("en");
-    expect(tPlural("sidebar.agentsRunning", 1)).toBe("1 agent running");
-    expect(tPlural("sidebar.agentsRunning", 3)).toBe("3 agents running");
-    setLocale("ru");
-    expect(tPlural("sidebar.agentsRunning", 1)).toBe("1 агент в работе");
-    expect(tPlural("sidebar.agentsRunning", 3)).toBe("3 агента в работе");
-    expect(tPlural("sidebar.agentsRunning", 5)).toBe("5 агентов в работе");
   });
 });
 

@@ -1,0 +1,100 @@
+/**
+ * Контракт вёрстки рабочего места (§9, §14 ТЗ next-ux-refactoring2).
+ *
+ * Проверяется исходный CSS, а не отрисовка: так ловятся регрессии, из-за
+ * которых интерфейс уже ломался — горизонтальная прокрутка рабочего
+ * пространства, схлопнувшиеся точки-индикаторы и правила, потерянные при
+ * перестановке файлов. Живая проверка в окне это не заменяет, но фиксирует
+ * контракт.
+ *
+ * Файлы читаются с диска (node:fs): vitest по умолчанию не обрабатывает CSS, и
+ * import.meta.glob("?raw") возвращал пустые строки — тест проходил вхолостую.
+ */
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+const srcDir = fileURLToPath(new URL("..", import.meta.url));
+
+function collectCss(dir: string, out: string[] = []): string[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) collectCss(full, out);
+    else if (entry.endsWith(".css")) out.push(full);
+  }
+  return out;
+}
+
+const cssFiles = new Map<string, string>();
+for (const file of collectCss(srcDir)) cssFiles.set(relative(srcDir, file), readFileSync(file, "utf8"));
+
+function ruleBody(selector: string): string {
+  for (const content of cssFiles.values()) {
+    const match = content.match(new RegExp(`^\\${selector}\\s*\\{([^}]*)\\}`, "m"));
+    if (match !== null) return match[1];
+  }
+  return "";
+}
+
+describe("css рабочего места", () => {
+  it("исходный css действительно прочитан (тест не проходит вхолостую)", () => {
+    expect(cssFiles.size, "css-файлы не найдены").toBeGreaterThan(5);
+    const workspace = cssFiles.get("features/workspace/workspace.css") ?? "";
+    expect(workspace.length, "workspace.css пуст").toBeGreaterThan(2000);
+    expect(workspace, "каркас рабочего места объявлен").toContain(".workbench");
+  });
+
+  it("рабочее пространство не прокручивается горизонтально", () => {
+    const main = ruleBody(".workbench__main");
+    expect(main, ".workbench__main должен быть объявлен").not.toBe("");
+    expect(main, "горизонталь обрезается, а не прокручивается").toMatch(/overflow\s*:\s*hidden/);
+    expect(main, "колонка не растягивается содержимым").toMatch(/min-width\s*:\s*0/);
+  });
+
+  it("каждый класс верхнего уровня определён не более чем в одном файле", () => {
+    const owners = new Map<string, string>();
+    const duplicates: string[] = [];
+    for (const [file, content] of cssFiles) {
+      const classes = [...content.matchAll(/^[.]([a-z][a-z0-9_-]*)/gm)].map((m) => `.${m[1]}`);
+      for (const cls of new Set(classes)) {
+        const prev = owners.get(cls);
+        if (prev !== undefined && prev !== file) duplicates.push(`${cls} -> ${prev}, ${file}`);
+        else owners.set(cls, file);
+      }
+    }
+    expect(duplicates, `дубли классов: ${duplicates.join("; ")}`).toEqual([]);
+  });
+
+  it("точки-индикаторы не сжимаются", () => {
+    const dots: Array<{ selector: string; body: string }> = [];
+    for (const content of cssFiles.values()) {
+      for (const match of content.matchAll(/^([.][a-z0-9_-]*dot[a-z0-9_-]*)\s*\{([^}]*)\}/gim)) {
+        dots.push({ selector: match[1], body: match[2] });
+      }
+    }
+    expect(dots.length, "точки-индикаторы должны быть в стилях").toBeGreaterThan(2);
+    const unprotected = dots
+      .filter((rule) => /(^|[;\s])(width|height)\s*:/.test(rule.body))
+      .filter((rule) => !/flex\s*:\s*0\s*0\s*auto/.test(rule.body) && !/flex-shrink\s*:\s*0/.test(rule.body))
+      .map((rule) => rule.selector);
+    expect(unprotected, "точка без запрета сжатия превратится в овал").toEqual([]);
+  });
+
+  it("узкое окно скрывает второстепенное, а не сжимает всё", () => {
+    const workspace = cssFiles.get("features/workspace/workspace.css") ?? "";
+    expect(workspace, "брейкпоинт узкого окна объявлен").toContain("@media (max-width: 1180px)");
+    const narrow = workspace.slice(workspace.indexOf("@media (max-width: 1180px)"));
+    expect(narrow, "просмотр изменений уходит во вкладку, а не жмётся").toMatch(
+      /\.ws__split-main[\s\S]{0,60}display\s*:\s*none/,
+    );
+  });
+});

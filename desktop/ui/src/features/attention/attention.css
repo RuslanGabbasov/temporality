@@ -1,0 +1,126 @@
+/* Очередь внимания (§5.3 ТЗ next-ux-refactoring2): только то, что требует
+   человека. Открывается поверх рабочего места и возвращает в работу. */
+
+.attention {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 24px;
+}
+
+.attention__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.attention__head h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.attention__head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.attention__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.attention__row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+}
+
+/* Опасное подтверждение и ошибка — единственные, кто получает рамку: это
+   важно, и это видно без кричащих цветов (§9 ТЗ). */
+.attention__row--dangerous_action,
+.attention__row--error {
+  border-color: var(--color-danger);
+}
+
+.attention__row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.attention__row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.attention__row-text strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.attention__row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.attention__row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.attention__row-actions .btn {
+  flex: 0 0 auto;
+}
+
+.attention__card {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.attention__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.attention__option {
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface-2);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.attention__option:hover {
+  border-color: var(--color-accent);
+}

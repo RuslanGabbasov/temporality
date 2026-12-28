@@ -1,10 +1,12 @@
 import { AppShell } from "./app/AppShell";
-import { I18nProvider } from "./i18n";
+
+import "./design/tokens.css";
+import "./design/components.css";
+import "./design/layout.css";
+import "./design/markdown.css";
+import "./shared/shared.css";
+import "./features/workspace/workspace.css";
 
 export function App() {
-  return (
-    <I18nProvider>
-      <AppShell />
-    </I18nProvider>
-  );
+  return <AppShell />;
 }

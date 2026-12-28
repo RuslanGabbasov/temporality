@@ -1,0 +1,167 @@
+/**
+ * Рейка рабочих сессий (§5.1 ТЗ next-ux-refactoring2).
+ *
+ * «Разработчик должен быстро: увидеть свои рабочие сессии; понять, где есть
+ * работа, требующая его участия; открыть нужную сессию; создать новую;
+ * переключиться между ними; найти сессию по названию или связанному Work Item».
+ *
+ * Поэтому рейка — не каталог карточек со статусами, а компактный список:
+ * точка состояния, название, предмет работы и один сигнал справа — работают ли
+ * там агенты или ждут ли решения (§5.1 «Не показывай технические счётчики,
+ * если они не помогают принять решение»).
+ */
+
+import { useMemo, useState } from "react";
+
+import type { WorkSession } from "../api/types";
+import { Badge, Input, cx } from "../design";
+import { useLocale } from "../i18n";
+import type { ConnectionView } from "./connection";
+
+export interface SessionRailProps {
+  sessions: WorkSession[];
+  loading: boolean;
+  activeSessionId?: string;
+  /** Сколько событий ждут человека — одна цифра на всю очередь (§5.3). */
+  attentionCount: number;
+  attentionOpen: boolean;
+  connection: ConnectionView;
+  creating: boolean;
+  onOpenSession: (sessionId: string) => void;
+  onCreateSession: (title?: string) => void;
+  onOpenAttention: () => void;
+  onOpenSettings: () => void;
+}
+
+/** Сессия считается активной, если в ней есть живая работа или свежая активность. */
+const RECENT_MS = 3 * 24 * 60 * 60 * 1000;
+
+function lastActivity(session: WorkSession): number {
+  const raw = session.last_activity_at ?? session.updated_at ?? session.created_at;
+  const parsed = Date.parse(raw ?? "");
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+export function SessionRail({
+  sessions,
+  loading,
+  activeSessionId,
+  attentionCount,
+  attentionOpen,
+  connection,
+  creating,
+  onOpenSession,
+  onCreateSession,
+  onOpenAttention,
+  onOpenSettings,
+}: SessionRailProps) {
+  const { t } = useLocale();
+  const [query, setQuery] = useState("");
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (needle === "") return sessions;
+    // Поиск по названию и предмету работы (§5.1 «найти сессию по названию или
+    // связанному Work Item»).
+    return sessions.filter((session) =>
+      [session.title, session.description, session.last_change_summary]
+        .some((field) => (field ?? "").toLowerCase().includes(needle)),
+    );
+  }, [sessions, query]);
+
+  const { active, recent } = useMemo(() => {
+    const threshold = Date.now() - RECENT_MS;
+    const sorted = [...visible].sort((a, b) => lastActivity(b) - lastActivity(a));
+    return {
+      active: sorted.filter((session) => session.id === activeSessionId || lastActivity(session) >= threshold),
+      recent: sorted.filter((session) => session.id !== activeSessionId && lastActivity(session) < threshold),
+    };
+  }, [visible, activeSessionId]);
+
+  const renderSession = (session: WorkSession, muted: boolean) => (
+    <button
+      key={session.id}
+      type="button"
+      className={cx(
+        "rail__session",
+        session.id === activeSessionId && "rail__session--active",
+        muted && "rail__session--muted",
+      )}
+      aria-current={session.id === activeSessionId ? "true" : undefined}
+      onClick={() => onOpenSession(session.id)}
+    >
+      <span className={cx("rail__dot", session.id === activeSessionId && "rail__dot--live")} aria-hidden="true" />
+      <span className="rail__session-body">
+        <span className="rail__session-title">{session.title}</span>
+        {(session.description ?? "") !== "" && (
+          <span className="rail__session-subject">{session.description}</span>
+        )}
+      </span>
+    </button>
+  );
+
+  return (
+    <nav className="rail" aria-label={t("rail.label")}>
+      <div className="rail__brand">Temporality</div>
+
+      <div className="rail__search">
+        <Input
+          value={query}
+          onValueChange={setQuery}
+          placeholder={t("rail.searchPlaceholder")}
+          aria-label={t("rail.searchLabel")}
+        />
+      </div>
+
+      <button
+        type="button"
+        className="rail__create"
+        disabled={creating}
+        onClick={() => onCreateSession(query.trim() === "" ? undefined : query.trim())}
+      >
+        <span aria-hidden="true">＋</span> {t("rail.newSession")}
+      </button>
+
+      <div className="rail__list">
+        {loading && <p className="rail__hint">{t("rail.loading")}</p>}
+        {!loading && visible.length === 0 && (
+          <p className="rail__hint">{query.trim() === "" ? t("rail.empty") : t("rail.searchEmpty")}</p>
+        )}
+        {active.length > 0 && (
+          <>
+            <h2 className="rail__group">{t("rail.activeGroup")}</h2>
+            {active.map((session) => renderSession(session, false))}
+          </>
+        )}
+        {recent.length > 0 && (
+          <>
+            <h2 className="rail__group">{t("rail.recentGroup")}</h2>
+            {recent.map((session) => renderSession(session, true))}
+          </>
+        )}
+      </div>
+
+      <div className="rail__footer">
+        {/* Очередь внимания — вторая область приложения, а не один из разделов.
+            Цифра появляется только когда действительно есть, что разобрать. */}
+        <button
+          type="button"
+          className={cx("rail__action", attentionOpen && "rail__action--active", attentionCount > 0 && "rail__action--attention")}
+          onClick={onOpenAttention}
+          aria-current={attentionOpen ? "true" : undefined}
+        >
+          <span className={cx("rail__dot", attentionCount > 0 && "rail__dot--attention")} aria-hidden="true" />
+          <span className="rail__action-title">{t("rail.attention")}</span>
+          {attentionCount > 0 && <Badge tone="warning">{attentionCount}</Badge>}
+        </button>
+        <button type="button" className="rail__action" onClick={onOpenSettings}>
+          <span className="rail__action-icon" aria-hidden="true">
+            ⚙
+          </span>
+          <span className="rail__action-title">{t("rail.settings")}</span>
+          <span className={cx("rail__dot", `rail__dot--${connection.tone}`)} title={connection.label} aria-hidden="true" />
+        </button>
+      </div>
+    </nav>
+  );
+}

@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+/**
+ * Главный сценарий ТЗ next-ux-refactoring2 (§6): быстрое переключение рабочих
+ * контекстов без смешивания и без остановки фоновой работы.
+ *
+ * «Переключение на сессию B… интерфейс не показывает случайное смешение
+ * файлов, веток, диалогов и результатов двух сессий». Здесь проверяется именно
+ * это, а не наличие компонентов.
+ */
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { WorkSession } from "../../api/types";
+import { MockDesktopClient } from "../../api/mock";
+import { setDesktopClient } from "../../api/client";
+import { setLocale } from "../../i18n";
+import { SessionWorkspace } from "./SessionWorkspace";
+import { attachCheckout, loadEnvironment, sessionWorkingFolder } from "./model";
+import { consumeSessionJump } from "../session/navigation";
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+Element.prototype.scrollIntoView = Element.prototype.scrollIntoView ?? (() => undefined);
+
+const client = new MockDesktopClient();
+
+let root: Root;
+let container: HTMLElement;
+
+const sessionA = {
+  id: "wsess-sync",
+  title: "Тикет #1842 · Исправление авторизации",
+  description: "обновление сессии и тесты",
+  created_at: "2026-12-20T10:00:00Z",
+  updated_at: "2026-12-20T10:00:00Z",
+  last_activity_at: "2026-12-27T10:00:00Z",
+  links: [
+    { session_id: "wsess-sync", kind: "dialog", ref_id: "at-1", added_at: "2026-12-20T10:00:00Z" },
+    { session_id: "wsess-sync", kind: "checkout", ref_id: "repo-backend", added_at: "2026-12-20T10:00:00Z" },
+  ],
+} as unknown as WorkSession;
+
+const sessionB = {
+  id: "wsess-defect",
+  title: "Тикет #1910 · Переработка интерфейса",
+  description: "новая вёрстка рабочего места",
+  created_at: "2026-12-21T10:00:00Z",
+  updated_at: "2026-12-21T10:00:00Z",
+  last_activity_at: "2026-12-26T10:00:00Z",
+  links: [{ session_id: "wsess-defect", kind: "dialog", ref_id: "at-3", added_at: "2026-12-21T10:00:00Z" }],
+} as unknown as WorkSession;
+
+beforeEach(() => {
+  setLocale("ru");
+  setDesktopClient(client);
+  globalThis.localStorage?.clear();
+  consumeSessionJump();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+}
+
+let changed = 0;
+
+async function render(session: WorkSession): Promise<void> {
+  await act(async () => {
+    root.render(
+      <SessionWorkspace
+        session={session}
+        sessions={[sessionA, sessionB]}
+        projects={[]}
+        home="/Users/dev"
+        onSessionChanged={() => {
+          changed += 1;
+        }}
+      />,
+    );
+  });
+  await settle();
+}
+
+function text(): string {
+  return container.textContent ?? "";
+}
+
+function buttons(label: string): HTMLElement[] {
+  return [...container.querySelectorAll("button")].filter(
+    (el) => el.textContent?.includes(label) || el.getAttribute("aria-label") === label,
+  ) as HTMLElement[];
+}
+
+describe("рабочее место разработчика (§5, §8)", () => {
+  it("сессия открывается сразу в работу, а не на страницу со сводкой", async () => {
+    await render(sessionA);
+    // Диалог и изменения видны одновременно (§8 «приоритет диалогу и
+    // изменениям кода»).
+    expect(container.querySelector(".chat"), "диалог с агентом на экране").not.toBeNull();
+    expect(container.querySelector(".changes"), "изменения кода на экране").not.toBeNull();
+    expect(text()).toContain("Исправление авторизации");
+  });
+
+  it("показывает diff рабочей копии прямо в рабочем пространстве (§8.3)", async () => {
+    await render(sessionA);
+    expect(text()).toContain("auth/session.ts");
+    // Подсветка добавленного и удалённого — diff читается как в редакторе.
+    expect(container.querySelector(".gitdiff__line--add")).not.toBeNull();
+    expect(container.querySelector(".gitdiff__line--del")).not.toBeNull();
+  });
+
+  it("не смешивает контексты двух сессий (§6)", async () => {
+    await render(sessionA);
+    expect(text()).toContain("Исправление авторизации");
+    const dialogA = container.querySelector(".chat__dialog-title")?.textContent ?? container.querySelector(".chat__dialog-select")?.textContent;
+
+    await render(sessionB);
+    expect(text()).toContain("Переработка интерфейса");
+    // Работа сессии A не подмешивается в сессию B.
+    expect(text()).not.toContain("Исправление авторизации");
+    const selectB = container.querySelector(".chat__dialog-select")?.textContent ?? "";
+    expect(selectB).not.toContain("Summarize meeting notes");
+    expect(dialogA).not.toBe(selectB);
+  });
+
+  it("рабочая копия принадлежит сессии, а не открытому экрану (§7.1)", () => {
+    attachCheckout("wsess-sync", "/Users/dev/Projects/backend");
+    attachCheckout("wsess-defect", "/Users/dev/Projects/frontend");
+    // Каталог определяется по id сессии: агент фоновой сессии не получит
+    // каталог той, что открыта на экране.
+    expect(sessionWorkingFolder("wsess-sync")).toBe("/Users/dev/Projects/backend");
+    expect(sessionWorkingFolder("wsess-defect")).toBe("/Users/dev/Projects/frontend");
+    expect(loadEnvironment("wsess-defect").checkoutPath).toBe("/Users/dev/Projects/frontend");
+  });
+
+  it("отправка сообщения уходит агенту и появляется в ленте (§8.1)", async () => {
+    await render(sessionA);
+    const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
+    expect(input, "поле ввода агенту есть на экране").not.toBeNull();
+    const before = container.querySelectorAll(".msg").length;
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(input, "Добавь тест на истёкший токен");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    await act(async () => {
+      buttons("Отправить")[0]!.click();
+    });
+    await settle();
+
+    const messages = container.querySelectorAll(".msg");
+    expect(messages.length).toBeGreaterThan(before);
+    expect(text()).toContain("Добавь тест на истёкший токен");
+    expect(changed, "рабочее место сообщает, что состояние изменилось").toBeGreaterThan(0);
+  });
+
+  it("черновик сообщения переживает переключение сессий (§4.4)", async () => {
+    await render(sessionA);
+    const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(input, "недописанная мысль");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+
+    await render(sessionB);
+    await render(sessionA);
+    const restored = container.querySelector(".chat__input") as HTMLTextAreaElement;
+    expect(restored.value).toBe("недописанная мысль");
+  });
+
+  it("вкладки переключают представление, не теряя сессию", async () => {
+    await render(sessionA);
+    await act(async () => {
+      buttons("Терминалы")[0]!.click();
+    });
+    await settle();
+    expect(container.querySelector(".terminals"), "терминалы открываются вкладкой").not.toBeNull();
+    expect(text()).toContain("Рабочее окружение");
+
+    await act(async () => {
+      buttons("Диалог")[0]!.click();
+    });
+    await settle();
+    expect(container.querySelector(".chat")).not.toBeNull();
+  });
+
+  it("каталог не выбран — предлагает выбрать, а не показывает пустую панель", async () => {
+    await render(sessionB);
+    // У сессии B нет привязанной рабочей копии.
+    expect(text()).toContain("Рабочая копия не выбрана");
+    expect(buttons("Указать каталог").length).toBe(1);
+  });
+});

@@ -1,0 +1,187 @@
+/**
+ * Состояние рабочего места разработчика (§4.2, §4.4 ТЗ next-ux-refactoring2).
+ *
+ * Здесь три разные области ответственности, которые ТЗ прямо запрещает
+ * смешивать (§3.4):
+ *
+ * 1. Серверное состояние сессии (`WorkSession`) — общее для команды, живёт на
+ *    сервере и приходит через `session/api`.
+ * 2. Локальное рабочее окружение (рабочие копии, каталоги, ветки) — свойство
+ *    этой машины, хранится здесь и привязано к конкретной сессии.
+ * 3. Персональное состояние интерфейса (открытая вкладка, выбранный диалог,
+ *    выбранная копия) — принадлежит человеку, а не сессии: его изменение одним
+ *    участником не сбрасывает рабочее место другому.
+ *
+ * Агентские циклы сюда не попадают вовсе: они независимы от интерфейса и живут
+ * на сервере (§4.3).
+ */
+
+import type { WorkSession } from "../../api/types";
+import { linksOfKind } from "../session/sessionsModel";
+
+/** Вкладки рабочего пространства (§8 ТЗ: диалог, изменения, терминалы). */
+export type WorkspaceTab = "dialog" | "changes" | "terminals";
+
+/** Персональное рабочее место человека в конкретной сессии. */
+export interface WorkspaceState {
+  /** Открытая вкладка. */
+  tab?: WorkspaceTab;
+  /** Выбранный диалог сессии. */
+  dialogId?: string;
+  /** Рабочая копия, выбранная в «Изменениях» (путь на этой машине). */
+  checkoutPath?: string;
+  /** Файл, выбранный в просмотре изменений. */
+  file?: string;
+}
+
+/** Локальное окружение сессии на этой машине. */
+export interface SessionEnvironment {
+  /** Рабочие каталоги, привязанные к сессии (пути на этой машине). */
+  folders: string[];
+  /** Рабочая копия, выбранная по умолчанию. */
+  checkoutPath?: string;
+  /** Когда человек последний раз был в этой сессии (ISO). */
+  lastSeenAt?: string;
+}
+
+const WORKSPACE_KEY = "temporality.desktop.workspace.state";
+const ENVIRONMENT_KEY = "temporality.desktop.workspace.environment";
+
+function readJson<T>(key: string): Record<string, T> {
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    if (raw === null || raw === undefined) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return {};
+    return parsed as Record<string, T>;
+  } catch {
+    // Испорченное хранилище не должно мешать работе: начинаем с пустого.
+    return {};
+  }
+}
+
+function writeJson<T>(key: string, value: Record<string, T>): void {
+  try {
+    globalThis.localStorage?.setItem(key, JSON.stringify(value));
+  } catch {
+    // Недоступное хранилище — не повод падать: состояние проживёт сеанс.
+  }
+}
+
+// --- Персональное состояние интерфейса ------------------------------------
+
+export function loadWorkspaceStates(): Record<string, WorkspaceState> {
+  return readJson<WorkspaceState>(WORKSPACE_KEY);
+}
+
+export function loadWorkspaceState(sessionId: string): WorkspaceState {
+  return loadWorkspaceStates()[sessionId] ?? {};
+}
+
+/** Сохраняет состояние рабочего места, не трогая остальные сессии. */
+export function saveWorkspaceState(sessionId: string, patch: WorkspaceState): WorkspaceState {
+  const all = loadWorkspaceStates();
+  const next = { ...all[sessionId], ...patch };
+  all[sessionId] = next;
+  writeJson(WORKSPACE_KEY, all);
+  return next;
+}
+
+// --- Локальное рабочее окружение ------------------------------------------
+
+export function loadEnvironments(): Record<string, SessionEnvironment> {
+  const stored = readJson<SessionEnvironment>(ENVIRONMENT_KEY);
+  const result: Record<string, SessionEnvironment> = {};
+  for (const [sessionId, value] of Object.entries(stored)) {
+    result[sessionId] = { folders: value.folders ?? [], checkoutPath: value.checkoutPath, lastSeenAt: value.lastSeenAt };
+  }
+  return result;
+}
+
+export function loadEnvironment(sessionId: string): SessionEnvironment {
+  return loadEnvironments()[sessionId] ?? { folders: [] };
+}
+
+export function saveEnvironment(sessionId: string, patch: Partial<SessionEnvironment>): SessionEnvironment {
+  const all = loadEnvironments();
+  const next: SessionEnvironment = { ...all[sessionId], ...patch };
+  next.folders = next.folders ?? [];
+  all[sessionId] = next;
+  writeJson(ENVIRONMENT_KEY, all);
+  return next;
+}
+
+/**
+ * Рабочий каталог, в котором пойдёт локальная работа этой сессии (§7.1 ТЗ:
+ * «Нельзя определять рабочую директорию по текущей открытой сессии в
+ * интерфейсе. Нельзя допускать, чтобы агент из фоновой сессии случайно
+ * выполнял команды в рабочем каталоге активной сессии»).
+ *
+ * Каталог принадлежит СЕССИИ, а не текущему состоянию интерфейса, поэтому
+ * функция принимает id сессии явно и не смотрит на то, что открыто на экране.
+ */
+export function sessionWorkingFolder(sessionId: string): string | undefined {
+  const environment = loadEnvironment(sessionId);
+  return environment.checkoutPath ?? environment.folders[0];
+}
+
+/** Привязывает рабочую копию к сессии на этой машине. */
+export function attachCheckout(sessionId: string, path: string): SessionEnvironment {
+  const environment = loadEnvironment(sessionId);
+  const folders = environment.folders.includes(path) ? environment.folders : [...environment.folders, path];
+  return saveEnvironment(sessionId, { folders, checkoutPath: path });
+}
+
+/** Отвязывает рабочую копию от сессии (файлы на диске остаются). */
+export function detachCheckout(sessionId: string, path: string): SessionEnvironment {
+  const environment = loadEnvironment(sessionId);
+  const folders = environment.folders.filter((folder) => folder !== path);
+  const checkoutPath = environment.checkoutPath === path ? folders[0] : environment.checkoutPath;
+  return saveEnvironment(sessionId, { folders, checkoutPath });
+}
+
+/** Отметка о посещении: от неё считается «что произошло без меня» (§6 ТЗ). */
+export function markVisited(sessionId: string, at: string = new Date().toISOString()): void {
+  saveEnvironment(sessionId, { lastSeenAt: at });
+}
+
+// --- Производные данные сессии --------------------------------------------
+
+/**
+ * Репозитории, чьи рабочие копии принадлежат сессии (§4.1, §4.2).
+ *
+ * Связи бывают двух видов: `repository` — репозиторий сессии, и `checkout` —
+ * рабочая копия, выбранная для работы; в обоих случаях `ref_id` указывает на
+ * репозиторий, а путь копии живёт локально на машине.
+ */
+export function sessionRepositoryIds(session: WorkSession): string[] {
+  return [
+    ...linksOfKind(session, "repository").map((link) => link.ref_id),
+    ...linksOfKind(session, "checkout").map((link) => link.ref_id),
+  ];
+}
+
+/** Диалоги сессии на сервере (§4.1). */
+export function sessionDialogIds(session: WorkSession): string[] {
+  return linksOfKind(session, "dialog").map((link) => link.ref_id);
+}
+
+/** Запуски агентов, связанные с сессией (§4.3). */
+export function sessionRunIds(session: WorkSession): string[] {
+  return linksOfKind(session, "run").map((link) => link.ref_id);
+}
+
+/** Work items сессии (§4.1). */
+export function sessionTaskIds(session: WorkSession): string[] {
+  return linksOfKind(session, "task").map((link) => link.ref_id);
+}
+
+/**
+ * Заметка `@folder:<путь>` для запроса агенту (§7.1): существующий механизм
+ * ядра превращает её в рабочую директорию локального инструмента. Так рабочая
+ * папка привязывается к запросу исполнения явно, а не выводится из того, какая
+ * сессия открыта на экране.
+ */
+export function folderMention(path: string): string {
+  return `@folder:${path} `;
+}

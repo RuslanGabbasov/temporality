@@ -7,8 +7,8 @@
 import { useEffect, useState } from "react";
 
 import type { FolderCompletion } from "../api/types";
-import { completeFolder } from "../features/agents/folderComplete";
-import { folderOptionsFromCompletion, folderQueryOf, insertionCompletes } from "../features/agents/folderSuggest";
+import { completeFolder } from "../features/agent/folderComplete";
+import { folderOptionsFromCompletion, folderQueryOf, insertionCompletes } from "../features/agent/folderSuggest";
 import { useLocale } from "../i18n";
 
 export interface FolderSuggestion {

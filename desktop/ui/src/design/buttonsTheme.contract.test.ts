@@ -1,4 +1,6 @@
-import { readFileSync } from "fs";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 /**
@@ -9,19 +11,11 @@ import { describe, expect, it } from "vitest";
  * «зелёные главные действия в тёмной теме» зафиксирована здесь.
  */
 
-function readCss(candidates: string[]): string {
-  for (const candidate of candidates) {
-    try {
-      return readFileSync(candidate, "utf8");
-    } catch {
-      /* следующий cwd */
-    }
-  }
-  return "";
-}
-
-const tokens = readCss(["src/design/tokens.css", "desktop/ui/src/design/tokens.css"]);
-const components = readCss(["src/design/components.css", "desktop/ui/src/design/components.css"]);
+// Пути считаются от самого файла, а не от текущего каталога запуска: раньше
+// тест молча зависел от cwd и падал, когда vitest запускали из подкаталога.
+const designDir = fileURLToPath(new URL(".", import.meta.url));
+const tokens = readFileSync(`${designDir}tokens.css`, "utf8");
+const components = readFileSync(`${designDir}components.css`, "utf8");
 
 function rule(css: string, selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

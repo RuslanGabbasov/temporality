@@ -102,7 +102,7 @@ export class MockDesktopClient implements DesktopClient {
   private planningSuggestions: PlanningSuggestion[] = [];
   private agentTasks: AgentTask[] = [];
   private agentRuns: AgentRun[] = [];
-  private dialog: DialogMessage[] = [];
+  private dialogs: Record<string, DialogMessage[]> = {};
   private cursor = 0;
 
   constructor() {
@@ -615,15 +615,63 @@ export class MockDesktopClient implements DesktopClient {
       },
     ];
 
-    this.dialog = [
+    this.dialogs = {
+      // Диалог сессии A: разговор про авторизацию.
+      "at-1": [
+        {
+          id: "msg-1",
+          role: "user",
+          content: "Проверь обновление сессии и добавь тесты на истечение токена.",
+          created_at: today(9, 39),
+          done: true,
+          attachment_ids: [],
+          linked_task_ids: ["task-2"],
+        },
+        {
+          id: "msg-2",
+          role: "agent",
+          content:
+            "Посмотрел auth/session.ts. Время истечения сравнивалось в секундах, а возвращалось как есть — из-за этого срок сессии съезжал в 1000 раз. Исправил сравнение и добавил SessionExpiredError, чтобы истечение отличалось от прочих ошибок разбора. Теперь дописываю тесты.",
+          created_at: today(9, 42),
+          done: true,
+          attachment_ids: [],
+          linked_task_ids: ["task-2"],
+        },
+      ],
+      // Диалог сессии B: другая работа, другая переписка.
+      "at-3": [
+        {
+          id: "msg-3",
+          role: "user",
+          content: "Собери дайджест за неделю и отметь, что осталось незакрытым.",
+          created_at: today(7, 5),
+          done: true,
+          attachment_ids: [],
+          linked_task_ids: ["task-8"],
+        },
+        {
+          id: "msg-4",
+          role: "agent",
+          content:
+            "Дайджест готов: закрыто четыре задачи, две перенесены. Незакрытым остался пересчёт кэша справочников — он ждёт ревью.",
+          created_at: today(7, 30),
+          done: true,
+          attachment_ids: [],
+          linked_task_ids: ["task-8"],
+        },
+      ],
+    };
+
+    // Запуски агентов: рабочее место показывает, что именно делает агент
+    // сейчас, а не просто «работа идёт».
+    this.agentRuns = [
       {
-        id: "msg-1",
-        role: "user",
-        content: "Summarize yesterday's meeting notes",
-        created_at: today(9, 39),
-        done: true,
-        attachment_ids: [],
-        linked_task_ids: ["task-2"],
+        run_id: "run-auth-1",
+        task_id: "at-1",
+        project: "proj-reporting",
+        title: "Обновление сессии и тесты",
+        status: "running",
+        started_at: today(9, 41),
       },
     ];
 
@@ -871,8 +919,41 @@ export class MockDesktopClient implements DesktopClient {
         return this.agentTasks as T;
       case "list_agents":
         return this.agents as T;
-      case "list_dialog":
-        return this.dialog as T;
+      case "list_dialog": {
+        const dialogId = String(args.agent_task_id ?? args.agentTaskId ?? "");
+        return (this.dialogs[dialogId] ?? []) as T;
+      }
+      case "send_message": {
+        // Отправка сообщения агенту в dev-режиме: диалог пополняется, ответ
+        // приходит сразу — так рабочее место ведёт себя как подключённое.
+        const cmd = (args.cmd ?? {}) as { agent_task_id?: string; text?: string };
+        const dialogId = String(cmd.agent_task_id ?? "");
+        const text = String(cmd.text ?? "").trim();
+        if (dialogId === "" || text === "") throw new Error("send_message requires dialog and text");
+        const list = this.dialogs[dialogId] ?? (this.dialogs[dialogId] = []);
+        const at = now();
+        const question: DialogMessage = {
+          id: `msg-${Date.now().toString(36)}`,
+          role: "user",
+          content: text,
+          created_at: at,
+          done: true,
+          attachment_ids: [],
+          linked_task_ids: [],
+        } as DialogMessage;
+        list.push(question);
+        const answer: DialogMessage = {
+          id: `msg-${(Date.now() + 1).toString(36)}`,
+          role: "agent",
+          content: `Принял: «${text}». Работаю в каталоге этой сессии — результат появится здесь.`,
+          created_at: now(),
+          done: true,
+          attachment_ids: [],
+          linked_task_ids: [],
+        } as DialogMessage;
+        list.push(answer);
+        return answer as T;
+      }
       case "cancel_agent_task":
         // Демо-режим: генерация визуальная — остановка всегда успешна.
         return true as T;
@@ -1280,13 +1361,49 @@ export class MockDesktopClient implements DesktopClient {
         if (path === "" || path.includes("missing")) {
           return { path, staged, file, diff: "", truncated: false, files: [], error: "не git-репозиторий" } as T;
         }
+        const changedFiles = ["auth/session.ts", "auth/session.test.ts", "src/sync.rs"];
+        const selected = file ?? changedFiles[0]!;
+        const body =
+          selected === "auth/session.ts"
+            ? [
+                "diff --git a/auth/session.ts b/auth/session.ts",
+                "--- a/auth/session.ts",
+                "+++ b/auth/session.ts",
+                "@@ -42,10 +42,13 @@ export async function refreshSession(token: string) {",
+                "   const payload = await decodeToken(token);",
+                "-  if (payload.exp < Date.now() / 1000) {",
+                "-    return null;",
+                "-  }",
+                "+  const isExpired = payload.exp < Date.now() / 1000;",
+                "+  if (isExpired) {",
+                "+    throw new SessionExpiredError(payload.sub);",
+                "+  }",
+                "   return {",
+                "     userId: payload.sub,",
+                "-    expiresAt: payload.exp,",
+                "+    expiresAt: payload.exp * 1000,",
+                "   };",
+                " }",
+              ].join("\n")
+            : [
+                `diff --git a/${selected} b/${selected}`,
+                `--- a/${selected}`,
+                `+++ b/${selected}`,
+                "@@ -1,3 +1,5 @@",
+                " use crate::queue::Queue;",
+                "+",
+                "+/// Разбирает очередь до конца, включая хвост после отмены.",
+                "+pub fn drain_queue(queue: &mut Queue) -> usize {",
+                "+    queue.drain_all()",
+                "+}",
+              ].join("\n");
         return {
           path,
           staged,
-          file,
-          diff: "diff --git a/src/sync.rs b/src/sync.rs\n@@ -1,3 +1,4 @@\n+pub fn drain_queue() {}\n",
+          file: selected,
+          diff: body,
           truncated: false,
-          files: ["src/sync.rs"],
+          files: changedFiles,
         } as T;
       }
       case "inspect_checkout": {
@@ -1311,22 +1428,26 @@ export class MockDesktopClient implements DesktopClient {
             checked_at: now(),
           } as T;
         }
+        // Рабочая копия с реальной работой: dev-режим показывает изменения,
+        // конфликт и отставание от удалённой ветки так же, как настоящий git.
+        const unstaged = ["auth/session.ts", "src/sync.rs"];
+        const untracked = ["auth/session.test.ts"];
         return {
           path,
           branch: "main",
           commit: "9f1c2ab",
           detached: false,
           upstream: "origin/main",
-          ahead: 0,
+          ahead: 1,
           behind: 0,
           upstream_gone: false,
           no_commits: false,
           staged: [],
-          unstaged: [],
-          untracked: [],
+          unstaged,
+          untracked,
           conflicted: [],
-          changed_count: 0,
-          clean: true,
+          changed_count: unstaged.length + untracked.length,
+          clean: false,
           checked_at: now(),
         } as T;
       }
@@ -1595,11 +1716,27 @@ export class MockDesktopClient implements DesktopClient {
         return `/mock/${(args.name ?? "file") as string}` as T;
       }
       case "list_artifacts":
-      case "list_execution_nodes":
       case "list_execution_sessions":
       case "list_calendar_conflicts":
       case "list_agent_activity":
         return [] as T;
+      // Локальный исполнитель этой машины: dev-режим показывает то же, что и
+      // подключённый Desktop, — узел в сети и доступные инструменты.
+      case "list_execution_nodes":
+        return [
+          {
+            id: "node-1",
+            owner: "dev",
+            os: "macOS",
+            client_version: "0.1.0",
+            available_tools: ["shell", "docker", "files"],
+            connection_state: "connected",
+            security_status: "ok",
+            last_seen_at: now(),
+            name: "MacBook Pro",
+            home: "/Users/dev",
+          },
+        ] as T;
       // Среды исполнения (§7.3 переработки Desktop): в моке есть одна
       // workstation-среда, чтобы dev-режим и тесты шли по реальному пути
       // показа среды в сессии, а не по пустому списку.

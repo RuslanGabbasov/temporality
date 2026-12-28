@@ -1,759 +1,90 @@
-/* Каркас layout: оболочка, sidebar, контент, панели. Уточняется потоком S2. */
+/* Каркас приложения: корень окна, полотно, общие утилиты.
+   Вся композиция рабочего места живёт в features/workspace/workspace.css. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--color-bg);
+  color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
+}
 
 .app-shell {
-  display: flex;
   height: 100%;
-  overflow: hidden;
-}
-
-.sidebar {
-  width: 208px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  padding: var(--space-4) var(--space-3);
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-border);
-  /* Узкое окно (§12.4): рейка прокручивается сама, а не выдавливает содержимое. */
-  overflow-y: auto;
-  overflow-x: clip;
-}
-
-.sidebar-brand {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  padding: var(--space-2) var(--space-3);
-  margin-bottom: var(--space-4);
-}
-
-/* Активная рабочая сессия (§2.1): ключевой элемент рабочего места — выше
-   проекта, потому что человек мыслит работой, а не структурой. Переключение
-   сессий — главный способ сменить контекст, поэтому кнопка заметнее проектной.
-   Верхнего отрицательного отступа нет: раньше он поджимал контрол под бренд, но
-   теперь под брендом стоит сессия, и такие отступы сталкивались. */
-.session-switcher {
-  position: relative;
-  margin: 0 var(--space-3) var(--space-2);
-}
-
-.session-switcher__button {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-sm);
-  background: var(--color-accent-soft);
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-  padding: var(--space-2);
-  cursor: pointer;
-}
-
-.session-switcher__button:hover {
-  background: var(--color-surface-2);
-}
-
-.session-switcher__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-accent);
-  flex-shrink: 0;
-}
-
-.session-switcher__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-}
-
-.session-switcher__menu {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  z-index: 30;
-  margin: 4px 0 0;
-  padding: var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-md);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.session-switcher__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 16rem;
-  overflow-y: auto;
-}
-
-.session-switcher__item {
-  display: block;
-  width: 100%;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  padding: var(--space-1) var(--space-2);
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-switcher__item:hover {
-  background: var(--color-surface-2);
-}
-
-.session-switcher__item--active {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-  font-weight: var(--weight-semibold);
-}
-
-.session-switcher__empty {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  padding: var(--space-1) var(--space-2);
-}
-
-/* Переключатель текущего проекта (§5.5): всегда на виду под брендом —
-   проект меняется в течение дня и задаёт контекст задач и запусков работ. */
-.project-switcher {
-  position: relative;
-  /* Верхнего отрицательного отступа быть не должно: он существовал, чтобы
-     поджать проект под бренд, но над ним теперь стоит переключатель сессии, и
-     −8px полностью съедали нижний отступ сессии в 8px — контролы слипались. */
-  margin: 0 var(--space-3) var(--space-3);
-}
-
-.project-switcher__button {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-sm);
-  padding: var(--space-1) var(--space-2);
-  cursor: pointer;
-}
-
-.project-switcher__button:hover {
-  background: var(--color-surface-2);
-}
-
-.project-switcher__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-accent);
-  flex-shrink: 0;
-}
-
-.project-switcher__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-}
-
-.project-switcher__chevron {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.project-switcher__menu {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  z-index: 30;
-  margin: 4px 0 0;
-  padding: 4px;
-  list-style: none;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
-  max-height: 280px;
-  overflow-y: auto;
-}
-
-.project-switcher__option {
-  display: flex;
-  width: 100%;
-  text-align: left;
-  border: none;
-  background: none;
-  padding: 5px 8px;
-  border-radius: 4px;
-  font: inherit;
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  cursor: pointer;
-}
-
-.project-switcher__option:hover {
-  background: var(--color-surface-2);
-}
-
-.project-switcher__option--active {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
-.sidebar-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sidebar-separator {
-  height: 1px;
-  background: var(--color-border);
-  margin: var(--space-3) var(--space-3);
-}
-
-/* Дополнительное меню вторичных поверхностей (§6.1, §6.2): постоянная
-   навигация сведена к сессиям, центру активности и поиску, а каталоги и
-   диагностика открываются по требованию. */
-.sidebar-more {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sidebar-more__menu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 2px 0 var(--space-2);
-  padding: var(--space-1);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-2);
-}
-
-.sidebar-more__item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.sidebar-more__item:hover {
-  background: var(--color-surface);
-}
-
-.sidebar-more__item--active {
-  color: var(--color-accent);
-  font-weight: var(--weight-semibold);
-}
-
-.nav-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.nav-item:hover {
-  background: var(--color-surface-2);
-}
-
-.nav-item--active {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
-.nav-badge {
-  min-width: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--color-danger);
-  color: #fff;
-  font-size: var(--text-xs);
-  text-align: center;
-}
-
-.app-content {
-  flex: 1;
-  min-width: 0;
-  overflow-y: auto;
-  /* §12.4: «Не допускать горизонтальной прокрутки основного рабочего
-     пространства». Горизонталь обрезается, а не прокручивается: содержимое,
-     которое не влезло, должно переноситься или скрываться (см. брейкпоинты
-     ниже), а не уезжать вбок. */
-  overflow-x: clip;
-  padding: var(--space-5) var(--space-6);
-  /* flex-контейнер по вертикали: экраны с height: 100% (агенты, календарь)
-     раньше не растягивались — их процентная высота считалась от не-flex блока. */
-  display: flex;
-  flex-direction: column;
-}
-
-/* Общий корень каждого раздела. Раньше правила не было вовсе, и каждый
-   экран задавал себе display/gap/отступы сам — отсюда рваная вёрстка: одни
-   экраны добавляли свой padding поверх .app-content (двойные поля), другие
-   обходились без flex-раскладки. Здесь один паттерн для всех разделов. */
-.screen {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-  max-width: 100%;
   min-height: 0;
-  flex: 1;
 }
 
-.screen h1 {
-  font-size: var(--text-xl);
-  margin: 0 0 var(--space-4);
+/* Текст второстепенного уровня: цвет слабее основного, размер меньше (§9 ТЗ:
+   иерархия строится весом и размером, а не цветными плашками). */
+.muted {
+  color: var(--color-text-muted);
 }
 
-.screen-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin-bottom: var(--space-4);
-}
-
-.screen-header h1 {
+.kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 14px;
   margin: 0;
+  font-size: 13px;
 }
 
-.screen-subtitle {
-  margin-top: 2px;
-  font-size: var(--text-sm);
+.kv dt {
   color: var(--color-text-muted);
 }
 
-.screen-placeholder {
-  color: var(--color-text-muted);
+.kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
-/* --- Sidebar: низ панели, индикатор подключения ---------------------------- */
-
-.sidebar-footer {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-top: var(--space-4);
-}
-
-.nav-item-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nav-shortcut,
-.nav-kbd {
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  opacity: 0.8;
-}
-
-.connection-indicator {
-  display: flex;
-  /* Точка выравнивается по ПЕРВОЙ строке подписи, а не по центру блока.
-     Подпись в узком сайдбаре переносится на две строки, и при align-items:
-     center точка повисала между строками — «не на одной оси вертикально». */
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  /* Явная высота строки: от неё считается центровка точки по первой строке. */
-  line-height: 1.4;
-}
-
-.connection-dot {
-  width: 8px;
-  height: 8px;
-  /* Точка не сжимается. Подпись «Ожидает синхронизации (6)» в сайдбаре
-     208px не помещается в одну строку, flex-строка переполняется и при
-     flex-shrink: 1 (умолчание) точка сжималась ПО ШИРИНЕ — 8×8
-     превращалось в вытянутый вертикальный овал. Тот же приём уже применён
-     у .project-switcher__dot. */
-  flex-shrink: 0;
-  /* Центр первой строки: (высота строки − высота точки) / 2. */
-  margin-top: calc((1.4em - 8px) / 2);
-  border-radius: var(--radius-full);
-  background: currentColor;
-}
-
-.connection-indicator--success { color: var(--color-success); }
-.connection-indicator--warning { color: var(--color-warning); }
-.connection-indicator--danger { color: var(--color-danger); }
-.connection-indicator--neutral { color: var(--color-text-muted); }
-
-.connection-note {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-/* Подсказка пути `@folder:` (§20) — в быстром вводе и Quick Panel. */
-.folder-suggest {
-  position: absolute;
-  z-index: 20;
-  left: 0;
-  right: 0;
-  margin: 0.15rem 0 0;
-  padding: 0.2rem;
-  list-style: none;
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.28));
-  max-height: 14rem;
-  overflow: auto;
+  border-radius: 999px;
+  font-size: 12px;
 }
 
-.folder-suggest__option {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  width: 100%;
-  padding: 0.25rem 0.4rem;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.folder-suggest__option:hover,
-.folder-suggest__option:focus-visible {
-  background: var(--color-surface-raised, rgba(127, 127, 127, 0.14));
-}
-
-.folder-suggest__label {
-  white-space: nowrap;
-}
-
-.folder-suggest__sub {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Блок синхронизации в подвале сайдбара: что означает число рядом с
-   индикатором и кнопка «Синхронизировать» (§16.3). */
-.connection-sync {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.sidebar-status {
+.chip-row {
   display: flex;
   flex-wrap: wrap;
-  /* По умолчанию align-items: stretch — бейджи в строке растягивались по
-     высоте самого высокого соседа. Выравниваем по центру строки. */
-  align-items: center;
-  gap: var(--space-1);
+  gap: 6px;
 }
 
-/* --- Quick Panel (§19.6) -------------------------------------------------- */
-
-.quick-panel-overlay {
-  padding-top: 12vh;
-}
-
-.quick-panel {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-width: 560px;
-  max-height: 72vh;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
-}
-
-.quick-panel-input {
-  padding: var(--space-4) var(--space-4) var(--space-2);
-}
-
-.quick-panel-preview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: 0 var(--space-4) var(--space-2);
-}
-
-.quick-panel-counters {
-  display: flex;
-  gap: var(--space-2);
-  padding: 0 var(--space-4) var(--space-3);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.counter {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  flex: 1;
-  padding: var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-2);
-  color: var(--color-text);
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.counter:hover {
-  border-color: var(--color-accent);
-}
-
-.counter-value {
-  font-size: var(--text-lg);
-  font-weight: 600;
-}
-
-.counter-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.quick-panel-commands {
-  overflow-y: auto;
-  padding: var(--space-2) 0;
-}
-
-.quick-command {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-}
-
-.quick-command--active {
-  background: var(--color-accent-soft);
-}
-
-.quick-command-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.quick-command-hint {
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.quick-command-empty {
-  padding: var(--space-3) var(--space-4);
-  color: var(--color-text-muted);
-}
-
-.quick-panel-footer {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  border-top: 1px solid var(--color-border);
-  background: var(--color-surface-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.quick-panel-status {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
-.quick-panel-keys {
-  margin-left: auto;
-}
-
-.quick-panel-keys kbd {
-  padding: 0 4px;
-  border: 1px solid var(--color-border);
-  border-radius: 4px;
-  background: var(--color-surface);
-  font-family: var(--font-mono);
-}
-
-/* Страховка рендера: ошибка компонента не сносит всё приложение. */
-.error-boundary {
-  margin: var(--space-6) auto;
-  max-width: 560px;
-  padding: var(--space-5);
+.error-banner {
+  padding: 10px 14px;
   border: 1px solid var(--color-danger);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-
-.error-boundary h2 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-lg);
-  color: var(--color-danger);
-}
-
-.error-boundary__message {
+  border-radius: 10px;
+  background: var(--color-danger-soft);
   color: var(--color-text);
-  word-break: break-word;
+  font-size: 13px;
 }
 
-.error-boundary__stack {
-  max-height: 240px;
-  overflow: auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+.info-banner {
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font-size: 13px;
 }
 
-.error-boundary__actions {
-  display: flex;
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-}
-
-/* --- Размеры окна (§12.4) и плотность (§12.5) -----------------------------
- *
- * ТЗ: «Проверить: узкое окно; стандартный рабочий размер; широкий монитор;
- * изменение размеров окна во время работы. При уменьшении ширины скрывать
- * второстепенные области, а не сжимать все панели до нечитаемого состояния.
- * Не допускать горизонтальной прокрутки основного рабочего пространства».
- *
- * Правила живут в CSS, поэтому срабатывают и при перетаскивании границы окна
- * во время работы — без пересчёта в React и без потери состояния (§8.1).
- * Приём один и тот же: при нехватке ширины убираем ВТОРОСТЕПЕННОЕ, а не жмём
- * всё подряд. Ничего не теряется безвозвратно: вторичные разделы остаются в
- * командной палитре (⌘K) и поиске — §6.2 прямо определяет их такими.
- */
-
-/* Узкое окно: рабочее место важнее справочника разделов. */
-@media (max-width: 1180px) {
-  .app-content {
-    padding: var(--space-4) var(--space-4);
-  }
-
-  .sidebar {
-    width: 176px;
-  }
-
-  /* Вторичные разделы уходят из постоянной навигации (§6.2, §12.4): они
-     доступны палитрой и поиском, а место в узком окне нужно работе. */
-  .sidebar .sidebar-separator,
-  .sidebar .sidebar-group--secondary {
-    display: none;
-  }
-
-  /* Подсказки горячих клавиш — вспомогательная информация (§12.2). */
-  .nav-shortcut,
-  .nav-kbd {
-    display: none;
-  }
-
-  .session-workspace__status,
-  .screen-header {
-    flex-wrap: wrap;
-  }
-}
-
-/* Очень узкое окно: остаётся сама работа и способ её сменить. */
-@media (max-width: 860px) {
-  .sidebar {
-    width: 148px;
-    padding: var(--space-3) var(--space-2);
-  }
-
-  .sidebar-brand {
-    font-size: var(--text-sm);
-  }
-
-  .app-content {
-    padding: var(--space-3);
-  }
-
-  /* Проект — контекст, а не работа: в узком окне уступает место сессии. */
-  .project-switcher {
-    display: none;
-  }
-
-  /* Подпись состояния подключения — второстепенна, точка остаётся. */
-  .connection-label,
-  .connection-note {
-    display: none;
-  }
-
-  /* Счётчики палитры — справка; список команд важнее (§12.5). */
-  .quick-panel-counters {
-    display: none;
-  }
-}
-
-/* Широкий монитор (§12.4, §12.5): содержимое не растягивается на всю ширину
-   строки — длинные строки читать тяжело, а пустота справа работает как
-   визуальное разделение смысловых групп, а не как место для новых карточек. */
-@media (min-width: 1700px) {
-  .app-content > .screen {
-    max-width: 1360px;
-    width: 100%;
-    margin-inline: auto;
-  }
+.plain-list {
+  margin: 0;
+  padding-left: 18px;
 }
