@@ -127,8 +127,11 @@ export function AppShell() {
     async (title?: string) => {
       setCreating(true);
       try {
+        // Название подбирается из того, чем человек занят, а не из домашнего
+        // каталога: сессия «dev» — не название работы. Если явного имени нет,
+        // получается название по дате, и его можно уточнить позже (§5.1).
         const session = await createWorkSession({
-          title: suggestSessionTitle({ explicit: title, folder: home }),
+          title: suggestSessionTitle({ explicit: title, firstText: title }),
           projectId: undefined,
         });
         await reloadSessions();
@@ -139,7 +142,7 @@ export function AppShell() {
         setCreating(false);
       }
     },
-    [home, reloadSessions, openSession],
+    [reloadSessions, openSession],
   );
 
   useEffect(() => {
