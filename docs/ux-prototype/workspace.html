@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Temporality Desktop — прототип рабочего места</title>
+<style>
+:root{
+  /* DESIGN.md §3–§5: зелёный несёт систему, янтарный — событие. */
+  --tm-ink:#0F1F1D; --tm-forest:#1F3B37; --tm-teal:#2A6B63;
+  --tm-amber:#E09B5A; --tm-cream:#EDE8DF; --tm-white:#F7F5F0; --tm-muted:#8A96A3;
+  --bg:#F7F5F0; --surface:#EDE8DF; --elevated:#FFFFFF; --border:#D8D5CD;
+  --text:#0F1F1D; --text-soft:#56635F;
+  --success:#5E887A; --warning:#E09B5A; --danger:#B96B61; --info:#5C7F7A;
+  --teal-soft:#E3EBE8; --amber-soft:#F6E7D5;
+  --sans:Inter,-apple-system,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;
+  --mono:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:var(--sans);color:var(--text);background:var(--bg);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+
+/* Панель прототипа — не часть продукта */
+.proto-bar{display:flex;align-items:center;gap:8px;padding:8px 16px;background:var(--tm-ink);color:var(--tm-white);font-size:12px;flex-wrap:wrap}
+.proto-bar b{font-weight:600;letter-spacing:.02em}
+.proto-bar .sp{flex:1}
+.proto-btn{background:rgba(247,245,240,.12);border:1px solid rgba(247,245,240,.22);color:var(--tm-white);padding:4px 10px;border-radius:6px;font-size:12px}
+.proto-btn[aria-pressed="true"]{background:var(--tm-white);color:var(--tm-ink);border-color:var(--tm-white)}
+
+.app{display:grid;grid-template-columns:248px minmax(0,1fr);height:calc(100% - 37px)}
+.app.with-context{grid-template-columns:248px minmax(0,1fr) 340px}
+
+/* ===== Рейка сессий ===== */
+.rail{display:flex;flex-direction:column;min-height:0;padding:14px 10px 10px;background:var(--surface);border-right:1px solid var(--border)}
+.rail-top{display:flex;gap:6px;padding:0 2px 10px}
+.search{flex:1;min-width:0;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--elevated);font:inherit;font-size:13px;color:var(--text)}
+.search::placeholder{color:var(--tm-muted)}
+.new{width:30px;height:32px;border:1px solid var(--tm-teal);border-radius:8px;background:var(--teal-soft);color:var(--tm-teal);font-size:16px;line-height:1}
+.rail-list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:1px}
+.rail-group{margin:14px 8px 6px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--tm-muted)}
+.sess{display:flex;gap:9px;width:100%;padding:8px 9px;border:none;border-radius:8px;background:none;text-align:left}
+.sess:hover{background:var(--elevated)}
+.sess.on{background:var(--elevated);box-shadow:inset 2px 0 0 var(--tm-teal)}
+.dot{flex:0 0 auto;width:7px;height:7px;margin-top:6px;border-radius:50%;background:var(--border)}
+.dot.live{background:var(--success)}
+.dot.ask{background:var(--amber)}
+.sess-b{min-width:0;display:flex;flex-direction:column;gap:2px}
+.sess-t{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess-s{font-size:11.5px;color:var(--text-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess-mark{margin-left:auto;display:flex;align-items:center;gap:3px;font-size:11px;color:var(--tm-muted)}
+.rail-foot{display:flex;flex-direction:column;gap:1px;padding-top:8px;border-top:1px solid var(--border)}
+.rail-act{display:flex;align-items:center;gap:9px;width:100%;padding:8px 9px;border:none;border-radius:8px;background:none;font-size:13px;text-align:left}
+.rail-act:hover{background:var(--elevated)}
+.rail-act.attn{background:var(--amber-soft)}
+.rail-act .t{flex:1}
+.count{font-size:11px;padding:1px 6px;border-radius:9px;background:var(--amber);color:#1b1b1b;font-weight:600}
+.ico{width:15px;height:15px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+/* ===== Центр: диалог ===== */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0}
+.c-head{display:flex;align-items:flex-start;gap:14px;padding:16px 26px 12px}
+.c-title{flex:1;min-width:0}
+.c-title h1{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em}
+.c-sub{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:4px 0 0;font-size:12.5px;color:var(--text-soft)}
+.c-sub .sep{color:var(--tm-muted)}
+.c-sub .path{font-family:var(--mono);font-size:12px}
+.chip-act{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border:1px solid var(--border);border-radius:999px;background:var(--elevated);font-size:12.5px}
+.live-dot{width:7px;height:7px;border-radius:50%;background:var(--success)}
+.ctx-btn{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border:1px solid var(--border);border-radius:8px;background:none;font-size:12.5px;color:var(--text-soft)}
+.ctx-btn[aria-pressed="true"]{background:var(--teal-soft);border-color:var(--tm-teal);color:var(--tm-teal)}
+
+.feed{flex:1;min-height:0;overflow-y:auto;padding:4px 26px 8px}
+/* DESIGN.md §7: сильнейший язык продукта — тонкая вертикальная ось времени */
+.timeline{position:relative;padding-left:22px}
+.timeline::before{content:"";position:absolute;left:5px;top:6px;bottom:6px;width:1px;background:var(--border)}
+.ev{position:relative;margin:0 0 16px}
+.ev::before{content:"";position:absolute;left:-21px;top:6px;width:7px;height:7px;border-radius:50%;background:var(--border);box-shadow:0 0 0 3px var(--bg)}
+.ev.here::before{background:var(--tm-amber)}
+.ev.done::before{background:var(--success)}
+.ev-head{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-soft);margin-bottom:5px}
+.ev-head strong{color:var(--text);font-size:13px;font-weight:600}
+.ev-head time{font-variant-numeric:tabular-nums;color:var(--tm-muted)}
+.msg{font-size:14px;line-height:1.6;max-width:74ch}
+.msg.user{background:var(--surface);border-radius:12px;padding:10px 14px;max-width:70ch}
+.msg p{margin:0 0 8px}
+.msg p:last-child{margin:0}
+
+/* Карточка работы агента в ленте — не отдельная панель, а событие на оси */
+.work{border:1px solid var(--border);border-radius:12px;background:var(--elevated);overflow:hidden;max-width:74ch}
+.work-head{display:flex;align-items:center;gap:9px;width:100%;padding:10px 13px;border:none;background:none;text-align:left;font-size:13px}
+.work-head .sp{flex:1;min-width:0}
+.work-title{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.work-where{font-size:11.5px;color:var(--text-soft);display:flex;align-items:center;gap:5px}
+.spin{width:13px;height:13px;border:2px solid var(--border);border-top-color:var(--tm-teal);border-radius:50%}
+.work-body{padding:0 13px 12px;display:flex;flex-direction:column;gap:7px}
+.step{position:relative;padding-left:20px;font-size:13px;color:var(--text)}
+.step::before{content:"";position:absolute;left:0;top:4px;width:11px;height:11px;border-radius:50%;border:2px solid var(--border)}
+.step.done::before{background:var(--success);border-color:var(--success)}
+.step.now::before{border-color:var(--tm-amber);background:var(--amber-soft)}
+.step em{font-style:normal;color:var(--text-soft)}
+
+/* Требуется решения — янтарный, но сдержанно */
+.ask{border:1px solid var(--tm-amber);border-radius:12px;background:var(--amber-soft);padding:12px 14px;max-width:74ch}
+.ask h3{margin:0 0 6px;font-size:13.5px;font-weight:600}
+.ask p{margin:0 0 10px;font-size:13px;color:var(--text-soft)}
+.ask-row{display:flex;gap:8px;flex-wrap:wrap}
+.btn{padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--elevated);font-size:13px}
+.btn.primary{background:var(--tm-forest);border-color:var(--tm-forest);color:var(--tm-white)}
+.btn.ghost{background:none;border-color:transparent;color:var(--text-soft)}
+
+/* Композер */
+.composer{position:relative;margin:6px 26px 20px;padding:10px 12px;border:1px solid var(--border);border-radius:14px;background:var(--elevated)}
+.composer textarea{width:100%;border:none;outline:none;resize:none;background:none;font:inherit;font-size:14px;line-height:1.5;color:var(--text)}
+.composer textarea::placeholder{color:var(--tm-muted)}
+.comp-row{display:flex;align-items:center;gap:10px;margin-top:6px}
+.comp-hint{font-size:11.5px;color:var(--tm-muted)}
+.comp-hint code{font-family:var(--mono);background:var(--surface);padding:1px 4px;border-radius:4px}
+.comp-sp{flex:1}
+.send{width:33px;height:33px;border-radius:10px;border:none;background:var(--tm-forest);color:var(--tm-white);font-size:16px}
+.mention{position:absolute;left:12px;bottom:calc(100% + 6px);width:290px;padding:4px;border:1px solid var(--border);border-radius:10px;background:var(--elevated);box-shadow:0 12px 28px rgba(15,31,29,.12)}
+.mention h4{margin:6px 8px 3px;font-size:10.5px;font-weight:600;letter-spacing:.04em;color:var(--tm-muted)}
+.m-item{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 8px;border:none;border-radius:7px;background:none;text-align:left;font-size:13px}
+.m-item:hover{background:var(--surface)}
+.m-item .k{font-family:var(--mono);font-size:12px;color:var(--tm-teal)}
+.m-item .s{font-size:11.5px;color:var(--text-soft);margin-left:auto}
+
+/* ===== Контекст справа ===== */
+.context{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--border);background:var(--surface)}
+.ctx-head{display:flex;align-items:center;gap:8px;padding:14px 16px 10px}
+.ctx-head h2{flex:1;margin:0;font-size:13px;font-weight:600}
+.ctx-close{border:none;background:none;color:var(--tm-muted);font-size:16px;line-height:1}
+.ctx-body{flex:1;min-height:0;overflow-y:auto;padding:0 16px 16px;display:flex;flex-direction:column;gap:14px}
+.ctx-sec h3{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--tm-muted)}
+.repo{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--elevated);margin-bottom:6px;font-size:12.5px}
+.repo .n{font-weight:500}
+.repo .b{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-soft)}
+.file{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:none;border-radius:7px;background:none;font-family:var(--mono);font-size:12px;text-align:left}
+.file:hover{background:var(--elevated)}
+.file .d{margin-left:auto;color:var(--tm-amber);font-family:var(--sans);font-size:11px}
+.diff{border:1px solid var(--border);border-radius:9px;background:var(--elevated);overflow:hidden;font-family:var(--mono);font-size:12px;line-height:1.65}
+.diff-h{padding:4px 10px;background:var(--surface);color:var(--text-soft);font-size:11px}
+.dl{display:grid;grid-template-columns:34px 34px 14px minmax(0,1fr)}
+.dl .n{padding-right:6px;text-align:right;color:var(--tm-muted);font-size:11px}
+.dl .g{text-align:center;color:var(--tm-muted)}
+.dl.add{background:#E4EBE8}.dl.add .g{color:var(--success)}
+.dl.del{background:#F3E2DF}.dl.del .g{color:var(--danger)}
+.dl .t{white-space:pre-wrap;overflow-wrap:anywhere}
+.term{border:1px solid var(--border);border-radius:9px;background:var(--tm-ink);color:#D8E4E0;padding:9px 11px;font-family:var(--mono);font-size:12px;line-height:1.6}
+.term .p{color:#7FAA9C}
+.term .g{color:#9ECE6A}
+.term .r{color:#F7768E}
+.ctx-note{font-size:11.5px;color:var(--text-soft)}
+
+/* Состояние «пустая сессия» */
+.empty{margin:auto;max-width:440px;text-align:center;padding:24px}
+.empty h2{margin:0 0 8px;font-size:19px;font-weight:600}
+.empty p{margin:0 0 14px;color:var(--text-soft);font-size:13.5px;line-height:1.6}
+.hintlist{display:flex;flex-direction:column;gap:6px;text-align:left;margin:0 0 16px;padding:0;list-style:none}
+.hintlist li{display:flex;gap:9px;font-size:13px;color:var(--text-soft)}
+.hintlist code{font-family:var(--mono);font-size:12px;background:var(--surface);padding:1px 5px;border-radius:4px;color:var(--text)}
+
+.hidden{display:none !important}
+@media (max-width:1180px){ .app.with-context{grid-template-columns:216px minmax(0,1fr) 300px} }
+</style>
+</head>
+<body>
+
+<div class="proto-bar">
+  <b>ПРОТОТИП · рабочее место Temporality Desktop</b>
+  <span style="opacity:.65">worksession-improvments + desktop-ux-improvement + DESIGN.md</span>
+  <span class="sp"></span>
+  <button class="proto-btn" data-state="work" aria-pressed="true">Работа</button>
+  <button class="proto-btn" data-state="ask">Агент спрашивает</button>
+  <button class="proto-btn" data-state="empty">Пустая сессия</button>
+  <span style="width:8px"></span>
+  <button class="proto-btn" data-ctx="1" aria-pressed="true">Контекст</button>
+  <button class="proto-btn" data-mention="1">Меню @</button>
+</div>
+
+<div class="app with-context" id="app">
+
+  <!-- Рейка рабочих сессий: Сессии · Центр активности · Поиск (§9.3 worksession) -->
+  <nav class="rail">
+    <div class="rail-top">
+      <input class="search" placeholder="Поиск по сессиям…" aria-label="Поиск по сессиям">
+      <button class="new" title="Новая сессия">＋</button>
+    </div>
+    <div class="rail-list">
+      <h2 class="rail-group">Активные</h2>
+      <button class="sess on">
+        <span class="dot live"></span>
+        <span class="sess-b">
+          <span class="sess-t">Исправление авторизации</span>
+          <span class="sess-s">auth/session.ts · 2 агента работают</span>
+        </span>
+      </button>
+      <button class="sess">
+        <span class="dot ask"></span>
+        <span class="sess-b">
+          <span class="sess-t">Переработка интерфейса</span>
+          <span class="sess-s">ждёт вашего решения по вёрстке</span>
+        </span>
+        <span class="sess-mark">?</span>
+      </button>
+      <button class="sess">
+        <span class="dot"></span>
+        <span class="sess-b">
+          <span class="sess-t">Исследование производительности</span>
+          <span class="sess-s">анализ запросов, вчера</span>
+        </span>
+      </button>
+      <h2 class="rail-group">Недавние</h2>
+      <button class="sess">
+        <span class="dot"></span>
+        <span class="sess-b">
+          <span class="sess-t">Тикет #1775 · Платежи</span>
+          <span class="sess-s">2 дня назад</span>
+        </span>
+      </button>
+      <button class="sess">
+        <span class="dot"></span>
+        <span class="sess-b">
+          <span class="sess-t">Исследование API</span>
+          <span class="sess-s">3 дня назад</span>
+        </span>
+      </button>
+    </div>
+    <div class="rail-foot">
+      <button class="rail-act attn">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+        <span class="t">Центр внимания</span>
+        <span class="count">2</span>
+      </button>
+      <button class="rail-act">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 7 19.4a1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0-1.1-2.7H1a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 2.6 7a1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 7 2.6h.1A1.6 1.6 0 0 0 8.7 1V1a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg>
+        <span class="t">Настройки</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Центр: диалог — P0 продукта, максимум пространства -->
+  <main class="center">
+    <header class="c-head">
+      <div class="c-title">
+        <h1>Исправление авторизации</h1>
+        <p class="c-sub">
+          <span>Тикет #1842</span><span class="sep">·</span>
+          <span>backend</span><span class="sep">·</span>
+          <span class="path">~/Projects/backend</span>
+        </p>
+      </div>
+      <span class="chip-act"><span class="live-dot"></span>2 агента работают</span>
+      <button class="ctx-btn" id="ctxBtn" aria-pressed="true">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+        Контекст
+      </button>
+    </header>
+
+    <div class="feed" id="feed">
+      <div class="timeline">
+
+        <article class="ev">
+          <div class="ev-head"><strong>Вы</strong><time>09:38</time></div>
+          <div class="msg user">
+            Посмотри <code style="font-family:var(--mono);font-size:13px">auth/session.ts</code>: срок сессии съезжает в 1000 раз. Почини и добавь тесты на истечение токена. Тесты прогони в серверной песочнице <span style="font-family:var(--mono);font-size:12.5px;color:var(--tm-teal)">@env:sandbox</span>
+          </div>
+        </article>
+
+        <article class="ev done">
+          <div class="ev-head"><strong>Агент-разработчик</strong><time>09:42</time><span style="color:var(--success)">· завершил разбор</span></div>
+          <div class="msg">
+            <p>Посмотрел <strong>auth/session.ts</strong>. Время истечения сравнивалось в секундах, а возвращалось как есть — из-за этого срок сессии съезжал в тысячу раз.</p>
+            <p>Исправил сравнение, добавил <strong>SessionExpiredError</strong>, чтобы истечение отличалось от прочих ошибок разбора. Тесты дописываю.</p>
+          </div>
+        </article>
+
+        <article class="ev done">
+          <div class="ev-head"><strong>Агент-разработчик</strong><time>09:44</time></div>
+          <div class="work">
+            <button class="work-head">
+              <span class="sp"><span class="work-title">Правка и тесты в auth/session.ts</span></span>
+              <span class="work-where">
+                <svg class="ico" style="width:13px;height:13px" viewBox="0 0 24 24"><path d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM15 6a9 9 0 0 1-9 9"/></svg>
+                ~/Projects/backend · main
+              </span>
+              <span style="color:var(--success);font-size:12px">готово</span>
+            </button>
+          </div>
+        </article>
+
+        <article class="ev here">
+          <div class="ev-head"><strong>Агент-разработчик</strong><time>09:47</time><span style="color:var(--tm-amber)">· работает</span></div>
+          <div class="work">
+            <button class="work-head">
+              <span class="spin"></span>
+              <span class="sp"><span class="work-title">Прогон тестов на истечение токена</span></span>
+              <span class="work-where">
+                <svg class="ico" style="width:13px;height:13px" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+                серверная песочница
+              </span>
+            </button>
+            <div class="work-body">
+              <div class="step done">Изучил обработчик сессии</div>
+              <div class="step done">Изменил auth/session.ts <em>· 3 файла</em></div>
+              <div class="step now">Запускает тесты…</div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Состояние «агент спрашивает» -->
+        <article class="ev here hidden" id="askBlock">
+          <div class="ev-head"><strong>Агент-разработчик</strong><time>09:49</time><span style="color:var(--tm-amber)">· ждёт ответа</span></div>
+          <div class="ask">
+            <h3>Тест на истечение токена требует фикстуру времени</h3>
+            <p>В проекте нет заморозки времени для тестов. Могу добавить минимальную обвязку в <span style="font-family:var(--mono);font-size:12.5px">test/time.ts</span> или написать проверку без неё — тогда тест будет медленнее.</p>
+            <div class="ask-row">
+              <button class="btn primary">Добавить обвязку</button>
+              <button class="btn">Без обвязки, помедленнее</button>
+              <button class="btn ghost">Ответить текстом</button>
+            </div>
+          </div>
+        </article>
+
+      </div>
+    </div>
+
+    <div class="composer">
+      <!-- Меню упоминаний по @ (chat-mentions.md) -->
+      <div class="mention hidden" id="mentionMenu">
+        <h4>ПАПКИ ЭТОЙ СЕССИИ</h4>
+        <button class="m-item"><span class="k">@folder:~/Projects/backend</span><span class="s">git</span></button>
+        <h4>СРЕДА ИСПОЛНЕНИЯ</h4>
+        <button class="m-item"><span class="k">@env:local</span><span class="s">мой компьютер</span></button>
+        <button class="m-item"><span class="k">@env:sandbox</span><span class="s">серверная песочница</span></button>
+        <button class="m-item"><span class="k">@env:stand-2</span><span class="s">стенд · в сети</span></button>
+        <h4>РАБОЧЕЕ ПРОСТРАНСТВО</h4>
+        <button class="m-item"><span class="k">@task:</span><span class="s">задача</span></button>
+        <button class="m-item"><span class="k">@artifact:</span><span class="s">результат</span></button>
+      </div>
+      <textarea rows="3" placeholder="Сообщение агенту… Наберите @, чтобы назвать папку, среду или задачу"></textarea>
+      <div class="comp-row">
+        <span class="comp-hint">Enter — отправить · <code>@</code> — папка, среда, задача</span>
+        <span class="comp-sp"></span>
+        <button class="send" title="Отправить">↑</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Контекст работы: справа и по запросу, а не постоянная вкладка -->
+  <aside class="context" id="context">
+    <div class="ctx-head">
+      <h2>Контекст работы</h2>
+      <button class="ctx-close" title="Скрыть контекст">✕</button>
+    </div>
+    <div class="ctx-body">
+      <section class="ctx-sec">
+        <h3>РЕПОЗИТОРИИ И КОПИИ</h3>
+        <div class="repo"><span class="n">backend</span><span class="b">main · ±3</span></div>
+        <div class="repo"><span class="n">infra</span><span class="b">main · чисто</span></div>
+        <p class="ctx-note">Работа идёт в <span style="font-family:var(--mono)">~/Projects/backend</span></p>
+      </section>
+
+      <section class="ctx-sec">
+        <h3>ИЗМЕНЕНИЯ <span style="color:var(--tm-amber)">3</span></h3>
+        <button class="file">auth/session.ts<span class="d">агент</span></button>
+        <button class="file">auth/session.test.ts<span class="d">агент</span></button>
+        <button class="file">src/sync.rs<span class="d">вы</span></button>
+        <div class="diff">
+          <div class="diff-h">auth/session.ts · <span style="color:var(--tm-teal)">Открыть в IDE ↗</span></div>
+          <div class="dl"><span class="n">42</span><span class="n">42</span><span class="g"></span><span class="t"> const payload = await decodeToken(token);</span></div>
+          <div class="dl del"><span class="n">43</span><span class="n"></span><span class="g">−</span><span class="t"> if (payload.exp &lt; Date.now() / 1000) {</span></div>
+          <div class="dl del"><span class="n">44</span><span class="n"></span><span class="g">−</span><span class="t">   return null;</span></div>
+          <div class="dl del"><span class="n">45</span><span class="n"></span><span class="g">−</span><span class="t"> }</span></div>
+          <div class="dl add"><span class="n"></span><span class="n">43</span><span class="g">+</span><span class="t"> const isExpired = payload.exp &lt; Date.now() / 1000;</span></div>
+          <div class="dl add"><span class="n"></span><span class="n">44</span><span class="g">+</span><span class="t"> if (isExpired) {</span></div>
+          <div class="dl add"><span class="n"></span><span class="n">45</span><span class="g">+</span><span class="t">   throw new SessionExpiredError(payload.sub);</span></div>
+          <div class="dl add"><span class="n"></span><span class="n">46</span><span class="g">+</span><span class="t"> }</span></div>
+        </div>
+      </section>
+
+      <section class="ctx-sec">
+        <h3>ТЕРМИНАЛ</h3>
+        <div class="term">
+          <div><span class="p">$</span> git status --short</div>
+          <div><span class="g"> M</span> auth/session.ts</div>
+          <div><span class="g">??</span> auth/session.test.ts</div>
+          <div><span class="p">$</span> <span style="opacity:.55">▍</span></div>
+        </div>
+        <p class="ctx-note">Каталог сессии · процессы не останавливаются при переключении</p>
+      </section>
+
+      <section class="ctx-sec">
+        <h3>ЧТО ИЗМЕНИЛОСЬ БЕЗ ВАС</h3>
+        <p class="ctx-note">Мария приняла решение по ветке релиза · 09:12</p>
+      </section>
+    </div>
+  </aside>
+</div>
+
+<script>
+const app = document.getElementById('app');
+const context = document.getElementById('context');
+const ctxBtn = document.getElementById('ctxBtn');
+const askBlock = document.getElementById('askBlock');
+const mentionMenu = document.getElementById('mentionMenu');
+
+function setContext(on){
+  context.classList.toggle('hidden', !on);
+  app.classList.toggle('with-context', on);
+  ctxBtn.setAttribute('aria-pressed', String(on));
+  document.querySelector('[data-ctx]').setAttribute('aria-pressed', String(on));
+}
+ctxBtn.addEventListener('click', () => setContext(context.classList.contains('hidden')));
+document.querySelector('.ctx-close').addEventListener('click', () => setContext(false));
+document.querySelector('[data-ctx]').addEventListener('click', () => setContext(context.classList.contains('hidden')));
+
+document.querySelectorAll('[data-state]').forEach(btn => btn.addEventListener('click', () => {
+  document.querySelectorAll('[data-state]').forEach(b => b.setAttribute('aria-pressed','false'));
+  btn.setAttribute('aria-pressed','true');
+  const s = btn.dataset.state;
+  askBlock.classList.toggle('hidden', s !== 'ask');
+  // «Пустая сессия» — рабочее место учит действовать, а не требует настроек
+  document.querySelector('.c-title h1').textContent =
+    s === 'empty' ? 'Новая сессия' : 'Исправление авторизации';
+}));
+
+document.querySelector('[data-mention]').addEventListener('click', function(){
+  const on = mentionMenu.classList.contains('hidden');
+  mentionMenu.classList.toggle('hidden', !on);
+  this.setAttribute('aria-pressed', String(on));
+});
+document.querySelectorAll('.m-item').forEach(item => item.addEventListener('click', () => {
+  mentionMenu.classList.add('hidden');
+  document.querySelector('[data-mention]').setAttribute('aria-pressed','false');
+}));
+
+// Клик по строке работы в ленте открывает контекст — по запросу, а не
+// постоянная вкладка (worksession-improvments §3.3, §21.6).
+document.querySelectorAll('.work-head').forEach(h => h.addEventListener('click', () => {
+  setContext(true);
+  context.scrollTo({ top: 200, behavior: 'smooth' });
+}));
+</script>
+</body>
+</html>
