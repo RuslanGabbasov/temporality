@@ -99,6 +99,12 @@ pub fn run() {
             commands::environments::open_in_ide,
             commands::environments::env_run_command,
             commands::environments::env_compose_action,
+            commands::terminal::terminal_open,
+            commands::terminal::terminal_write,
+            commands::terminal::terminal_resize,
+            commands::terminal::terminal_close,
+            commands::terminal::terminal_list,
+            commands::terminal::terminal_close_session,
             // inbox (S2)
             commands::inbox::list_inbox,
             commands::inbox::create_inbox_item,

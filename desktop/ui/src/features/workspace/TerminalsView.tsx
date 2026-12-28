@@ -19,6 +19,7 @@ import type { EnvironmentState, ExecutionNode } from "../../api/types";
 import { Badge, Button, EmptyState, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { inspectEnvironment, openInIde, openTerminal } from "../environment/env";
+import { TerminalPane } from "./TerminalPane";
 import { getDesktopClient } from "../../api/client";
 import { loadEnvironment } from "./model";
 
@@ -86,8 +87,10 @@ export function TerminalsView({ sessionId, folder }: TerminalsViewProps) {
           <p className="terminals__path">{path}</p>
         </div>
         <div className="terminals__actions">
-          <Button variant="secondary" size="sm" onClick={() => openTerminal(path)}>
-            {t("terminals.openTerminal")}
+          {/* Встроенный терминал — основной путь; системный остаётся для тех,
+              кто привык работать в своём (§9.2 «интеграция с инструментами»). */}
+          <Button variant="ghost" size="sm" onClick={() => openTerminal(path)}>
+            {t("terminals.openExternal")}
           </Button>
           <Button variant="ghost" size="sm" onClick={() => openInIde(path)}>
             {t("terminals.openInIde")}
@@ -100,6 +103,8 @@ export function TerminalsView({ sessionId, folder }: TerminalsViewProps) {
 
       {error !== undefined && <div className="error-banner">{error}</div>}
       {state?.error !== undefined && <p className="muted">{state.error}</p>}
+
+      <TerminalPane sessionId={sessionId} folder={path} />
 
       <div className="terminals__grid">
         <section className="terminals__block">

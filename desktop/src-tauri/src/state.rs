@@ -16,7 +16,7 @@ use desktop_core::state::StateSync;
 use desktop_core::sync::SyncRunner;
 use desktop_core::transport::WsTransportFactory;
 use localruntime::node::LocalNode;
-use localruntime::{LocalPolicy, LocalRuntimeService};
+use localruntime::{LocalPolicy, LocalRuntimeService, TerminalRegistry};
 use protocol::ids::ExecutionNodeId;
 
 use crate::commands::cockpit::CockpitStore;
@@ -62,6 +62,13 @@ pub struct AppState {
     /// опросом раз в 5 секунд, и каждая локальная операция агента стоила
     /// этих секунд ожидания.
     pub tool_request_wake: Arc<tokio::sync::Notify>,
+    /// Интерактивные терминалы рабочего места (§8.4 ТЗ next-ux-refactoring2).
+    ///
+    /// Терминал принадлежит машине и человеку, а не экрану: он переживает
+    /// переключение рабочих сессий и закрывается только явным действием или
+    /// выходом из приложения. Привязка к сессии — полем внутри самого
+    /// терминала, поэтому терминалы разных сессий не смешиваются.
+    pub terminals: Arc<TerminalRegistry>,
 }
 
 impl AppState {
@@ -130,6 +137,7 @@ impl AppState {
             cockpit: RwLock::new(CockpitStore::new()),
             runtime,
             tool_request_wake: Arc::new(tokio::sync::Notify::new()),
+            terminals: Arc::new(TerminalRegistry::new()),
         }
     }
 }

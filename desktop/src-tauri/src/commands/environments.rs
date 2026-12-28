@@ -321,6 +321,13 @@ async fn run_local_tool(
     let runtime = std::sync::Arc::clone(&state.runtime);
     let executor = std::sync::Arc::clone(&runtime);
     let request_id = format!("env-{}-{}", tool_id, chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default());
+    // Хеш запроса считается здесь, а не подставляется пустым: `validate_request`
+    // привязывает разрешение к точному содержимому запроса (§17.2), и пустая
+    // строка означала бы вечный `PayloadHashMismatch` — команды среды не
+    // выполнялись никогда. Проверка не ослабляется, а выполняется как
+    // задумано: человек подтвердил именно эту команду в этом каталоге.
+    let working_directory = dir.to_string_lossy().to_string();
+    let payload_hash = ToolRequest::compute_payload_hash(tool_id, "1", &arguments, Some(&working_directory));
     let request = ToolRequest {
         request_id: protocol::ids::ToolRequestId::new(request_id.clone()),
         task_id: None,
@@ -331,7 +338,7 @@ async fn run_local_tool(
         tool_id: tool_id.to_string(),
         tool_version: "1".to_string(),
         arguments,
-        working_directory: Some(dir.to_string_lossy().to_string()),
+        working_directory: Some(working_directory),
         requested_resources: Vec::new(),
         expected_effects: Vec::new(),
         expected_result_schema: None,
@@ -339,7 +346,7 @@ async fn run_local_tool(
         requested_capabilities: Vec::new(),
         timeout_seconds: Some(60),
         expiration: None,
-        payload_hash: String::new(),
+        payload_hash,
         created_at: chrono::Utc::now(),
     };
     // Человек нажал кнопку — это и есть его решение об опасном действии.
@@ -556,5 +563,57 @@ mod tests {
     fn refuses_to_open_a_missing_directory() {
         assert!(open_terminal("/nope/definitely/missing".to_string()).is_err());
         assert!(open_in_ide("/nope/definitely/missing".to_string()).is_err());
+    }
+
+    /// Регрессия: запрос, который Desktop создаёт сам, обязан проходить
+    /// собственную проверку `validate_request`.
+    ///
+    /// Раньше здесь подставлялся пустой `payload_hash`, а `validate_request`
+    /// сравнивает его с вычисленным по содержимому — поэтому `env_run_command`
+    /// и `env_compose_action` всегда падали с `PayloadHashMismatch`, и команды
+    /// среды не работали ни разу. Проверка не ослаблена: хеш считается, и
+    /// разрешение по-прежнему привязано к точному содержимому запроса.
+    #[test]
+    fn local_environment_request_passes_its_own_hash_check() {
+        use localruntime::tool_request::validate_request;
+        use protocol::execution::ToolRequest;
+
+        let arguments = serde_json::json!({ "command": "ls", "cwd": "/tmp" });
+        let working_directory = "/tmp".to_string();
+        let request = ToolRequest {
+            request_id: protocol::ids::ToolRequestId::new("env-shell-1"),
+            task_id: None,
+            saga_id: None,
+            agent_id: protocol::ids::AgentId::new("desktop-user"),
+            supervisor_context_id: None,
+            node_id: protocol::ExecutionNodeId("node-1".to_string()),
+            tool_id: "shell".to_string(),
+            tool_version: "1".to_string(),
+            payload_hash: ToolRequest::compute_payload_hash("shell", "1", &arguments, Some(&working_directory)),
+            arguments,
+            working_directory: Some(working_directory),
+            requested_resources: Vec::new(),
+            expected_effects: Vec::new(),
+            expected_result_schema: None,
+            risk_context: None,
+            requested_capabilities: Vec::new(),
+            timeout_seconds: Some(60),
+            expiration: None,
+            created_at: chrono::Utc::now(),
+        };
+
+        assert!(
+            validate_request(&request, chrono::Utc::now()).is_ok(),
+            "запрос Desktop обязан проходить проверку хеша, иначе команды среды не выполняются"
+        );
+
+        // Изменение содержимого после подсчёта хеша ловится: привязка
+        // разрешения к точному запросу продолжает работать.
+        let mut tampered = request.clone();
+        tampered.arguments = serde_json::json!({ "command": "rm -rf /", "cwd": "/tmp" });
+        assert!(
+            validate_request(&tampered, chrono::Utc::now()).is_err(),
+            "подмена команды под тем же хешем обязана отклоняться"
+        );
     }
 }

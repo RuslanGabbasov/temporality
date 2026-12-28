@@ -103,6 +103,20 @@ export class MockDesktopClient implements DesktopClient {
   private agentTasks: AgentTask[] = [];
   private agentRuns: AgentRun[] = [];
   private dialogs: Record<string, DialogMessage[]> = {};
+  // Терминалы dev-режима: тот же контракт, что у настоящего PTY, но оболочка
+  // имитируется — в браузере псевдотерминала не существует, и притворяться
+  // настоящим он не должен.
+  private terminals: {
+    id: string;
+    session_id: string;
+    cwd: string;
+    shell: string;
+    cols: number;
+    rows: number;
+    alive: boolean;
+    scrollback: string;
+  }[] = [];
+  private terminalHandlers = new Set<(chunk: { terminal_id: string; chunk: string }) => void>();
   private cursor = 0;
 
   constructor() {
@@ -1715,6 +1729,57 @@ export class MockDesktopClient implements DesktopClient {
       case "save_artifact_file": {
         return `/mock/${(args.name ?? "file") as string}` as T;
       }
+      case "terminal_open": {
+        const sessionId = String(args.session_id ?? "");
+        const cwd = String(args.path ?? "");
+        if (cwd === "" || cwd.includes("missing")) throw new Error(`папка не найдена: ${cwd}`);
+        const info = {
+          id: `term-${sessionId}-${this.terminals.length + 1}`,
+          session_id: sessionId,
+          cwd,
+          shell: "/bin/zsh",
+          cols: Number(args.cols ?? 100),
+          rows: Number(args.rows ?? 28),
+          alive: true,
+          scrollback: "",
+        };
+        this.terminals.push(info);
+        return info as T;
+      }
+      case "terminal_list": {
+        const sessionId = String(args.session_id ?? "");
+        return this.terminals.filter((item) => item.session_id === sessionId) as T;
+      }
+      case "terminal_write": {
+        const terminalId = String(args.terminal_id ?? "");
+        const data = String(args.data ?? "");
+        const terminal = this.terminals.find((item) => item.id === terminalId);
+        if (terminal === undefined) throw new Error(`терминал не найден: ${terminalId}`);
+        const command = data.trim();
+        // Оболочка dev-режима отвечает предсказуемо и честно называет себя.
+        const answer =
+          command === ""
+            ? "\r\n"
+            : command === "ls"
+              ? "auth  src  README.md\r\n"
+              : command.startsWith("echo ")
+                ? `${command.slice(5)}\r\n`
+                : command === "pwd"
+                  ? `${terminal.cwd}\r\n`
+                  : `выполнено в ${terminal.cwd}: ${command}\r\n`;
+        terminal.scrollback += `$ ${command}\r\n${answer}`;
+        for (const handler of this.terminalHandlers) {
+          handler({ terminal_id: terminalId, chunk: `$ ${command}\r\n${answer}` });
+        }
+        return undefined as T;
+      }
+      case "terminal_resize":
+        return undefined as T;
+      case "terminal_close": {
+        const terminalId = String(args.terminal_id ?? "");
+        this.terminals = this.terminals.filter((item) => item.id !== terminalId);
+        return undefined as T;
+      }
       case "list_artifacts":
       case "list_execution_sessions":
       case "list_calendar_conflicts":
@@ -1848,7 +1913,16 @@ export class MockDesktopClient implements DesktopClient {
 
   subscribe(handler: EventHandler): () => void {
     this.handlers.add(handler);
-    return () => this.handlers.delete(handler);
+    // Вывод терминала приходит тем же каналом, что и события протокола, —
+    // так компоненту не нужно знать, настоящий перед ним PTY или dev-режим.
+    const terminalHandler = (chunk: { terminal_id: string; chunk: string }): void => {
+      handler({ type: "terminal_data", payload: chunk } as unknown as ServerMessage);
+    };
+    this.terminalHandlers.add(terminalHandler);
+    return () => {
+      this.handlers.delete(handler);
+      this.terminalHandlers.delete(terminalHandler);
+    };
   }
 
   subscribeStateSnapshot(handler: () => void): () => void {

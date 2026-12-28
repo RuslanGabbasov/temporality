@@ -22,3 +22,4 @@ pub mod targets;
 pub mod tasks;
 pub mod teamos;
 pub mod worksessions;
+pub mod terminal;

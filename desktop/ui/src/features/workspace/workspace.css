@@ -1196,3 +1196,149 @@
   max-width: 340px;
   font-size: 13px;
 }
+
+/* --- Интерактивный терминал (§8.4) --------------------------------------- */
+
+.term {
+  display: flex;
+  flex-direction: column;
+  min-height: 320px;
+  height: 46vh;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.term__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.term__tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.term__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--color-surface-2);
+}
+
+.term__tab--active {
+  background: var(--color-accent-soft);
+}
+
+.term__tab-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.term__tab-state {
+  color: var(--color-text-muted);
+}
+
+.term__tab-close {
+  padding: 5px 6px;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.term__tab-close:hover {
+  color: var(--color-danger);
+}
+
+.term__empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.term__output {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  background: var(--color-bg);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.term__line {
+  min-height: 1.5em;
+}
+
+.term__bold {
+  font-weight: 600;
+}
+
+.term__dim {
+  opacity: 0.7;
+}
+
+.term__color-black { color: var(--color-text-muted); }
+.term__color-red,
+.term__color-brightRed { color: var(--color-danger); }
+.term__color-green,
+.term__color-brightGreen { color: var(--color-success); }
+.term__color-yellow,
+.term__color-brightYellow { color: var(--color-warning); }
+.term__color-blue,
+.term__color-brightBlue,
+.term__color-cyan,
+.term__color-brightCyan { color: var(--color-info); }
+.term__color-magenta,
+.term__color-brightMagenta { color: var(--color-accent); }
+.term__color-white,
+.term__color-brightWhite,
+.term__color-brightBlack { color: var(--color-text); }
+
+.term__input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.term__prompt {
+  font-family: var(--font-mono);
+  color: var(--color-success);
+}
+
+.term__input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: none;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}

@@ -16,8 +16,10 @@ pub mod monitor;
 pub mod node;
 pub mod policy;
 pub mod session;
+pub mod terminal;
 pub mod tool_request;
 
 pub use policy::LocalPolicy;
 pub use session::{LocalRuntimeService, RunError, SessionRecord};
+pub use terminal::{TerminalInfo, TerminalRegistry};
 pub use tool_request::{HumanDecision, HumanVerdict};
