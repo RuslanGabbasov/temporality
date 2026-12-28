@@ -320,7 +320,7 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	tokenKey := conversationTokenStreamKey(conversation.ID, message.ID)
 	started := time.Now()
 	d.log.Info("web conversation turn started", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID, "trace", tokenKey)
-	emitConversationRuntimeEvent(context.Background(), d.events, turnStarted, conversation.ID, turn.ID, "", tokenKey, map[string]any{"message_id": message.ID, "through_seq": turn.ThroughSeq})
+	emitConversationRuntimeEvent(context.Background(), d.events, turnStarted, conversation.ID, turn.ID, "", tokenKey, map[string]any{"message_id": message.ID, "through_seq": turn.ThroughSeq, "project_id": conversationProjectID(conversation)})
 	answer, err := d.turn(withConversationAbsorb(ctx, absorb), conversation, history, tokenKey)
 	if err != nil {
 		if flight.userCancelled.Load() {
@@ -330,7 +330,7 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 			_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnFailed, "cancelled by the user")
 			_ = store.SetConversationMessageStatus(context.Background(), message.ID, "cancelled")
 			d.log.Info("web conversation turn cancelled by the user", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID)
-			emitConversationRuntimeEvent(context.Background(), d.events, turnFailed, conversation.ID, turn.ID, "", tokenKey, map[string]any{"message_id": message.ID, "error": "cancelled by the user"})
+			emitConversationRuntimeEvent(context.Background(), d.events, turnFailed, conversation.ID, turn.ID, "", tokenKey, map[string]any{"message_id": message.ID, "error": "cancelled by the user", "project_id": conversationProjectID(conversation)})
 			return
 		}
 		failure, status := workspace.TurnRetryableFailed, "retryable_failure"
@@ -342,7 +342,7 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 		_ = store.FailConversationTurn(context.Background(), turn.ID, failure, err.Error())
 		_ = store.SetConversationMessageStatus(context.Background(), message.ID, status)
 		d.log.Warn("web conversation turn", "conversation", conversation.ID, "message", message.ID, "error", err)
-		emitConversationRuntimeEvent(context.Background(), d.events, turnFailed, conversation.ID, turn.ID, "", tokenKey, map[string]any{"message_id": message.ID, "error": err.Error()})
+		emitConversationRuntimeEvent(context.Background(), d.events, turnFailed, conversation.ID, turn.ID, "", tokenKey, map[string]any{"message_id": message.ID, "error": err.Error(), "project_id": conversationProjectID(conversation)})
 		return
 	}
 	// Маркер DISPATCH_TASK упразднён (§12.5): ответ сохраняется как есть,
@@ -372,7 +372,7 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	d.log.Info("web conversation turn completed", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID, "latency_ms", time.Since(started).Milliseconds())
 	// context.run = ключ живого потока токенов хода: desktop-сессии событий
 	// встают на поток по этому событию и снимают подписку по завершению.
-	emitConversationRuntimeEvent(context.Background(), d.events, turnCompleted, conversation.ID, turn.ID, "", tokenKey, map[string]any{"message_id": message.ID, "latency_ms": time.Since(started).Milliseconds()})
+	emitConversationRuntimeEvent(context.Background(), d.events, turnCompleted, conversation.ID, turn.ID, "", tokenKey, map[string]any{"message_id": message.ID, "latency_ms": time.Since(started).Milliseconds(), "project_id": conversationProjectID(conversation)})
 }
 
 // cancelTurn aborts the model call of one in-flight turn — the user's stop
