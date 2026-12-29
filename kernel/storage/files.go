@@ -25,6 +25,11 @@ const (
 	// It is NOT a file-browser area (no ResolveAreaPath/ListDir) — it exists for
 	// the storage inventory and the retention sweep only.
 	AreaScratch = "scratch"
+	// AreaWorktrees is the sweep-only target for stale agent-created git
+	// worktrees inside a project workspace (superapp-90520, bug90520/wt-fix, …).
+	// Like AreaScratch it is NOT a file-browser area. See worktrees.go for the
+	// structural rules that make unattended worktree deletion defensible.
+	AreaWorktrees = "worktrees"
 )
 
 // ValidArea reports whether the area selector is one of the two known roots.
@@ -36,11 +41,11 @@ func ValidArea(area string) error {
 }
 
 // ValidSweepArea reports whether the area selector is a valid retention-sweep
-// target: the two browsable areas plus the run-scoped scratch and the
-// regenerable build output (neither is a file-browser area, so ValidArea alone
-// must not accept them).
+// target: the two browsable areas plus the run-scoped scratch, the regenerable
+// build output and the stale git worktrees (none of the three is a file-browser
+// area, so ValidArea alone must not accept them).
 func ValidSweepArea(area string) error {
-	if area == AreaScratch || area == AreaArtifacts {
+	if area == AreaScratch || area == AreaArtifacts || area == AreaWorktrees {
 		return nil
 	}
 	return ValidArea(area)

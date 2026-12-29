@@ -1693,9 +1693,9 @@ export function storageDirSizes(project: string, area: string, path: string): Pr
 
 export interface StorageSweepBody {
   dry_run: boolean
-  /** cache and workspace are the browsable areas; run scratch and
-   *  regenerable build output are sweep-only targets. */
-  areas: ('cache' | 'workspace' | 'scratch' | 'artifacts')[]
+  /** cache and workspace are the browsable areas; run scratch, regenerable
+   *  build output and stale agent worktrees are sweep-only targets. */
+  areas: ('cache' | 'workspace' | 'scratch' | 'artifacts' | 'worktrees')[]
   older_than_hours?: number
   paths?: string[]
 }
@@ -1728,6 +1728,10 @@ export interface StoragePolicies {
    *  the working tree around it. 0 (the default) disables it. Optional on
    *  older kernels. */
   workspace_artifact_ttl_hours?: number
+  /** Retention of stale agent-created git worktrees inside the workspace
+   *  (`.git`-file checkouts; clones with a `.git` directory are never
+   *  touched). 0 = выкл, the default. Optional on older kernels. */
+  workspace_worktree_ttl_hours?: number
   /** Retention of FINISHED temporality-sandbox-* containers (writable layers
    *  live outside the sandbox root). 0 = выкл, the default. Optional on
    *  older kernels. */

@@ -43,7 +43,7 @@ import { formatDuration } from '@temporality/ui-core'
 type AreaName = 'workspace' | 'cache'
 /** Sweep-only area union: run scratch and regenerable build output are
  *  clean-up targets but are not browsable in the file tree. */
-type SweepArea = AreaName | 'scratch' | 'artifacts'
+type SweepArea = AreaName | 'scratch' | 'artifacts' | 'worktrees'
 type TreeSort = 'name' | 'size' | 'date'
 type SweepAge = '7d' | '30d' | 'any'
 
@@ -92,7 +92,7 @@ interface SweepState {
 
 interface PoliciesState {
   loading: boolean
-  form: { enabled: boolean; cache_ttl_hours: string; workspace_stale_hours: string; scratch_ttl_hours: string; workspace_artifact_ttl_hours: string; docker_container_ttl_hours: string; docker_build_cache_hours: string; quota_bytes: string } | null
+  form: { enabled: boolean; cache_ttl_hours: string; workspace_stale_hours: string; scratch_ttl_hours: string; workspace_artifact_ttl_hours: string; workspace_worktree_ttl_hours: string; docker_container_ttl_hours: string; docker_build_cache_hours: string; quota_bytes: string } | null
   busy: boolean
   err: string
 }
@@ -115,7 +115,7 @@ interface DockerPruneState {
 function message(error: unknown) { return error instanceof Error ? error.message : 'Request failed' }
 
 function initialSweep(): SweepState {
-  return { step: 'form', areas: { cache: true, workspace: false, scratch: false, artifacts: false }, age: '30d', plan: null, result: null, busy: false, err: '' }
+  return { step: 'form', areas: { cache: true, workspace: false, scratch: false, artifacts: false, worktrees: false }, age: '30d', plan: null, result: null, busy: false, err: '' }
 }
 
 function initialDockerPrune(): DockerPruneState {
@@ -729,7 +729,7 @@ export default function Storage({ project }: { project: string }) {
   const runSweep = async (dryRun: boolean) => {
     const st = sweep
     if (!st) return
-    const areasPicked = (['cache', 'workspace', 'scratch', 'artifacts'] as SweepArea[]).filter((a) => st.areas[a])
+    const areasPicked = (['cache', 'workspace', 'scratch', 'artifacts', 'worktrees'] as SweepArea[]).filter((a) => st.areas[a])
     if (areasPicked.length === 0) { setSweep({ ...st, err: t('storage.sweep_need_area') }); return }
     const hours = AGE_HOURS[st.age]
     const body: StorageSweepBody = hours === undefined
@@ -765,6 +765,7 @@ export default function Storage({ project }: { project: string }) {
           workspace_stale_hours: String(p.workspace_stale_hours),
           scratch_ttl_hours: String(p.scratch_ttl_hours ?? 72),
           workspace_artifact_ttl_hours: String(p.workspace_artifact_ttl_hours ?? 0),
+          workspace_worktree_ttl_hours: String(p.workspace_worktree_ttl_hours ?? 0),
           docker_container_ttl_hours: String(p.docker_container_ttl_hours ?? 0),
           docker_build_cache_hours: String(p.docker_build_cache_hours ?? 0),
           quota_bytes: String(p.quota_bytes),
@@ -783,14 +784,15 @@ export default function Storage({ project }: { project: string }) {
     const stale = Number(st.form.workspace_stale_hours)
     const scratchTtl = Number(st.form.scratch_ttl_hours)
     const artifactTtl = Number(st.form.workspace_artifact_ttl_hours)
+    const worktreeTtl = Number(st.form.workspace_worktree_ttl_hours)
     const dockerContainers = Number(st.form.docker_container_ttl_hours)
     const dockerBuildCache = Number(st.form.docker_build_cache_hours)
     const quota = Number(st.form.quota_bytes)
-    if (!Number.isInteger(cacheTtl) || cacheTtl < 0 || !Number.isInteger(stale) || stale < 0 || !Number.isInteger(scratchTtl) || scratchTtl < 0 || !Number.isInteger(artifactTtl) || artifactTtl < 0 || !Number.isInteger(dockerContainers) || dockerContainers < 0 || !Number.isInteger(dockerBuildCache) || dockerBuildCache < 0 || !Number.isInteger(quota) || quota < 0) {
+    if (!Number.isInteger(cacheTtl) || cacheTtl < 0 || !Number.isInteger(stale) || stale < 0 || !Number.isInteger(scratchTtl) || scratchTtl < 0 || !Number.isInteger(artifactTtl) || artifactTtl < 0 || !Number.isInteger(worktreeTtl) || worktreeTtl < 0 || !Number.isInteger(dockerContainers) || dockerContainers < 0 || !Number.isInteger(dockerBuildCache) || dockerBuildCache < 0 || !Number.isInteger(quota) || quota < 0) {
       setPolicies({ ...st, err: t('storage.policies_invalid') })
       return
     }
-    const body: StoragePolicies = { enabled: st.form.enabled, cache_ttl_hours: cacheTtl, workspace_stale_hours: stale, scratch_ttl_hours: scratchTtl, workspace_artifact_ttl_hours: artifactTtl, docker_container_ttl_hours: dockerContainers, docker_build_cache_hours: dockerBuildCache, quota_bytes: quota }
+    const body: StoragePolicies = { enabled: st.form.enabled, cache_ttl_hours: cacheTtl, workspace_stale_hours: stale, scratch_ttl_hours: scratchTtl, workspace_artifact_ttl_hours: artifactTtl, workspace_worktree_ttl_hours: worktreeTtl, docker_container_ttl_hours: dockerContainers, docker_build_cache_hours: dockerBuildCache, quota_bytes: quota }
     setPolicies({ ...st, busy: true, err: '' })
     try {
       await storagePutPolicies(body)
@@ -1329,9 +1331,17 @@ export default function Storage({ project }: { project: string }) {
                 checked={sweep.areas.artifacts}
                 onChange={(_, { checked }) => setSweep({ ...sweep, areas: { ...sweep.areas, artifacts: checked }, err: '' })}
               />
+              <Checkbox
+                id="storage-sweep-worktrees" labelText={t('storage.sweep_area_worktrees')}
+                checked={sweep.areas.worktrees}
+                onChange={(_, { checked }) => setSweep({ ...sweep, areas: { ...sweep.areas, worktrees: checked }, err: '' })}
+              />
             </div>
             {sweep.areas.artifacts && (
               <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)', marginTop: '0.35rem' }}>{t('storage.sweep_area_artifacts_hint')}</div>
+            )}
+            {sweep.areas.worktrees && (
+              <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)', marginTop: '0.35rem' }}>{t('storage.sweep_area_worktrees_hint')}</div>
             )}
           </div>
           <div>
@@ -1600,6 +1610,14 @@ export default function Storage({ project }: { project: string }) {
                 onChange={(e) => setPolicies({ ...policies, form: { ...form, workspace_artifact_ttl_hours: e.target.value }, err: '' })}
               />
               <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_artifact_ttl_hint')}</span>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
+              {t('storage.policies_worktree_ttl')}
+              <input
+                type="number" min={0} step={1} value={form.workspace_worktree_ttl_hours} style={inputStyle}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, workspace_worktree_ttl_hours: e.target.value }, err: '' })}
+              />
+              <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_worktree_ttl_hint')}</span>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
               {t('storage.policies_docker_containers')}

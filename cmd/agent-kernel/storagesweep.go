@@ -88,6 +88,15 @@ type storagePolicy struct {
 	// kernel/storage/hygiene.go for why that distinction is the whole point.
 	// Zero (the default) disables it, like every other area except run scratch.
 	WorkspaceArtifactTTLHours int `json:"workspace_artifact_ttl_hours"`
+	// WorkspaceWorktreeTTLHours is the retention of stale agent-created git
+	// WORKTREES inside a project workspace — whole checkouts with a `.git`
+	// file, the shape `git worktree add` produces (superapp-90520,
+	// bug90520/wt-fix). Full clones (.git directory — including the checkout a
+	// human created) are unreachable by construction; the age is the worktree
+	// tree's own newest mtime. Zero (the default) disables it — deleting
+	// uncommitted work in aged checkouts is a policy an operator must opt
+	// into. See kernel/storage/worktrees.go.
+	WorkspaceWorktreeTTLHours int `json:"workspace_worktree_ttl_hours"`
 	// DockerContainerTTLHours ages FINISHED temporality-sandbox-* containers:
 	// a container whose writable layer was last useful when its run ended. The
 	// sweeper removes only state==exited entries past this age and never a
@@ -110,6 +119,7 @@ func defaultStoragePolicy() storagePolicy {
 		WorkspaceStaleHours:       0,
 		ScratchTTLHours:           defaultScratchTTLHours(),
 		WorkspaceArtifactTTLHours: 0,
+		WorkspaceWorktreeTTLHours: 0,
 		DockerContainerTTLHours:   0,
 		DockerBuildCacheHours:     0,
 		QuotaBytes:                0,
@@ -162,6 +172,8 @@ func policyAgeFor(policy storagePolicy, area string) int {
 		return policy.CacheTTLHours
 	case storage.AreaArtifacts:
 		return policy.WorkspaceArtifactTTLHours
+	case storage.AreaWorktrees:
+		return policy.WorkspaceWorktreeTTLHours
 	case storage.AreaScratch:
 		// 0/unset = use the default (env/3-day), not disabled — run scratch is
 		// always swept (docs/sandbox-storage.md). Resolved here, not at load, so a
@@ -429,6 +441,46 @@ func planArtifactTargets(ctx context.Context, root, project string, cutoff time.
 	}
 	slog.Info("workspace hygiene planned", "project", project, "candidates", len(targets),
 		"bytes", plan.TotalBytes, "kept_fresh", plan.KeptFresh, "kept_busy", plan.KeptBusy, "truncated", plan.Truncated)
+	return targets, nil
+}
+
+// planWorktreeTargets plans stale agent-created git worktrees in a project's
+// workspace (docs/sandbox-storage.md §3.5): whole `.git`-file checkouts past
+// the cutoff, one RemoveAll each. The structural rules live in
+// storage.PlanStaleWorktrees so the manual sweep and the hourly sweeper cannot
+// disagree about what is safe to delete. The plan runs on its own budget — a
+// workspace area whose full-tree walk already burnt the shared deadline must
+// not silently disable this one, because on a task-clone-heavy workspace the
+// worktrees ARE the disk.
+func planWorktreeTargets(ctx context.Context, root, project string, cutoff time.Time, state *sweepWalkState, budget time.Duration, protected []string) ([]storageSweepTarget, error) {
+	base, err := storage.WorktreeBase(root, project)
+	if err != nil {
+		return nil, err
+	}
+	plan := storage.PlanStaleWorktrees(ctx, base, storage.WorktreeOptions{
+		Cutoff:     cutoff,
+		MaxScanned: storageSweepMaxScanned,
+		Budget:     budget,
+		Protected:  protected,
+	})
+	state.scanned += plan.Scanned
+	if plan.Truncated {
+		state.truncated = true
+	}
+	if plan.Unreadable > 0 {
+		slog.Warn("worktree hygiene: unreadable directories", "project", project, "count", plan.Unreadable)
+	}
+	targets := make([]storageSweepTarget, 0, len(plan.Candidates))
+	for _, candidate := range plan.Candidates {
+		targets = append(targets, storageSweepTarget{
+			Abs:   candidate.Abs,
+			Path:  storage.WorktreeDisplayPath(project, candidate.Path),
+			Bytes: candidate.Bytes,
+		})
+	}
+	slog.Info("worktree hygiene planned", "project", project, "candidates", len(targets),
+		"bytes", plan.TotalBytes, "kept_fresh", plan.KeptFresh, "kept_busy", plan.KeptBusy,
+		"kept_checkout", plan.KeptCheckout, "truncated", plan.Truncated)
 	return targets, nil
 }
 
@@ -869,6 +921,32 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 					return
 				}
 				targets = t
+			case storage.AreaWorktrees:
+				// Stale agent-created worktrees: same shape as the artifacts
+				// area — structural allowlist, age-only, no explicit paths
+				// (naming one by hand is already possible through
+				// area=workspace, and the value of this area is that it can run
+				// unattended without anyone enumerating task clones).
+				if mode == "selective" {
+					writeError(w, 400, fmt.Errorf("the %s area is swept by age only; name an explicit path under area=workspace instead", storage.AreaWorktrees))
+					return
+				}
+				if req.OlderThanHours != nil {
+					plan.hours = *req.OlderThanHours
+				} else {
+					plan.hours = policyAgeFor(policy, area)
+				}
+				if plan.hours < 1 {
+					slog.Info("storage sweep area skipped: retention disabled in policy", "project", project, "area", area)
+					continue
+				}
+				cutoff := time.Now().Add(-time.Duration(plan.hours) * time.Hour)
+				t, perr := planWorktreeTargets(r.Context(), root, project, cutoff, state, storageSweepHTTPPlanBudget, activeSandboxMountPaths(r.Context()))
+				if perr != nil {
+					writeError(w, 500, perr)
+					return
+				}
+				targets = t
 			default:
 				base, berr := storage.ResolveAreaPath(root, project, area, "")
 				if berr != nil {
@@ -1048,9 +1126,10 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 			policy.WorkspaceStaleHours < 0 || policy.WorkspaceStaleHours > storagePolicyMaxHours ||
 			policy.ScratchTTLHours < 0 || policy.ScratchTTLHours > storagePolicyMaxHours ||
 			policy.WorkspaceArtifactTTLHours < 0 || policy.WorkspaceArtifactTTLHours > storagePolicyMaxHours ||
+			policy.WorkspaceWorktreeTTLHours < 0 || policy.WorkspaceWorktreeTTLHours > storagePolicyMaxHours ||
 			policy.DockerContainerTTLHours < 0 || policy.DockerContainerTTLHours > storagePolicyMaxHours ||
 			policy.DockerBuildCacheHours < 0 || policy.DockerBuildCacheHours > storagePolicyMaxHours {
-			writeError(w, 422, fmt.Errorf("cache_ttl_hours, workspace_stale_hours, scratch_ttl_hours, workspace_artifact_ttl_hours, docker_container_ttl_hours and docker_build_cache_hours must be between 0 and %d", storagePolicyMaxHours))
+			writeError(w, 422, fmt.Errorf("cache_ttl_hours, workspace_stale_hours, scratch_ttl_hours, workspace_artifact_ttl_hours, workspace_worktree_ttl_hours, docker_container_ttl_hours and docker_build_cache_hours must be between 0 and %d", storagePolicyMaxHours))
 			return
 		}
 		if policy.QuotaBytes < 0 {
@@ -1072,11 +1151,12 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 			"workspace_stale_hours":        policy.WorkspaceStaleHours,
 			"scratch_ttl_hours":            policy.ScratchTTLHours,
 			"workspace_artifact_ttl_hours": policy.WorkspaceArtifactTTLHours,
+			"workspace_worktree_ttl_hours": policy.WorkspaceWorktreeTTLHours,
 			"docker_container_ttl_hours":   policy.DockerContainerTTLHours,
 			"docker_build_cache_hours":     policy.DockerBuildCacheHours,
 			"quota_bytes":                  policy.QuotaBytes,
 		})
-		slog.Info("storage policy updated", "actor", requestUserID(r), "enabled", policy.Enabled, "cache_ttl_hours", policy.CacheTTLHours, "workspace_stale_hours", policy.WorkspaceStaleHours, "scratch_ttl_hours", policy.ScratchTTLHours, "workspace_artifact_ttl_hours", policy.WorkspaceArtifactTTLHours, "docker_container_ttl_hours", policy.DockerContainerTTLHours, "docker_build_cache_hours", policy.DockerBuildCacheHours, "quota_bytes", policy.QuotaBytes)
+		slog.Info("storage policy updated", "actor", requestUserID(r), "enabled", policy.Enabled, "cache_ttl_hours", policy.CacheTTLHours, "workspace_stale_hours", policy.WorkspaceStaleHours, "scratch_ttl_hours", policy.ScratchTTLHours, "workspace_artifact_ttl_hours", policy.WorkspaceArtifactTTLHours, "workspace_worktree_ttl_hours", policy.WorkspaceWorktreeTTLHours, "docker_container_ttl_hours", policy.DockerContainerTTLHours, "docker_build_cache_hours", policy.DockerBuildCacheHours, "quota_bytes", policy.QuotaBytes)
 		writeJSON(w, 200, policy)
 	})
 }
@@ -1175,6 +1255,11 @@ func runStorageSweepCycle(ctx context.Context, root string, cache *storageSnapsh
 	}
 	sweep(storage.AreaCache, policy.CacheTTLHours, "cache_ttl_hours")
 	sweep(storage.AreaWorkspace, policy.WorkspaceStaleHours, "workspace_stale_hours")
+	// Stale agent-created worktrees (docs/sandbox-storage.md §3.5): the task
+	// clones themselves, not just the build output inside them. Off by default,
+	// and the one area sized for the reference install's disease — dozens of
+	// multi-gigabyte checkouts that no run will ever use again.
+	sweep(storage.AreaWorktrees, policy.WorkspaceWorktreeTTLHours, "workspace_worktree_ttl_hours")
 	// Regenerable build output (docs/sandbox-storage.md §3.4): off by default,
 	// and the one area that can free tens of gigabytes on an installation
 	// where agents create a worktree per task run and install dependencies
@@ -1211,6 +1296,8 @@ func sweepProjectArea(ctx context.Context, root, project, area string, cutoff ti
 	)
 	if area == storage.AreaArtifacts {
 		targets, err = planArtifactTargets(ctx, root, project, cutoff, state, storageSweepPlanBudget, protected)
+	} else if area == storage.AreaWorktrees {
+		targets, err = planWorktreeTargets(ctx, root, project, cutoff, state, storageSweepPlanBudget, protected)
 	} else {
 		var base string
 		base, err = storage.ResolveAreaPath(root, project, area, "")

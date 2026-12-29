@@ -24,8 +24,15 @@ import (
 )
 
 // storageCacheTTL bounds how long a snapshot serves before the next GET
-// rewalks. The hourly loop keeps it warm in practice.
+// schedules a rewalk. The hourly loop keeps it warm in practice.
 const storageCacheTTL = time.Hour
+
+// storageSnapshotRewalkBudget is the walk budget of the BACKGROUND rewalk: the
+// reference install's workspace holds millions of files, and the 60s default
+// that is safe to block an HTTP request with truncates the inventory into
+// undercounting the disk by an order of magnitude. The rewalk answers to no
+// proxy — it runs in the background and swaps in atomically.
+const storageSnapshotRewalkBudget = 10 * time.Minute
 
 // scratchBootSweepDelay is how long after start the team/run scratch sweep
 // makes its first pass. Long enough to stay out of the boot path, short enough
@@ -59,30 +66,75 @@ func storageSweeperEnabled() bool {
 }
 
 // storageSnapshotCache memoizes the walk so dashboard refreshes never
-// trigger filesystem storms. A rewalk serializes behind the mutex —
-// concurrent callers block once, then share the fresh snapshot.
+// trigger filesystem storms.
+//
+// Stale-while-revalidate: a GET that finds a stale snapshot serves it at once
+// and rewalks in the background. Blocking the request on the walk is what
+// turned the Storage page into 502s on a workspace the walk cannot finish —
+// every queued GET serialized behind the walk mutex and nginx gave up on the
+// whole queue, while the operator's browser showed nothing. A cold cache (no
+// snapshot at all) still walks synchronously with the request-safe default
+// budget: the first paint needs numbers, and the hourly loop normally has the
+// snapshot warm before anyone loads the page.
 type storageSnapshotCache struct {
-	mu  sync.Mutex
-	inv *storage.Inventory
+	mu     sync.Mutex
+	inv    *storage.Inventory
+	rewalk bool // a background rewalk is in flight (single-flight)
 }
 
 func (c *storageSnapshotCache) get(ctx context.Context, root string, force bool) (*storage.Inventory, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !force && c.inv != nil && time.Since(c.inv.GeneratedAt) < storageCacheTTL {
+	fresh := c.inv != nil && time.Since(c.inv.GeneratedAt) < storageCacheTTL
+	if !force && fresh {
 		return c.inv, nil
 	}
+	if c.inv != nil && (c.rewalk || ctx.Err() != nil) {
+		// A rewalk is already chewing through the tree (or the caller is gone —
+		// a canceled request must not start ten minutes of IO): serve the last
+		// good numbers; the fresh snapshot swaps in when it is done.
+		return c.inv, nil
+	}
+	if c.inv != nil {
+		// Stale-while-revalidate (also the force=true path): hand back the last
+		// snapshot now, rewalk outside the mutex and outside anyone's request.
+		if !c.rewalk {
+			c.rewalk = true
+			go c.rewalkBackground(root)
+		}
+		return c.inv, nil
+	}
+	// Cold: walk synchronously so the very first paint has data. The default
+	// WalkOptions budget keeps this inside a request's window; truncation is
+	// honest and the background rewalk with the long budget will replace it.
 	inv, err := storage.Snapshot(ctx, root, storage.WalkOptions{})
 	if err != nil {
-		// A failing rewalk (transient IO) still serves the last good numbers.
-		if c.inv != nil {
-			slog.Warn("storage snapshot rewalk failed, serving stale", "error", err)
-			return c.inv, nil
-		}
 		return nil, err
 	}
 	c.inv = inv
-	return inv, nil
+	// The cold walk runs on the request-safe budget and is likely truncated —
+	// schedule the full-budget rewalk right away so honest numbers replace the
+	// partial ones within minutes, not on the next expiry.
+	if !c.rewalk {
+		c.rewalk = true
+		go c.rewalkBackground(root)
+	}
+	return c.inv, nil
+}
+
+// rewalkBackground replaces the snapshot with a full-budget walk. Runs outside
+// the mutex; the final swap is the only critical section. A failed walk keeps
+// the previous snapshot serving.
+func (c *storageSnapshotCache) rewalkBackground(root string) {
+	inv, err := storage.Snapshot(context.Background(), root, storage.WalkOptions{Budget: storageSnapshotRewalkBudget})
+	c.mu.Lock()
+	c.rewalk = false
+	if err == nil {
+		c.inv = inv
+	} else {
+		slog.Warn("storage snapshot rewalk failed, serving previous", "error", err)
+	}
+	c.mu.Unlock()
 }
 
 type storageTopPathView struct {

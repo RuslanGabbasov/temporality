@@ -216,21 +216,26 @@ func PlanWorkspaceArtifacts(ctx context.Context, areaRoot string, opts ArtifactO
 // directory's own mtime and not its parent's: a node_modules nobody has
 // reinstalled in a month is stale even though an agent ran `git status` in the
 // repository this morning, and a node_modules being installed right now is
-// fresh even if its parent looks ancient. A tree that could not be measured in
-// full is kept — an hour of extra disk is cheaper than deleting a build in
-// progress.
+// fresh even if its parent looks ancient. Measurement stops at the first file
+// written within the cutoff — a live build output is the COMMON case on an
+// active installation, and proving freshness needs no full walk; only a
+// candidate (stale, and worth a byte count) is measured to the end. A tree
+// that could not be measured in full is kept — an hour of extra disk is
+// cheaper than deleting a build in progress.
 func planArtifactDir(abs, rel, name string, cutoff time.Time, protected []string, plan *ArtifactPlan) (ArtifactCandidate, bool) {
 	if isUnderAny(abs, protected) {
 		plan.KeptBusy++
 		return ArtifactCandidate{}, false
 	}
-	newest, bytes, complete := treeNewestModTime(abs, artifactMeasureLimit)
-	if !complete {
-		plan.Truncated = true
+	newest, bytes, complete := treeNewestModTimeBefore(abs, artifactMeasureLimit, cutoff)
+	if !newest.IsZero() && !newest.Before(cutoff) {
+		// Fresh — possibly via the early exit, in which case the unmeasured
+		// tail is irrelevant: nothing here is a candidate.
 		plan.KeptFresh++
 		return ArtifactCandidate{}, false
 	}
-	if !newest.IsZero() && !newest.Before(cutoff) {
+	if !complete {
+		plan.Truncated = true
 		plan.KeptFresh++
 		return ArtifactCandidate{}, false
 	}
@@ -294,6 +299,15 @@ const artifactMeasureLimit = 500_000
 // instead of failing the measurement — a race with a running build must not
 // abort the plan.
 func treeNewestModTime(dir string, limit int) (newest time.Time, bytes int64, complete bool) {
+	return treeNewestModTimeBefore(dir, limit, time.Time{})
+}
+
+// treeNewestModTimeBefore is treeNewestModTime with an early exit: once a file
+// written at or after cutoff is seen, freshness is proven and the walk stops —
+// complete comes back false, and the caller tells that apart from a limit
+// truncation by the newest mtime it returned. A zero cutoff never matches and
+// measures the whole tree.
+func treeNewestModTimeBefore(dir string, limit int, cutoff time.Time) (newest time.Time, bytes int64, complete bool) {
 	complete = true
 	visited := 0
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
@@ -307,6 +321,12 @@ func treeNewestModTime(dir string, limit int) (newest time.Time, bytes int64, co
 		info, statErr := d.Info()
 		if statErr != nil {
 			return nil
+		}
+		if !cutoff.IsZero() && !info.ModTime().Before(cutoff) {
+			// Fresh content: the tree is in use, size is irrelevant.
+			newest = info.ModTime()
+			complete = false
+			return fs.SkipAll
 		}
 		if info.ModTime().After(newest) {
 			newest = info.ModTime()
