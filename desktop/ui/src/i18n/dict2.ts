@@ -31,6 +31,8 @@ export const ru2 = {
   "ws.folders": "каталогов: {count}",
   "ws.renameHint": "Нажмите, чтобы переименовать сессию",
   "ws.renameLabel": "Название сессии",
+  "ws.resizeSplit": "Ширина диалога",
+  "ws.resizeSplitHint": "Потяните, чтобы изменить ширину диалога. Двойной щелчок — вернуть как было.",
 
   // Диалог с агентом
   "chat.label": "Диалог с агентом",
@@ -277,6 +279,8 @@ export const en2 = {
   "ws.folders": "folders: {count}",
   "ws.renameHint": "Click to rename the session",
   "ws.renameLabel": "Session name",
+  "ws.resizeSplit": "Dialog width",
+  "ws.resizeSplitHint": "Drag to change the dialog width. Double-click to reset.",
 
   "chat.label": "Dialog with the agent",
   "chat.loading": "Loading dialog…",

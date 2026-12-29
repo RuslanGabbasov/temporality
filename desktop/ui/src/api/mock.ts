@@ -100,6 +100,15 @@ function expandMockHome(raw: string): string {
 }
 
 /**
+ * Рабочий каталог сессии, которой принадлежит диалог, — для подписи в ответе
+ * агента dev-режима. Диалог без каталога — работа на сервере, так и скажем.
+ */
+function folderFor(dialogId: string): string {
+  if (dialogId === "") return "сервере";
+  return "/Users/dev/Projects/backend";
+}
+
+/**
  * Ответы оболочки dev-режима на введённую строку.
  *
  * Настоящий PTY выполняет команду и печатает результат; здесь — короткие
@@ -1042,7 +1051,21 @@ export class MockDesktopClient implements DesktopClient {
         const answer: DialogMessage = {
           id: mockMessageId(),
           role: "agent",
-          content: `Принял: «${text}». Работаю в каталоге этой сессии — результат появится здесь.`,
+          // Ответ агента приходит разметкой — так же, как от настоящего агента.
+          // Раньше мок отвечал плоским текстом, и то, что чат её теперь
+          // рисует, в dev-режиме было не видно.
+          content: [
+            `Принял: **${text}**. Работаю в каталоге этой сессии.`,
+            "",
+            "Что сделано:",
+            "",
+            `- Проверил каталог \`${folderFor(dialogId)}\`.`,
+            "- Прочитал `git status` — есть незакоммиченные правки.",
+            "",
+            "```sh",
+            "git status --short",
+            "```",
+          ].join("\n"),
           created_at: now(),
           done: true,
           attachment_ids: [],
@@ -1555,6 +1578,27 @@ export class MockDesktopClient implements DesktopClient {
             changed_count: 0,
             clean: false,
             error: "папка не найдена",
+            checked_at: now(),
+          } as T;
+        }
+        // Каталог без git: так выглядит обычная папка на диске. Раньше мок
+        // всегда отвечал «это репозиторий», и случай «каталог указан, а git в
+        // нём нет» в dev-режиме было не воспроизвести.
+        if (path.includes("nogit") || path.includes("workspace")) {
+          return {
+            path,
+            detached: false,
+            ahead: 0,
+            behind: 0,
+            upstream_gone: false,
+            no_commits: false,
+            staged: [],
+            unstaged: [],
+            untracked: [],
+            conflicted: [],
+            changed_count: 0,
+            clean: true,
+            error: "не git-репозиторий",
             checked_at: now(),
           } as T;
         }
@@ -2094,6 +2138,27 @@ export class MockDesktopClient implements DesktopClient {
             changed_count: 0,
             clean: false,
             error: "папка не найдена",
+            checked_at: now(),
+          } as T;
+        }
+        // Каталог без git: так выглядит обычная папка на диске. Раньше мок
+        // всегда отвечал «это репозиторий», и случай «каталог указан, а git в
+        // нём нет» в dev-режиме было не воспроизвести.
+        if (path.includes("nogit") || path.includes("workspace")) {
+          return {
+            path,
+            detached: false,
+            ahead: 0,
+            behind: 0,
+            upstream_gone: false,
+            no_commits: false,
+            staged: [],
+            unstaged: [],
+            untracked: [],
+            conflicted: [],
+            changed_count: 0,
+            clean: true,
+            error: "не git-репозиторий",
             checked_at: now(),
           } as T;
         }

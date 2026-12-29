@@ -12,7 +12,7 @@
  * Git только читается: ни pull, ни fetch, ни checkout здесь нет (§11.7 ТЗ).
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { CheckoutDiff, CheckoutGitState, RepositoryCheckout } from "../../api/types";
 import { Badge, Button, Icon, cx } from "../../design";
@@ -31,9 +31,15 @@ export interface ChangesViewProps {
   /** Компактный вид для вкладки «Диалог»: один файл и его diff. */
   compact?: boolean;
   onAttach: (path: string) => void;
+  /**
+   * Есть ли что показывать. Каталог может быть указан, но git в нём не быть —
+   * тогда панель изменений показывает только извинение, и держать ради неё
+   * узкий чат незачем. Родитель по этому сигналу отдаёт чату всю ширину.
+   */
+  onAvailabilityChange?: (available: boolean) => void;
 }
 
-export function ChangesView({ sessionId, checkouts, folders, compact = false, onAttach }: ChangesViewProps) {
+export function ChangesView({ sessionId, checkouts, folders, compact = false, onAttach, onAvailabilityChange }: ChangesViewProps) {
   const { t } = useLocale();
   const [states, setStates] = useState<Record<string, CheckoutGitState>>({});
   const [selectedPath, setSelectedPath] = useState<string | undefined>(
@@ -79,6 +85,17 @@ export function ChangesView({ sessionId, checkouts, folders, compact = false, on
   const current = selectedPath === undefined ? undefined : states[selectedPath];
   const files = current === undefined ? [] : [...current.unstaged, ...current.staged, ...current.untracked];
   const activeFile = selectedFile ?? files[0];
+
+  // Есть ли в панели настоящий смысл: git в каталоге есть и что-то можно
+  // показать. Пока не выяснили — считаем, что нет: пустая панель, отнимающая
+  // у чата половину экрана, хуже, чем чат на всю ширину.
+  const available = current !== undefined && current.error === undefined && current.error !== "";
+  const availabilityRef = useRef(false);
+  useEffect(() => {
+    if (availabilityRef.current === available) return;
+    availabilityRef.current = available;
+    onAvailabilityChange?.(available);
+  }, [available, onAvailabilityChange]);
 
   const showDiff = useCallback(
     async (path: string, file?: string) => {

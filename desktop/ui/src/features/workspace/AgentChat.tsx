@@ -19,7 +19,7 @@ import type {
   DialogMessage,
   WorkSession,
 } from "../../api/types";
-import { Button, Icon, cx } from "../../design";
+import { Button, Icon, Markdown, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { loadDialog, sendMessage, editMessage } from "../agent/api";
 import { loadDraft, saveDraft } from "../agent/drafts";
@@ -341,7 +341,19 @@ export function AgentChat({
               </div>
             ) : (
               <>
-                <div className="msg__body">{message.content}</div>
+                <div className="msg__body">
+                  {/* Ответ агента приходит разметкой — заголовки, списки, код,
+                      таблицы. Раньше она показывалась как есть, и «**Что
+                      произошло**» было видно вместе со звёздочками. Свои
+                      сообщения человека показываем как набраны: в них бывают
+                      `*.ts`, `--флаг` и `путь_с_подчёркиванием`, и markdown
+                      превратил бы их в курсив. */}
+                  {message.role === "user" ? (
+                    message.content
+                  ) : (
+                    <Markdown content={message.content} className="msg__markdown" />
+                  )}
+                </div>
                 {message.role === "user" && (
                   <button
                     type="button"
