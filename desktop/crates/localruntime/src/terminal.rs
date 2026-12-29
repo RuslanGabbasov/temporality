@@ -488,6 +488,41 @@ mod tests {
         assert!(detail.contains(&typed), "отказ должен показывать введённый путь: {detail}");
     }
 
+    /// Живой сценарий человека целиком: каталог существует и записан через
+    /// `~`. Терминал обязан открыться и назвать фактический, раскрытый путь.
+    /// Проверка пропускается, если такого каталога на машине нет, — тест не
+    /// должен зависеть от чужой файловой системы.
+    #[test]
+    fn opens_a_real_terminal_in_a_tilde_written_directory() {
+        let Some(home) = crate::paths::home_dir() else {
+            return;
+        };
+        // Любой настоящий подкаталог дома: берём первый попавшийся, ничего не
+        // создавая и не трогая содержимое.
+        let Some(existing) = std::fs::read_dir(&home).ok().and_then(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .find(|path| path.is_dir())
+        }) else {
+            return;
+        };
+        let Some(name) = existing.file_name().and_then(|name| name.to_str()) else {
+            return;
+        };
+        let typed = format!("~/{name}");
+
+        let registry = TerminalRegistry::new();
+        let (sink, _rx) = collecting_sink();
+        let info = registry
+            .open("wsess-a", &typed, 80, 24, sink)
+            .unwrap_or_else(|error| panic!("терминал должен открыться в {typed}: {error:?}"));
+
+        assert_eq!(info.cwd, existing.to_string_lossy(), "оболочка открылась в раскрытом каталоге");
+        assert!(info.alive);
+        registry.close_session("wsess-a");
+    }
+
     /// Абсолютный путь в отказе не обрастает пояснением: человек и так видит,
     /// где искали.
     #[test]
