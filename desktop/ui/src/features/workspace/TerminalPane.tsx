@@ -243,7 +243,6 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
               aria-label={t("terminals.screenLabel")}
             />
           </div>
-          <p className="term__hint muted">{t("terminals.keysHint")}</p>
         </>
       )}
     </div>

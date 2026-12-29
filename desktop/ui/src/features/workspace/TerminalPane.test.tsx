@@ -171,11 +171,15 @@ describe("терминал рабочего места (§8.4)", () => {
     expect(sizes[id]).toEqual([132, 43]);
   });
 
-  it("подсказывает привычные клавиши работы в оболочке", async () => {
+  it("экран терминала занимает блок без подписи о горячих клавишах", async () => {
+    // «Про горячие клавиши можно не писать — только место жрёт впустую, просто
+    // терминал в границах всего этого блока». Подсказка убрана, а сами
+    // клавиши работают по-прежнему: за это отвечают тесты проводки выше.
     await render("wsess-sync", "/Users/dev/Projects/backend");
     await openTerminal();
-    expect(text()).toContain("Tab — дополнить");
-    expect(text()).toContain("история команд");
+    expect(container.querySelector(".term__screen"), "экран терминала на месте").not.toBeNull();
+    expect(container.querySelector(".term__hint"), "строка про горячие клавиши убрана").toBeNull();
+    expect(text()).not.toContain("Tab — дополнить");
   });
 
   it("терминалы разных сессий не смешиваются", async () => {

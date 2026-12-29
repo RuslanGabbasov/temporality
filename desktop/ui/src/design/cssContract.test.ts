@@ -148,4 +148,37 @@ describe("css рабочего места", () => {
       /flex-direction\s*:\s*column/,
     );
   });
+
+  it("диалог держит высоту окна и прокручивается, а не уходит за нижнюю границу", () => {
+    // «Диалоги не скроллятся, а просто уходят за нижнюю границу»: у контейнера
+    // вкладки не было своего правила, и чат рос по содержимому.
+    const dialog = ruleBody(".ws__dialog");
+    expect(dialog, ".ws__dialog должен быть объявлен").not.toBe("");
+    expect(dialog, "занимает рабочее место целиком").toMatch(/flex\s*:\s*1/);
+    expect(dialog, "и не растягивается содержимым").toMatch(/min-height\s*:\s*0/);
+    expect(dialog).toMatch(/min-width\s*:\s*0/);
+
+    const chat = ruleBody(".chat");
+    expect(chat, ".chat должен быть объявлен").not.toBe("");
+    expect(chat, "чат заполняет контейнер вкладки").toMatch(/flex\s*:\s*1/);
+    expect(chat).toMatch(/min-height\s*:\s*0/);
+
+    const feed = ruleBody(".chat__feed");
+    expect(feed, "лента прокручивается сама, а не растёт").toMatch(/overflow-y\s*:\s*auto/);
+    expect(feed).toMatch(/min-height\s*:\s*0/);
+  });
+
+  it("терминал занимает весь блок без внутренней рамки и тени", () => {
+    // «Лишние декоративные элементы в виде границы и тени… просто терминал в
+    // границах всего этого блока». wterm сам рисует скруглённую карточку с
+    // тенью — внутри блока это оформление поверх очерченного места.
+    const wterm = ruleBody(".term__wterm.wterm");
+    expect(wterm, ".term__wterm.wterm должен быть объявлен").not.toBe("");
+    expect(wterm, "тени нет").toMatch(/box-shadow\s*:\s*none/);
+    expect(wterm, "скругления нет").toMatch(/border-radius\s*:\s*0/);
+    expect(wterm, "границы нет").toMatch(/border\s*:\s*none/);
+
+    const workspace = cssFiles.get("features/workspace/workspace.css") ?? "";
+    expect(workspace, "строка про горячие клавиши убрана — она только занимала место").not.toContain(".term__hint");
+  });
 });

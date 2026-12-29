@@ -352,6 +352,17 @@
   padding-bottom: 20px;
 }
 
+/* Диалог занимает рабочее место целиком и держит высоту окна: без своего
+   правила контейнер рос по содержимому, лента не прокручивалась и разговор
+   уходил за нижнюю границу. */
+.ws__dialog {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 /* Диалог и изменения видны одновременно: разработчик смотрит на diff и
    разговаривает с агентом про этот же diff. */
 /* Диалог и изменения рядом. Ширину задаёт SessionWorkspace: она
@@ -406,6 +417,8 @@
 .chat {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   border: 1px solid var(--color-border);
   border-radius: 14px;
@@ -1709,6 +1722,8 @@
 .term {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-width: 0;
   min-height: 320px;
   height: 46vh;
   border: 1px solid var(--color-border);
@@ -1786,28 +1801,33 @@
 
 /* Экран настоящего эмулятора (wterm) вместо самодельного поля ввода: он сам
    рисует вывод, курсор и перерисовку строк, а нажатия клавиш уходят в PTY
-   как есть — поэтому работают дополнение по Tab, история и vim. */
+   как есть — поэтому работают дополнение по Tab, история и vim.
+
+   Без внутренней рамки и тени: терминал занимает весь блок, а не лежит в нём
+   отдельной карточкой. */
 .term__screen {
   flex: 1;
   min-height: 0;
   display: flex;
-  padding: 8px 10px;
-  background: var(--color-bg);
   overflow: hidden;
 }
 
+/* wterm по умолчанию рисует свою скруглённую карточку с тенью — внутри блока
+   это лишнее оформление поверх и так очерченного места. Селектор из двух
+   классов нужен, чтобы перебить собственные стили эмулятора независимо от
+   порядка подключения css. */
 .term__wterm {
   flex: 1;
   min-width: 0;
   min-height: 0;
 }
 
-.term__hint {
-  margin: 0;
-  padding: 6px 12px 8px;
-  border-top: 1px solid var(--color-border);
-  font-size: 11.5px;
-  line-height: 1.4;
+.term__wterm.wterm {
+  padding: 10px 12px;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--color-surface);
 }
 
 /* --- Переименование сессии ----------------------------------------------- */
