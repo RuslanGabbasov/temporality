@@ -1416,6 +1416,11 @@ export type NodeSecurityStatus = "ok" | "warning" | "blocked";
 
 export interface ExecutionNode {
   id: ExecutionNodeId;
+  /**
+   * Владелец записи в реестре. Сервер перезаписывает его идентификатором
+   * пользователя, поэтому для показа «какая это машина» он не годится —
+   * см. name и host_user.
+   */
   owner: string;
   os: string;
   client_version: string;
@@ -1423,6 +1428,12 @@ export interface ExecutionNode {
   connection_state: NodeConnectionState;
   security_status: NodeSecurityStatus;
   last_seen_at?: string;
+  /** Имя машины (hostname), как его сообщил коннектор. */
+  name?: string;
+  /** Пользователь машины ($USER коннектора), а не учётная запись сервера. */
+  host_user?: string;
+  /** Домашний каталог машины ($HOME коннектора). */
+  home?: string;
 }
 
 export interface ExecutionSession {

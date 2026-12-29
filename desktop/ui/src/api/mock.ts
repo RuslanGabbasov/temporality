@@ -2607,7 +2607,10 @@ export class MockDesktopClient implements DesktopClient {
         return [
           {
             id: "node-1",
-            owner: "dev",
+            // owner в реестре сервера — это учётная запись, поэтому имя
+            // машины живёт в name, а пользователь машины — в host_user.
+            owner: "user-dev",
+            host_user: "dev",
             os: "macOS",
             client_version: "0.1.0",
             available_tools: ["shell", "docker", "files"],

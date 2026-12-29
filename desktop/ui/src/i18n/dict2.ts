@@ -99,6 +99,10 @@ export const ru2 = {
   "terminals.nodeName": "Узел",
   "terminals.nodeState": "Состояние",
   "terminals.nodeTools": "Инструменты",
+  "terminals.state.connected": "подключён",
+  "terminals.state.unavailable": "недоступен — нет связи с сервером",
+  "terminals.state.disconnected": "отключён",
+  "terminals.state.revoked": "отозван",
   "terminals.note":
     "Показывается фактическое состояние. Процессы, запущенные вне Temporality, не восстанавливаются и не останавливаются при переключении сессий.",
 
@@ -343,6 +347,10 @@ export const en2 = {
   "terminals.nodeName": "Node",
   "terminals.nodeState": "State",
   "terminals.nodeTools": "Tools",
+  "terminals.state.connected": "connected",
+  "terminals.state.unavailable": "unavailable — no contact with the server",
+  "terminals.state.disconnected": "disconnected",
+  "terminals.state.revoked": "revoked",
   "terminals.note":
     "Actual state is shown. Processes started outside Temporality are not restored and are not stopped when you switch sessions.",
 

@@ -203,10 +203,48 @@ fn bootstrap_after_connect(
         }
         let _ = api
             .register_node(&RegisterNodeCommand {
-                node,
+                node: node.clone(),
                 attestation: "temporality-desktop".to_string(),
             })
             .await;
+        // Узел жив, пока о себе напоминает. Ядро читает heartbeat и через две
+        // минуты тишины помечает узел недоступным — без этого цикла локальный
+        // исполнитель всегда был «unavailable» вскоре после подключения.
+        spawn_node_heartbeat(Arc::clone(&core), Arc::clone(&api), node.id.clone());
+    });
+}
+
+/// Как часто подтверждать узел. Ядро считает узел недоступным после двух
+/// минут тишины, поэтому напоминаем чаще — с запасом на потерю запроса.
+const NODE_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// Подтверждает узел, пока приложение подключено к серверу.
+///
+/// Раньше клиент регистрировал узел один раз при подключении и больше о себе
+/// не напоминал. Ядро честно читало «давно не выходил на связь» и показывало
+/// локальный исполнитель как недоступный — то есть по умолчанию он таким и
+/// был, хотя машина работала и приложение было открыто.
+fn spawn_node_heartbeat(
+    core: Arc<CoreServices>,
+    api: Arc<desktop_core::serverapi::ServerApiClient>,
+    node_id: protocol::ids::ExecutionNodeId,
+) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(NODE_HEARTBEAT_INTERVAL).await;
+            if core.connection.status() != desktop_core::connection::ConnectionStatus::Connected {
+                break;
+            }
+            let body = serde_json::json!({
+                "connection_state": "connected",
+                "last_seen_at": chrono::Utc::now().to_rfc3339(),
+            });
+            if api.node_heartbeat(node_id.as_str(), &body).await.is_err() {
+                // Пропущенное подтверждение не беда: следующее через 45 секунд.
+                // Цикл прерывается только когда соединение закрыто.
+                tracing::debug!("node heartbeat failed, will retry");
+            }
+        }
     });
 }
 

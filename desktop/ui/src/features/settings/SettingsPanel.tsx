@@ -64,10 +64,11 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     void loadAuthStatus().then(setAuth);
     // Состояние локального исполнителя — одной строкой, без списка операций.
     void getDesktopClient()
-      .invoke<{ id: string; name?: string; connection_state: string }[]>("list_execution_nodes")
+      .invoke<{ id: string; name?: string; host_user?: string; owner?: string; connection_state: string }[]>("list_execution_nodes")
       .then((nodes) => {
+        // Первым приходит своя машина, а не первая запись в реестре сервера.
         const node = nodes?.[0];
-        setExecutor(node === undefined ? undefined : `${node.name ?? node.id} · ${node.connection_state}`);
+        setExecutor(node === undefined ? undefined : `${node.name ?? node.host_user ?? node.owner ?? node.id} · ${node.connection_state}`);
       })
       .catch(() => setExecutor(undefined));
   }, []);

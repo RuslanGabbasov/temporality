@@ -48,9 +48,13 @@ pub async fn list_execution_nodes(state: State<'_, AppState>) -> Result<Vec<Exec
     if let Some(api) = server::api(&state) {
         match api.list_nodes().await {
             Ok(mut nodes) => {
-                if !nodes.iter().any(|node| node.id == local.id) {
-                    nodes.push(local);
-                }
+                // Локальная машина — первая. Раньше она дописывалась в конец, и
+                // интерфейс, который берёт первый узел списка, показывал чужую
+                // запись из реестра — обычно протухшую, потому что heartbeat
+                // никто не слал. Здесь своя машина, и именно её состояние
+                // человек и хочет видеть в карточке «Локальный исполнитель».
+                nodes.retain(|node| node.id != local.id);
+                nodes.insert(0, local);
                 return Ok(nodes);
             }
             Err(error) if error.is_recoverable() => server::mark_unavailable(&state, &error),

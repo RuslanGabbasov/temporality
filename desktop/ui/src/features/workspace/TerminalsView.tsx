@@ -154,11 +154,15 @@ export function TerminalsView({ sessionId, folder }: TerminalsViewProps) {
           ) : (
             <dl className="terminals__node">
               <dt>{t("terminals.nodeName")}</dt>
-              <dd>{node.owner}</dd>
+              {/* Имя машины, а не идентификатор учётной записи: сервер
+                  перезаписывает owner идентификатором пользователя, и в
+                  карточке было видно «user-cd2cf1fa127654bb» вместо имени
+                  компьютера. */}
+              <dd>{node.name ?? node.host_user ?? node.owner}</dd>
               <dt>{t("terminals.nodeState")}</dt>
               <dd>
                 <Badge tone={node.connection_state === "connected" ? "success" : "warning"}>
-                  {node.connection_state}
+                  {connectionLabel(node.connection_state, t)}
                 </Badge>
               </dd>
               <dt>{t("terminals.nodeTools")}</dt>
@@ -172,4 +176,26 @@ export function TerminalsView({ sessionId, folder }: TerminalsViewProps) {
       </div>
     </section>
   );
+}
+
+/**
+ * Состояние узла по-человечески.
+ *
+ * Раньше в карточке печаталось сырое «unavailable» или «connected» — это
+ * слова протокола, а не ответ на вопрос «работает ли мой локальный
+ * исполнитель».
+ */
+function connectionLabel(state: ExecutionNode["connection_state"], t: (key: never) => string): string {
+  switch (state) {
+    case "connected":
+      return t("terminals.state.connected" as never);
+    case "unavailable":
+      return t("terminals.state.unavailable" as never);
+    case "disconnected":
+      return t("terminals.state.disconnected" as never);
+    case "revoked":
+      return t("terminals.state.revoked" as never);
+    default:
+      return state;
+  }
 }
