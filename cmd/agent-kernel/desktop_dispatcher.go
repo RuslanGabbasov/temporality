@@ -30,11 +30,20 @@ type executionAuthorizer struct {
 	store executionMandateStore
 }
 
+// executionAuthorizeBudget — верхняя граница контура полномочий (§14.4):
+// мандаты и контроль Run лежат в Postgres, и при деградации control plane
+// проверка не должна висеть до StartToClose-убийства активности Temporal с
+// effect=uncertain. Fail-closed сохраняется: таймаут — отказ, команда не
+// запускалась и её повтор безопасен.
+var executionAuthorizeBudget = 30 * time.Second
+
 func (e executionAuthorizer) AuthorizeExecution(ctx context.Context, op agent.ExecutionOp) (string, error) {
 	// Единая история операции (§4.5): запрос → решение → (факт запуска и
 	// результат фиксируются исполнителем). Операции без явного operation_id
 	// получают производный идентификатор (конструкция детерминирована).
 	at := time.Now().UTC()
+	authCtx, cancel := context.WithTimeout(ctx, executionAuthorizeBudget)
+	defer cancel()
 	opCtx := execstream.OperationContext{
 		Name:        op.Operation,
 		RunID:       op.RunID,
@@ -44,8 +53,8 @@ func (e executionAuthorizer) AuthorizeExecution(ctx context.Context, op agent.Ex
 		User:        op.Actor,
 	}
 	detail := map[string]any{"path": op.Path}
-	emitExecutionEvent(ctx, nil, execstream.OperationRequested(at, opCtx, detail))
-	auth, err := authorizeExecutionOperation(ctx, e.store, UnifiedExecutionOperation{
+	emitExecutionEvent(authCtx, nil, execstream.OperationRequested(at, opCtx, detail))
+	auth, err := authorizeExecutionOperation(authCtx, e.store, UnifiedExecutionOperation{
 		UserID:      op.Actor,
 		RunID:       op.RunID,
 		AgentID:     op.AgentID,
@@ -55,7 +64,10 @@ func (e executionAuthorizer) AuthorizeExecution(ctx context.Context, op agent.Ex
 		Path:        op.Path,
 	})
 	if err != nil {
-		emitExecutionEvent(ctx, nil, execstream.OperationDenied(at, opCtx, err.Error(), detail))
+		if authCtx.Err() == context.DeadlineExceeded {
+			err = fmt.Errorf("authorization did not complete within %s (control plane degraded); the command was not run", executionAuthorizeBudget)
+		}
+		emitExecutionEvent(authCtx, nil, execstream.OperationDenied(at, opCtx, err.Error(), detail))
 		return "", err
 	}
 	opCtx.MandateID = auth.MandateID

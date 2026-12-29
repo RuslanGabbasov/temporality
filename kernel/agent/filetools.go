@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -501,13 +502,23 @@ func (a *Activities) factContext(request ToolRequest, operation string) execstre
 	}
 }
 
+// factEmitBudget — верхняя граница публикации факта (§6 best-effort):
+// запись в журнал идёт через bounded pgx pool и при деградации control plane
+// может стоять минуты. Факт теряется с WARN вместо того, чтобы держать
+// активность Temporal до её StartToClose-убийства с effect=uncertain.
+var factEmitBudget = 10 * time.Second
+
 // emitFact — публикация факта среды (§6) в журнал ECP: best-effort — журнал
 // не должен ломать операцию (та же гарантия, что у journalFileChange).
 func (a *Activities) emitFact(ev execstream.ExecutionEvent) {
 	if a.Events == nil {
 		return
 	}
-	_ = execstream.NewEmitter(a.Events).Emit(context.Background(), ev)
+	emitCtx, cancel := context.WithTimeout(context.Background(), factEmitBudget)
+	defer cancel()
+	if err := execstream.NewEmitter(a.Events).Emit(emitCtx, ev); err != nil {
+		slog.Warn("sandbox facts: emit failed", "type", ev.EventType, "err", err)
+	}
 }
 
 // requireWritable — контракт read-only Run плюс факт file.access_denied

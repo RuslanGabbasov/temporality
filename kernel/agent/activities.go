@@ -1816,6 +1816,26 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 			result = a.describeToolImages(ctx, result)
 		}
 	}()
+	// Heartbeat живёт на верхнем уровне RunTool, а не только в background-ветке
+	// run_command (kernel/agent/timeouts.go: отмена доходит до активности только
+	// через heartbeat-ответы). Пульс поддерживает доставку отмены у всех
+	// инструментов и сбрасывает таймер прогресса Temporal — иначе долгий
+	// инструмент убивается по StartToClose с effect=uncertain, а его горутина
+	// остаётся зомби, продолжая команду без контроля.
+	heartbeatDone := make(chan struct{})
+	defer close(heartbeatDone)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-heartbeatDone:
+				return
+			case <-time.After(20 * time.Second):
+				activity.RecordHeartbeat(ctx)
+			}
+		}
+	}()
 	if len(request.AllowedTools) > 0 && !allowedForAgent(request.AllowedTools, request.Name) {
 		// Defense in depth: the workflow already filters the tools advertised to
 		// the model; this rejects calls to tools outside the agent's allowlist.
@@ -1906,20 +1926,7 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 			// turn — the model keeps working meanwhile. The activity still runs
 			// the full duration (same console streaming, same behavior guard);
 			// the workflow holds its future instead of blocking the turn on it.
-			heartbeatDone := make(chan struct{})
-			defer close(heartbeatDone)
-			go func() {
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-heartbeatDone:
-						return
-					case <-time.After(20 * time.Second):
-						activity.RecordHeartbeat(ctx)
-					}
-				}
-			}()
+			// Heartbeat поднят на верхнем уровне RunTool — здесь он уже идёт.
 			attempt := 1
 			if activity.IsActivity(ctx) {
 				attempt = int(activity.GetInfo(ctx).Attempt)

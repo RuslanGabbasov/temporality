@@ -56,6 +56,13 @@ func currentExecEventSink() execstream.Sink {
 	return execEventSink
 }
 
+// executionEventEmitBudget — верхняя граница durable-публикации события:
+// outbox пишет в Postgres через bounded pool, который при деградации control
+// plane может стоять минутами. Эмиссия — наблюдение (§2.5), а не критический
+// путь операции: событие теряется честно с WARN вместо того, чтобы держать
+// активность Temporal до её StartToClose-убийства с effect=uncertain.
+var executionEventEmitBudget = 10 * time.Second
+
 // emitExecutionEvent публикует событие ECP в журнал. Явный sink вызывающего
 // (desktopAPI.events) приоритетнее процессного; без обоих событие не
 // публикуется — наблюдение не выдумывает события (§2.5).
@@ -67,7 +74,9 @@ func emitExecutionEvent(ctx context.Context, sink execstream.Sink, ev execstream
 	if target == nil {
 		return
 	}
-	if err := execstream.NewEmitter(target).Emit(ctx, ev); err != nil {
+	emitCtx, cancel := context.WithTimeout(ctx, executionEventEmitBudget)
+	defer cancel()
+	if err := execstream.NewEmitter(target).Emit(emitCtx, ev); err != nil {
 		slog.Warn("execution events: emit failed", "type", ev.EventType, "err", err)
 	}
 }

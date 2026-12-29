@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
@@ -41,7 +42,14 @@ func (f *execEventsLocalStore) UpsertExecutionNode(context.Context, workspace.De
 	return false, nil
 }
 
-func (f *execEventsLocalStore) GetExecutionNode(context.Context, string) (workspace.DesktopExecutionNode, error) {
+func (f *execEventsLocalStore) GetExecutionNode(_ context.Context, id string) (workspace.DesktopExecutionNode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, node := range f.nodes {
+		if node.ID == id {
+			return node, nil
+		}
+	}
 	return workspace.DesktopExecutionNode{}, workspace.ErrNotFound
 }
 
@@ -557,4 +565,93 @@ func execEventsAuditActions(store *execEventsTestStore) []string {
 		out = append(out, audit.actor+"/"+audit.action+"/"+audit.entityKind+"/"+audit.entityID)
 	}
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// Bounded-эмиссия и fail-closed авторизация (§2.5, §14.4)
+// ---------------------------------------------------------------------------
+
+// blockingExecSink — sink, чья Enqueue блокируется до отмены контекста:
+// имитация bounded pgx pool при деградации control plane.
+type blockingExecSink struct {
+	entered chan struct{}
+}
+
+func (s *blockingExecSink) Enqueue(ctx context.Context, _ observation.Event) error {
+	s.entered <- struct{}{}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestEmitExecutionEventBoundedByBudget(t *testing.T) {
+	sink := &blockingExecSink{entered: make(chan struct{}, 1)}
+	prev := executionEventEmitBudget
+	executionEventEmitBudget = 50 * time.Millisecond
+	t.Cleanup(func() { executionEventEmitBudget = prev })
+
+	op := execstream.OperationContext{
+		OperationID: "op-stuck", Name: "shell.exec", RunID: "run-stuck",
+		Actor: execstream.Actor{Type: "agent", ID: "agent-1"},
+	}
+	start := time.Now()
+	emitExecutionEvent(context.Background(), sink, execstream.OperationRequested(time.Now().UTC(), op, nil))
+	elapsed := time.Since(start)
+
+	<-sink.entered // Enqueue реально выполнялся и блокировался до бюджета
+	require.Less(t, elapsed, 5*time.Second, "эмиссия обязана вернуться по бюджету, а не висеть на перегруженном Postgres")
+}
+
+// hangingMandateStore — ListMandates блокируется до отмены контекста: мандаты
+// лежат в Postgres, control plane деградировал.
+type hangingMandateStore struct {
+	mu       sync.Mutex
+	mandates map[string]workspace.Mandate
+}
+
+func (f *hangingMandateStore) CreateMandate(_ context.Context, m *workspace.Mandate) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mandates[m.ID] = *m
+	return nil
+}
+
+func (f *hangingMandateStore) GetMandate(_ context.Context, id string) (workspace.Mandate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.mandates[id]; ok {
+		return m, nil
+	}
+	return workspace.Mandate{}, workspace.ErrNotFound
+}
+
+func (f *hangingMandateStore) ListMandates(ctx context.Context, _ string, _ bool) ([]workspace.Mandate, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+var _ executionMandateStore = (*hangingMandateStore)(nil)
+
+func TestAuthorizeExecutionTimesOutFailClosed(t *testing.T) {
+	prevAuth := executionAuthorizeBudget
+	executionAuthorizeBudget = 100 * time.Millisecond
+	t.Cleanup(func() { executionAuthorizeBudget = prevAuth })
+	prevEmit := executionEventEmitBudget
+	executionEventEmitBudget = 50 * time.Millisecond
+	t.Cleanup(func() { executionEventEmitBudget = prevEmit })
+
+	SetExecutionEventSink(&blockingExecSink{entered: make(chan struct{}, 8)})
+	t.Cleanup(func() { SetExecutionEventSink(nil) })
+
+	a := executionAuthorizer{store: &hangingMandateStore{mandates: map[string]workspace.Mandate{}}}
+	start := time.Now()
+	_, err := a.AuthorizeExecution(context.Background(), agent.ExecutionOp{
+		Actor: "alice", RunID: "run-hang", AgentID: "agent-1",
+		Operation: "files.list", Path: "/tmp",
+	})
+	elapsed := time.Since(start)
+
+	require.Error(t, err)
+	require.Less(t, elapsed, 5*time.Second, "авторизация обязана отказать по бюджету, а не висеть до StartToClose-убийства")
+	require.Contains(t, err.Error(), "authorization did not complete")
+	require.Contains(t, err.Error(), "control plane degraded")
 }
