@@ -1103,6 +1103,24 @@ impl ServerApiClient {
         .await
     }
 
+    /// `PATCH /v1/desktop/messages/{id}` — правка отправленного сообщения
+    /// человеком и перезапуск разговора с этого шага. Всё, что было после
+    /// сообщения, сервер выводит из активной ветки (и из контекста модели), и
+    /// ход запускается заново.
+    pub async fn edit_message(
+        &self,
+        cmd: &protocol::api::EditMessageCommand,
+    ) -> Result<protocol::DialogMessage, ServerApiError> {
+        let body = to_value(cmd)?;
+        self.entity(
+            "PATCH",
+            &format!("/v1/desktop/messages/{}", cmd.message_id),
+            Some(&body),
+            &["message"],
+        )
+        .await
+    }
+
     /// `DELETE /v1/desktop/agent-dialogs/{id}` — удаление потока диалога (§3.2
     /// редизайна UX): разговор удаляется физически, ран/делегирование
     /// архивируется из списка.

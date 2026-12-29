@@ -21,7 +21,7 @@ import type {
 } from "../../api/types";
 import { Button, cx } from "../../design";
 import { useLocale } from "../../i18n";
-import { loadDialog, sendMessage } from "../agent/api";
+import { loadDialog, sendMessage, editMessage } from "../agent/api";
 import { loadDraft, saveDraft } from "../agent/drafts";
 import { mentionTokenAt, insertMention, type MentionOption } from "../agent/mentions";
 import { useAgentStream } from "./useAgentStream";
@@ -65,6 +65,12 @@ export function AgentChat({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  // Правка отправленного сообщения: id исправляемого и набираемый текст.
+  // Правка перезапускает разговор с этого шага, поэтому состояние живёт рядом
+  // с отправкой, а не в отдельном диалоге.
+  const [editingId, setEditingId] = useState<string | undefined>();
+  const [editingText, setEditingText] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
   const [caret, setCaret] = useState(0);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -158,7 +164,7 @@ export function AgentChat({
       attachment_ids: [],
       linked_task_ids: [],
     } as DialogMessage;
-    setMessages((prev) => [...prev, optimistic]);
+    setMessages((prev) => appendUnique(prev, optimistic));
     setText("");
     setCaret(0);
     saveDraft(draftKey, "");
@@ -183,7 +189,11 @@ export function AgentChat({
         attachment_ids: [],
         project_id: session.project_id,
       });
-      if (reply !== null) setMessages((prev) => [...prev, reply]);
+      // Ответ добавляется, только если лента его ещё не получила. Лента
+      // узнаёт о сообщениях и сама — из событий журнала и перечитыванием
+      // истории, — и гонка между двумя путями давала человеку один и тот же
+      // ответ дважды.
+      if (reply !== null) setMessages((prev) => appendUnique(prev, reply));
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -191,6 +201,48 @@ export function AgentChat({
       setSending(false);
     }
   }, [text, sending, dialog, session, draftKey, onCreateDialog, onFolderMentioned, onChanged, t]);
+
+  // Правка сообщения и перезапуск разговора с этого шага.
+  //
+  // «Я не могу исправить сообщение в чате, чтобы перезапустить цикл разговора
+  // с этого шага, как это сделано сейчас во всех харнесах.»
+  const startEdit = useCallback((message: DialogMessage) => {
+    setEditingId(message.id);
+    setEditingText(message.content);
+    setError(undefined);
+  }, []);
+
+  const cancelEdit = useCallback(() => {
+    setEditingId(undefined);
+    setEditingText("");
+  }, []);
+
+  const saveEdit = useCallback(async () => {
+    const value = editingText.trim();
+    if (editingId === undefined || value === "" || savingEdit) return;
+    // Диалог ещё не создан — править нечего, но и падать не на чем.
+    if (dialog === undefined) {
+      cancelEdit();
+      return;
+    }
+    setSavingEdit(true);
+    setError(undefined);
+    try {
+      await editMessage({ agent_task_id: dialog.id, message_id: editingId, text: value, restart: true });
+      // Разговор пошёл заново с этого шага: всё, что было после исправленного
+      // сообщения, сервер убрал из активной ветки. Лента перечитывается, а не
+      // чинится на месте — источник истины здесь сервер.
+      const fresh = await loadDialog(dialog.id);
+      setMessages(fresh);
+      setEditingId(undefined);
+      setEditingText("");
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  }, [editingId, editingText, savingEdit, dialog, cancelEdit, onChanged]);
 
   if (loading) {
     return (
@@ -242,7 +294,7 @@ export function AgentChat({
             <p className="muted">{t("chat.emptyHint")}</p>
           </div>
         )}
-        {messages.map((message) => (
+        {dedupeById(messages).map((message) => (
           <article key={message.id} className={cx("msg", message.role === "user" ? "msg--user" : "msg--agent")}>
             {message.role !== "user" && (
               <header className="msg__head">
@@ -253,7 +305,56 @@ export function AgentChat({
                 <time className="muted">{formatClock(message.created_at)}</time>
               </header>
             )}
-            <div className="msg__body">{message.content}</div>
+            {editingId === message.id ? (
+              // Правка на месте, а не в отдельном окне: человек видит, что
+              // именно он исправляет, и что разговор пойдёт с этого шага.
+              <div className="msg__edit">
+                <textarea
+                  className="msg__edit-input"
+                  value={editingText}
+                  rows={3}
+                  autoFocus
+                  aria-label={t("chat.editLabel")}
+                  onChange={(event) => setEditingText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault();
+                      void saveEdit();
+                    }
+                    if (event.key === "Escape") cancelEdit();
+                  }}
+                />
+                <p className="msg__edit-hint muted">{t("chat.editHint")}</p>
+                <div className="msg__edit-actions">
+                  <Button variant="ghost" size="sm" onClick={cancelEdit}>
+                    {t("common.cancel")}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={savingEdit || editingText.trim() === ""}
+                    onClick={() => void saveEdit()}
+                  >
+                    {t("chat.editSave")}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="msg__body">{message.content}</div>
+                {message.role === "user" && (
+                  <button
+                    type="button"
+                    className="msg__edit-start"
+                    title={t("chat.edit")}
+                    aria-label={t("chat.editMessage")}
+                    onClick={() => startEdit(message)}
+                  >
+                    ✎
+                  </button>
+                )}
+              </>
+            )}
           </article>
         ))}
         {dialog !== undefined && (running || stream !== undefined) && (
@@ -305,6 +406,61 @@ export function AgentChat({
       </div>
     </aside>
   );
+}
+
+/**
+ * Добавляет сообщение в ленту, если такого в ней ещё нет.
+ *
+ * Лента пополняется из нескольких мест сразу: оптимистично при отправке,
+ * ответом сервера и перечитыванием истории. Без этой проверки одно и то же
+ * сообщение попадало в список дважды, и человек видел свой вопрос и ответ
+ * продублированными — об этом и была жалоба «вначале было дублирование моего
+ * сообщения».
+ *
+ * Отдельно про оптимистичное сообщение. React откладывает вызов функции-
+ * обновления состояния до сброса очереди, и к этому моменту сервер уже мог
+ * прислать своё подтверждение того же сообщения. Поэтому: серверное
+ * сообщение человека вытесняет оптимистичное с тем же текстом, а само
+ * оптимистичное не добавляется, если сервер такое уже знает. Два одинаковых
+ * сообщения, отправленных человеком подряд, при этом остаются оба — мы
+ * сравниваем только оптимистичное с серверным, а не серверные между собой.
+ */
+function appendUnique(shown: DialogMessage[], message: DialogMessage): DialogMessage[] {
+  if (shown.some((existing) => existing.id === message.id)) return shown;
+  const optimistic = message.id.startsWith("local-");
+  if (message.role === "user") {
+    const text = message.content.trim();
+    if (optimistic) {
+      // Сервер уже знает такое сообщение — показывать второй раз нечего.
+      const known = shown.some(
+        (existing) => existing.role === "user" && !existing.id.startsWith("local-") && existing.content.trim() === text,
+      );
+      if (known) return shown;
+    } else {
+      // Сервер подтвердил сообщение — убираем его оптимистичный двойник.
+      shown = shown.filter(
+        (existing) => !(existing.role === "user" && existing.id.startsWith("local-") && existing.content.trim() === text),
+      );
+    }
+  }
+  return [...shown, message];
+}
+
+/**
+ * Убирает из списка повторы по id, сохраняя первое вхождение.
+ *
+ * Последний рубеж: что бы ни пришло с сервера и в каком бы порядке ни
+ * сложились обновления, человек не должен видеть одно сообщение дважды.
+ */
+function dedupeById(messages: DialogMessage[]): DialogMessage[] {
+  const seen = new Set<string>();
+  const out: DialogMessage[] = [];
+  for (const message of messages) {
+    if (seen.has(message.id)) continue;
+    seen.add(message.id);
+    out.push(message);
+  }
+  return out;
 }
 
 /**

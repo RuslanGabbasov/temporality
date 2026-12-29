@@ -396,6 +396,24 @@ func (s *Store) LinkConversationTask(ctx context.Context, conversationID, origin
 	return err
 }
 
+// Статусы сообщения, связанные с правкой человеком.
+//
+// `edited` — человек исправил это сообщение, и разговор пошёл с него заново;
+// `superseded` — сообщение вытеснено правкой более раннего и в активную историю
+// не входит. История при этом не удаляется: вытесненные сообщения остаются в
+// базе и доступны через ListAllConversationMessages для разбора.
+const (
+	MessageStatusEdited     = "edited"
+	MessageStatusSuperseded = "superseded"
+)
+
+// IsActiveConversationMessage — входит ли сообщение в активную ветку
+// разговора. Вытесненные правкой сообщения из неё исключены: и лента, и
+// контекст модели читают именно активную ветку.
+func IsActiveConversationMessage(m ConversationMessage) bool {
+	return m.Status != MessageStatusSuperseded
+}
+
 const conversationMessageColumns = `id, organization_id, conversation_id, sequence, parent_message_id,
  sender_type, sender_id, message_type, content, attachments, source, source_message_id,
  source_thread_id, status, created_at, processed_at, metadata`
@@ -913,7 +931,36 @@ func (s *Store) FindConversationMessageBySource(ctx context.Context, organizatio
 
 // ListConversationMessages returns messages in causal sequence. afterSequence
 // is an exclusive cursor suitable for pagination and reconnects.
+// ListConversationMessages отдаёт АКТИВНУЮ ветку разговора: вытесненные
+// правкой сообщения в неё не входят. Это одно правило на всех читателей —
+// ленту чата, контекст модели и поиск прежнего ответа на сообщение
+// (findWebTurnResponse): после правки разговор действительно идёт заново с
+// этого шага, а не делает вид.
 func (s *Store) ListConversationMessages(ctx context.Context, conversationID string, afterSequence int64, limit int) ([]ConversationMessage, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+conversationMessageColumns+` FROM conversation_message
+		 WHERE conversation_id=$1 AND sequence>$2 AND status<>$4 ORDER BY sequence LIMIT $3`, conversationID, afterSequence, limit, MessageStatusSuperseded)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	messages := make([]ConversationMessage, 0)
+	for rows.Next() {
+		m, err := scanConversationMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, m)
+	}
+	return messages, rows.Err()
+}
+
+// ListAllConversationMessages отдаёт разговор целиком, включая вытесненные
+// правкой сообщения. Нужна разбору и аудиту: правка не стирает произошедшее.
+func (s *Store) ListAllConversationMessages(ctx context.Context, conversationID string, afterSequence int64, limit int) ([]ConversationMessage, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
@@ -933,6 +980,68 @@ func (s *Store) ListConversationMessages(ctx context.Context, conversationID str
 		messages = append(messages, m)
 	}
 	return messages, rows.Err()
+}
+
+// ErrMessageNotEditable — сообщение нельзя править: его нет, оно чужое или
+// принадлежит не человеку (ответ агента не редактируется — перезапускать надо
+// свой вопрос).
+var ErrMessageNotEditable = errors.New("message cannot be edited")
+
+// UpdateConversationMessageContent переписывает текст сообщения человека и
+// помечает его исправленным.
+//
+// Правится только своё человеческое сообщение: ответ агента не редактируется,
+// иначе история перестала бы быть тем, что агент действительно сказал.
+// Правка фиксируется в metadata (`edited_at`), чтобы в ленте было видно, что
+// сообщение исправлено, а не изначально было таким.
+func (s *Store) UpdateConversationMessageContent(ctx context.Context, conversationID, messageID, ownerID string, content json.RawMessage) (ConversationMessage, error) {
+	if conversationID == "" || messageID == "" {
+		return ConversationMessage{}, ErrMessageNotEditable
+	}
+	if len(content) == 0 || !json.Valid(content) {
+		return ConversationMessage{}, errors.New("message content must be valid JSON")
+	}
+	now := time.Now().UTC()
+	row := s.pool.QueryRow(ctx,
+		`UPDATE conversation_message
+		 SET content=$4, status=$5,
+		     metadata = jsonb_set(COALESCE(metadata,'{}'::jsonb), '{edited_at}', to_jsonb($6::text), true)
+		 WHERE conversation_id=$1 AND id=$2 AND sender_type='human'
+		   AND ($3='' OR sender_id=$3)
+		 RETURNING `+conversationMessageColumns,
+		conversationID, messageID, ownerID, []byte(content), MessageStatusEdited, now.Format(time.RFC3339Nano))
+	updated, err := scanConversationMessage(row)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ConversationMessage{}, ErrMessageNotEditable
+		}
+		return ConversationMessage{}, err
+	}
+	return updated, nil
+}
+
+// SupersedeConversationMessagesAfter выводит из активной ветки всё, что было
+// после сообщения с данным порядковым номером. Сообщения НЕ удаляются: они
+// помечаются вытесненными и остаются в базе для разбора.
+//
+// Вместе с историей из активной ветки уходит и прежний ответ агента на это
+// сообщение — поэтому повторный ход действительно отвечает заново, а не
+// упирается в «ответ уже есть».
+func (s *Store) SupersedeConversationMessagesAfter(ctx context.Context, conversationID string, sequence int64) (int, error) {
+	if conversationID == "" || sequence <= 0 {
+		return 0, errors.New("conversation and sequence are required")
+	}
+	now := time.Now().UTC()
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE conversation_message
+		 SET status=$3,
+		     metadata = jsonb_set(COALESCE(metadata,'{}'::jsonb), '{superseded_at}', to_jsonb($4::text), true)
+		 WHERE conversation_id=$1 AND sequence>$2 AND status<>$3`,
+		conversationID, sequence, MessageStatusSuperseded, now.Format(time.RFC3339Nano))
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 func (s *Store) BindMatrixAnswerToQuestion(ctx context.Context, conversationID, messageID, questionID string) error {

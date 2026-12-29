@@ -30,6 +30,11 @@ type conversationStore interface {
 	SetConversationMetadataKey(ctx context.Context, conversationID, key string, value any) error
 	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
 	ListConversationMessages(context.Context, string, int64, int) ([]workspace.ConversationMessage, error)
+	// Правка сообщения человеком и перезапуск разговора с этого шага.
+	// Вытеснение хвоста возвращает число выведенных из активной ветки
+	// сообщений; сама история не удаляется.
+	UpdateConversationMessageContent(ctx context.Context, conversationID, messageID, ownerID string, content json.RawMessage) (workspace.ConversationMessage, error)
+	SupersedeConversationMessagesAfter(ctx context.Context, conversationID string, sequence int64) (int, error)
 	GetConversationMessage(context.Context, string, string) (workspace.ConversationMessage, error)
 	// Conversation Turn 2.0 (docs/conversational-runtime-refactoring.md §3, §8):
 	// per-message turns with lease claims — the old TryAcquireConversationTurn
@@ -961,6 +966,120 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"cancelled": turns.cancelTurn(conversation.ID, r.PathValue("messageID"))})
+	})
+	// Правка сообщения человеком и перезапуск разговора с этого шага.
+	//
+	// «Я не могу исправить сообщение в чате, чтобы перезапустить цикл
+	// разговора с этого шага, как это сделано сейчас во всех харнесах.»
+	//
+	// Правка переписывает текст сообщения, всё ПОСЛЕ него уходит из активной
+	// ветки (и из ленты, и из контекста модели), и ход запускается заново —
+	// ровно с этого шага. История не удаляется: вытесненные сообщения остаются
+	// в базе и видны через ListAllConversationMessages.
+	mux.HandleFunc("PATCH /v1/conversations/{id}/messages/{messageID}", func(w http.ResponseWriter, r *http.Request) {
+		if !gate.Allow(w, r, controlplane.RoleWriter) {
+			return
+		}
+		conversation, err := store.GetConversation(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeSandboxLikeError(w, err)
+			return
+		}
+		if !canAccessConversationInStore(r, store, conversation) {
+			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
+			return
+		}
+		var req struct {
+			Content        json.RawMessage `json:"content"`
+			Restart        *bool           `json:"restart"`
+			SupersedeAfter *bool           `json:"supersede_after"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, workspace.TranscriptSizeLimit)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		messageID := r.PathValue("messageID")
+		previous, err := store.GetConversationMessage(r.Context(), conversation.ID, messageID)
+		if err != nil {
+			writeSandboxLikeError(w, err)
+			return
+		}
+		// Правка чужого сообщения — отказ, а не тихое переписывание чужих слов.
+		if previous.SenderType != "human" {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("only the user's own message can be edited"))
+			return
+		}
+		if owner := requestUserID(r); owner != "" && previous.SenderID != "" && previous.SenderID != owner {
+			writeError(w, http.StatusForbidden, errors.New("message belongs to another user"))
+			return
+		}
+		if len(req.Content) == 0 || !json.Valid(req.Content) {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("content must be the new message text"))
+			return
+		}
+		edited, err := store.UpdateConversationMessageContent(r.Context(), conversation.ID, messageID, requestUserID(r), req.Content)
+		if err != nil {
+			if errors.Is(err, workspace.ErrMessageNotEditable) {
+				writeError(w, http.StatusUnprocessableEntity, err)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		// По умолчанию разговор перезапускается с этого шага: человек правит
+		// сообщение именно затем, чтобы получить другой ответ на него.
+		restart := true
+		if req.Restart != nil {
+			restart = *req.Restart
+		}
+		supersede := true
+		if req.SupersedeAfter != nil {
+			supersede = *req.SupersedeAfter
+		}
+		superseded := 0
+		if supersede {
+			superseded, err = store.SupersedeConversationMessagesAfter(r.Context(), conversation.ID, edited.Sequence)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+		}
+		// Идущий ход по этому сообщению обрывается: его ответ относится к
+		// прежней формулировке и в новую ветку не нужен.
+		if turns != nil {
+			turns.cancelTurn(conversation.ID, messageID)
+		}
+		if !restart {
+			writeJSON(w, http.StatusOK, map[string]any{"message": edited, "superseded": superseded, "restarted": false})
+			return
+		}
+		// Новый ход по тому же сообщению. Прежний ответ уже вытеснен, поэтому
+		// поиск «ответ уже есть» его не находит — модель отвечает заново.
+		turn, _, turnErr := store.CreateConversationTurn(r.Context(), &workspace.ConversationTurn{
+			ID:              stableConversationMessageID("turn-reedit", conversation.ID, edited.ID),
+			ConversationID:  conversation.ID,
+			MessageID:       edited.ID,
+			Sequence:        edited.Sequence,
+			ThroughSeq:      edited.Sequence,
+			Status:          workspace.TurnQueued,
+			ContextVersion:  1,
+			ContextSnapshot: buildTurnContext(r.Context(), store, conversation, edited),
+		})
+		if turnErr != nil {
+			writeError(w, http.StatusInternalServerError, turnErr)
+			return
+		}
+		if turns == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"message": edited, "turn": turn, "superseded": superseded, "restarted": false})
+			return
+		}
+		if err := store.SetConversationMessageStatus(r.Context(), edited.ID, "queued"); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		edited.Status = "queued"
+		turns.dispatch(conversation, edited)
+		writeJSON(w, http.StatusOK, map[string]any{"message": edited, "turn": turn, "superseded": superseded, "restarted": true})
 	})
 	mux.HandleFunc("POST /v1/conversations/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleWriter) {

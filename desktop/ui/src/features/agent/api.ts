@@ -124,6 +124,33 @@ export async function sendMessage(cmd: SendMessageCommand): Promise<DialogMessag
 }
 
 /**
+ * Правка отправленного сообщения человеком и перезапуск разговора с этого
+ * шага.
+ *
+ * «Я не могу исправить сообщение в чате, чтобы перезапустить цикл разговора
+ * с этого шага, как это сделано сейчас во всех харнесах.»
+ *
+ * Сервер переписывает текст, выводит из активной ветки всё, что было после
+ * сообщения (вместе с прежним ответом агента), и запускает ход заново ровно
+ * с этого шага.
+ */
+export async function editMessage(cmd: {
+  agent_task_id: string;
+  message_id: string;
+  text: string;
+  restart?: boolean;
+}): Promise<DialogMessage | null> {
+  return await getDesktopClient().invoke<DialogMessage>("edit_message", {
+    cmd: {
+      agent_task_id: cmd.agent_task_id,
+      message_id: cmd.message_id,
+      text: cmd.text,
+      restart: cmd.restart ?? true,
+    },
+  });
+}
+
+/**
  /** Остановка текущей генерации или операции потока (§4.6/§9.2 плана UX):
  * ход conversation-движка или ран. «finished» — в полёте ничего нет (сервер
  * честно ответил), «failed» — состояние неизвестно (связь/команда).

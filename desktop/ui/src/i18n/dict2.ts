@@ -45,6 +45,11 @@ export const ru2 = {
   "chat.newDialog": "Новый диалог",
   "chat.dialogFailed": "Не удалось создать диалог",
   "chat.folderHint": "Папка работы @folder:путь · среда @env:имя",
+  "chat.edit": "Изменить сообщение",
+  "chat.editMessage": "Изменить это сообщение и перезапустить разговор",
+  "chat.editLabel": "Исправленное сообщение",
+  "chat.editHint": "Разговор пойдёт заново с этого шага: всё, что было после этого сообщения, уйдёт из активной ветки.",
+  "chat.editSave": "Сохранить и перезапустить",
 
   // Ход работы
   "progress.working": "Работает",
@@ -283,6 +288,11 @@ export const en2 = {
   "chat.newDialog": "New dialog",
   "chat.dialogFailed": "Could not create the dialog",
   "chat.folderHint": "Working folder @folder:path · surface @env:name",
+  "chat.edit": "Edit message",
+  "chat.editMessage": "Edit this message and restart the conversation",
+  "chat.editLabel": "Corrected message",
+  "chat.editHint": "The conversation restarts from this step: everything after this message leaves the active branch.",
+  "chat.editSave": "Save and restart",
 
   "progress.working": "Working",
   "progress.waiting": "Waiting for an answer",

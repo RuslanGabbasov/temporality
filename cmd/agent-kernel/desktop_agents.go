@@ -226,6 +226,30 @@ func (d *desktopAPI) registerDesktopAgentRoutes(mux *http.ServeMux, gate *contro
 		d.serveDeleteAgentDialog(w, req, userID, req.PathValue("id"))
 	})
 
+	// Правка сообщения человека и перезапуск разговора с этого шага.
+	//
+	// «Я не могу исправить сообщение в чате, чтобы перезапустить цикл
+	// разговора с этого шага, как это сделано сейчас во всех харнесах.»
+	//
+	// Разговор тот же, что и при отправке: основной путь — conversation-движок.
+	// Поэтому правка живёт здесь, рядом с отправкой и отменой, а не отдельным
+	// механизмом: правится ровно то сообщение, которое человек отправил.
+	mux.HandleFunc("PATCH /v1/desktop/messages/{messageID}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		var cmd desktopEditMessageCommand
+		if !decodeDesktopBody(w, req, &cmd) {
+			return
+		}
+		d.serveEditMessage(w, req, userID, req.PathValue("messageID"), cmd)
+	})
+
 	d.registerDesktopAgentRunRoutes(mux, gate)
 }
 
@@ -946,6 +970,124 @@ func (d *desktopAPI) serveSendMessage(w http.ResponseWriter, req *http.Request, 
 		LinkedTaskIDs: []string{},
 		CorrelationID: taskID,
 	}})
+}
+
+// desktopEditMessageCommand — правка отправленного сообщения.
+//
+// `AgentTaskID` называет поток диалога (как при отправке), `Text` — новый текст.
+// `Restart` по умолчанию true: человек правит сообщение затем, чтобы получить
+// другой ответ на него, а не просто поменять букву в истории.
+type desktopEditMessageCommand struct {
+	AgentTaskID string `json:"agent_task_id"`
+	AgentID     string `json:"agent_id"`
+	Text        string `json:"text"`
+	Restart     *bool  `json:"restart"`
+}
+
+// serveEditMessage правит сообщение человека и перезапускает разговор с
+// этого шага.
+//
+// Порядок важен: сначала переписывается текст, потом из активной ветки уходит
+// всё, что было после сообщения, и только затем ставится новый ход. Прежний
+// ответ агента вытесняется вместе с хвостом, поэтому поиск «ответ уже есть»
+// его не находит и модель отвечает заново.
+func (d *desktopAPI) serveEditMessage(w http.ResponseWriter, req *http.Request, userID, messageID string, cmd desktopEditMessageCommand) {
+	ctx := req.Context()
+	messageID = strings.TrimSpace(messageID)
+	text := strings.TrimSpace(cmd.Text)
+	if messageID == "" || text == "" {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("message id and text are required"))
+		return
+	}
+	text = workTruncate(text, 4096)
+	if d.conv == nil {
+		writeError(w, http.StatusConflict, errors.New("conversations are not available"))
+		return
+	}
+	store, ok := d.conv.(interface {
+		GetConversationMessage(context.Context, string, string) (workspace.ConversationMessage, error)
+		UpdateConversationMessageContent(ctx context.Context, conversationID, messageID, ownerID string, content json.RawMessage) (workspace.ConversationMessage, error)
+		SupersedeConversationMessagesAfter(ctx context.Context, conversationID string, sequence int64) (int, error)
+		SetConversationMessageStatus(context.Context, string, string) error
+	})
+	if !ok {
+		writeError(w, http.StatusConflict, errors.New("message editing is not supported by the store"))
+		return
+	}
+	conversation, found := d.desktopThreadConversation(ctx, userID, strings.TrimSpace(cmd.AgentTaskID))
+	if !found {
+		writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+		return
+	}
+	if conversation.OwnerID != "" && conversation.OwnerID != userID {
+		writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
+		return
+	}
+	previous, err := store.GetConversationMessage(ctx, conversation.ID, messageID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+		return
+	}
+	// Правится только своё человеческое сообщение: ответ агента не
+	// редактируется, иначе история перестала бы быть тем, что он действительно
+	// сказал.
+	if previous.SenderType != "human" {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("only the user's own message can be edited"))
+		return
+	}
+	if previous.SenderID != "" && previous.SenderID != userID {
+		writeError(w, http.StatusForbidden, errors.New("message belongs to another user"))
+		return
+	}
+	edited, err := store.UpdateConversationMessageContent(ctx, conversation.ID, messageID, userID, desktopConversationContent(text))
+	if err != nil {
+		if errors.Is(err, workspace.ErrMessageNotEditable) {
+			writeError(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	superseded, err := store.SupersedeConversationMessagesAfter(ctx, conversation.ID, edited.Sequence)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if d.turns != nil {
+		d.turns.cancelTurn(conversation.ID, messageID)
+	}
+	restart := true
+	if cmd.Restart != nil {
+		restart = *cmd.Restart
+	}
+	response := map[string]any{"message": desktopDialogFromConversation(edited), "superseded": superseded, "restarted": false}
+	if restart && d.turns != nil {
+		turn := workspace.ConversationTurn{
+			ID:              stableConversationMessageID("turn-reedit", conversation.ID, edited.ID),
+			ConversationID:  conversation.ID,
+			MessageID:       edited.ID,
+			Sequence:        edited.Sequence,
+			ThroughSeq:      edited.Sequence,
+			Status:          workspace.TurnQueued,
+			ContextVersion:  1,
+			ContextSnapshot: buildTurnContext(ctx, d.conv, conversation, edited),
+		}
+		if _, _, err := d.conv.CreateConversationTurn(ctx, &turn); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if err := store.SetConversationMessageStatus(ctx, edited.ID, "queued"); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		edited.Status = "queued"
+		d.turns.dispatch(conversation, edited)
+		response["message"] = desktopDialogFromConversation(edited)
+		response["restarted"] = true
+	}
+	_ = d.store.RecordAccessAudit(ctx, userID, "dialog_message.edited", "conversation", conversation.ID,
+		map[string]any{"message_id": messageID, "superseded": superseded, "restarted": restart})
+	writeJSON(w, http.StatusOK, response)
 }
 
 // serveCancelAgentTask — остановка текущей генерации или операции потока

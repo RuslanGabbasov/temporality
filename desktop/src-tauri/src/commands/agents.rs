@@ -16,8 +16,8 @@ use chrono::Duration;
 use serde_json::json;
 
 use protocol::api::{
-    ArtifactReviewCommand, CancelTurnResult, DeleteDialogResult, RunOpResult, SendMessageCommand,
-    StartRunCommand, StartedRun, UpdateArtifactCommand,
+    ArtifactReviewCommand, CancelTurnResult, DeleteDialogResult, EditMessageCommand, RunOpResult,
+    SendMessageCommand, StartRunCommand, StartedRun, UpdateArtifactCommand,
 };
 use protocol::entities::agent::{AgentActivity, AgentRun, AgentRunActivity, AgentRunDetail, DialogMessage};
 #[cfg(test)]
@@ -322,6 +322,44 @@ pub async fn send_message_via(app: &AppState, cmd: SendMessageCommand) -> Result
         }
     }
     send_message_local(cmd).await
+}
+
+/// Правка отправленного сообщения человеком и перезапуск разговора с этого
+/// шага.
+///
+/// «Я не могу исправить сообщение в чате, чтобы перезапустить цикл разговора
+/// с этого шага, как это сделано сейчас во всех харнесах.»
+///
+/// Правится только своё сообщение человека. Сервер переписывает его текст,
+/// выводит из активной ветки всё, что было после (вместе с прежним ответом
+/// агента — иначе новый ход упёрся бы в «ответ уже есть»), и запускает ход
+/// заново ровно с этого шага.
+#[tauri::command]
+pub async fn edit_message(state: State<'_, AppState>, cmd: EditMessageCommand) -> Result<DialogMessage, String> {
+    edit_message_via(&state, cmd).await
+}
+
+pub async fn edit_message_via(app: &AppState, cmd: EditMessageCommand) -> Result<DialogMessage, String> {
+    if cmd.text.trim().is_empty() {
+        return Err("текст сообщения пуст".to_string());
+    }
+    let message_id = cmd.message_id.trim().to_string();
+    if message_id.is_empty() {
+        return Err("не указано сообщение для правки".to_string());
+    }
+    if let Some(api) = server::api(app) {
+        match api.edit_message(&cmd).await {
+            Ok(message) => return Ok(message),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                return Err(error.to_string());
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    // Локального fallback нет: без сервера править нечего — история разговора
+    // живёт на сервере, и притворяться, что правка применилась, нельзя.
+    Err("для правки сообщения нужно подключение к серверу".to_string())
 }
 
 /// Остановка текущей генерации или операции потока (§4.6 плана UX): ход

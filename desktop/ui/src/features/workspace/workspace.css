@@ -511,6 +511,84 @@
   overflow-wrap: anywhere;
 }
 
+/* --- Правка отправленного сообщения -------------------------------------- */
+
+/* «Я не могу исправить сообщение в чате, чтобы перезапустить цикл разговора
+   с этого шага, как это сделано сейчас во всех харнесах.» */
+.msg--user {
+  position: relative;
+}
+
+.msg__edit-start {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-top: -2px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.msg--user:hover .msg__edit-start,
+.msg__edit-start:focus-visible {
+  opacity: 1;
+}
+
+.msg__edit-start:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.msg__edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+
+.msg__edit-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.msg__edit-input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.msg__edit-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.msg__edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* Композер: одно поле и одна кнопка отправки. */
 .chat__composer {
   display: flex;

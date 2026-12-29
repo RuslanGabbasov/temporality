@@ -194,12 +194,71 @@ func (c *desktopTestConv) ListConversationMessages(_ context.Context, conversati
 		if message.Sequence <= afterSequence {
 			continue
 		}
+		// Активная ветка: вытесненные правкой сообщения в неё не входят —
+		// ровно как в настоящем хранилище.
+		if !workspace.IsActiveConversationMessage(message) {
+			continue
+		}
 		out = append(out, message)
 		if limit > 0 && len(out) >= limit {
 			break
 		}
 	}
 	return out, nil
+}
+
+func (c *desktopTestConv) ListAllConversationMessages(_ context.Context, conversationID string, afterSequence int64, limit int) ([]workspace.ConversationMessage, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := []workspace.ConversationMessage{}
+	for _, message := range c.messages[conversationID] {
+		if message.Sequence <= afterSequence {
+			continue
+		}
+		out = append(out, message)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// UpdateConversationMessageContent переписывает текст сообщения человека.
+func (c *desktopTestConv) UpdateConversationMessageContent(_ context.Context, conversationID, messageID, ownerID string, content json.RawMessage) (workspace.ConversationMessage, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, message := range c.messages[conversationID] {
+		if message.ID != messageID {
+			continue
+		}
+		if message.SenderType != "human" {
+			return workspace.ConversationMessage{}, workspace.ErrMessageNotEditable
+		}
+		if ownerID != "" && message.SenderID != "" && message.SenderID != ownerID {
+			return workspace.ConversationMessage{}, workspace.ErrMessageNotEditable
+		}
+		message.Content = content
+		message.Status = workspace.MessageStatusEdited
+		c.messages[conversationID][i] = message
+		return message, nil
+	}
+	return workspace.ConversationMessage{}, workspace.ErrMessageNotEditable
+}
+
+// SupersedeConversationMessagesAfter выводит хвост из активной ветки.
+func (c *desktopTestConv) SupersedeConversationMessagesAfter(_ context.Context, conversationID string, sequence int64) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	superseded := 0
+	for i, message := range c.messages[conversationID] {
+		if message.Sequence <= sequence || message.Status == workspace.MessageStatusSuperseded {
+			continue
+		}
+		message.Status = workspace.MessageStatusSuperseded
+		c.messages[conversationID][i] = message
+		superseded++
+	}
+	return superseded, nil
 }
 
 func (c *desktopTestConv) GetConversationMessage(_ context.Context, conversationID, messageID string) (workspace.ConversationMessage, error) {

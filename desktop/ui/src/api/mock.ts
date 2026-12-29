@@ -72,6 +72,20 @@ function today(h: number, m = 0, dayOffset = 0): string {
 const MOCK_HOME = "/Users/dev";
 
 /**
+ * Уникальный id сообщения мока.
+ *
+ * Раньше id собирался из Date.now(), и два сообщения, отправленные в одну
+ * миллисекунду, получали один и тот же ключ: React честно предупреждал
+ * «two children with the same key», а лента могла показать не то сообщение.
+ * Счётчик снимает коллизию, не меняя вид id.
+ */
+let mockMessageSeq = 0;
+function mockMessageId(): string {
+  mockMessageSeq += 1;
+  return `msg-${Date.now().toString(36)}-${mockMessageSeq.toString(36)}`;
+}
+
+/**
  * Путь, как его пишет человек, — в путь файловой системы: `~` и `$HOME`
  * раскрываются так же, как в оболочке. Повторяет localruntime::paths в
  * настоящем клиенте, чтобы dev-режим не расходился с приложением.
@@ -985,7 +999,7 @@ export class MockDesktopClient implements DesktopClient {
         const list = this.dialogs[dialogId] ?? (this.dialogs[dialogId] = []);
         const at = now();
         const question: DialogMessage = {
-          id: `msg-${Date.now().toString(36)}`,
+          id: mockMessageId(),
           role: "user",
           content: text,
           created_at: at,
@@ -995,7 +1009,7 @@ export class MockDesktopClient implements DesktopClient {
         } as DialogMessage;
         list.push(question);
         const answer: DialogMessage = {
-          id: `msg-${(Date.now() + 1).toString(36)}`,
+          id: mockMessageId(),
           role: "agent",
           content: `Принял: «${text}». Работаю в каталоге этой сессии — результат появится здесь.`,
           created_at: now(),
@@ -1009,6 +1023,39 @@ export class MockDesktopClient implements DesktopClient {
       case "cancel_agent_task":
         // Демо-режим: генерация визуальная — остановка всегда успешна.
         return true as T;
+      case "edit_message": {
+        // Правка сообщения и перезапуск разговора с этого шага — так же, как
+        // на сервере: текст переписывается, всё после него уходит из ленты, и
+        // ответ агента появляется заново. Иначе dev-режим врал бы про поведение
+        // приложения.
+        const cmd = (args.cmd ?? {}) as { agent_task_id?: string; message_id?: string; text?: string };
+        const dialogId = String(cmd.agent_task_id ?? "");
+        const messageId = String(cmd.message_id ?? "");
+        const text = String(cmd.text ?? "").trim();
+        if (dialogId === "" || messageId === "" || text === "") {
+          throw new Error("edit_message requires dialog, message and text");
+        }
+        const list = this.dialogs[dialogId] ?? (this.dialogs[dialogId] = []);
+        const index = list.findIndex((message) => message.id === messageId);
+        if (index === -1) throw new Error(`сообщение не найдено: ${messageId}`);
+        if (list[index]!.role !== "user") throw new Error("править можно только своё сообщение");
+        const edited = { ...list[index]!, content: text } as DialogMessage;
+        // Всё после исправленного сообщения уходит из активной ветки.
+        const kept = list.slice(0, index);
+        kept.push(edited);
+        this.dialogs[dialogId] = kept;
+        const answer: DialogMessage = {
+          id: mockMessageId(),
+          role: "agent",
+          content: `Принял исправленное: «${text}». Разговор пошёл заново с этого шага.`,
+          created_at: now(),
+          done: true,
+          attachment_ids: [],
+          linked_task_ids: [],
+        } as DialogMessage;
+        this.dialogs[dialogId] = [...kept, answer];
+        return edited as T;
+      }
       case "delete_dialog": {
         // Демо-режим: поток диалога исчезает из списка задач агента.
         const taskId = String(args.thread_id ?? args.threadId ?? args.agent_task_id ?? args.agentTaskId ?? "");

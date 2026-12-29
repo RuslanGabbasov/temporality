@@ -154,6 +154,27 @@ pub struct SendMessageCommand {
     pub project_id: Option<String>,
 }
 
+/// Правка отправленного сообщения человеком.
+///
+/// «Я не могу исправить сообщение в чате, чтобы перезапустить цикл разговора
+/// с этого шага, как это сделано сейчас во всех харнесах.»
+///
+/// `restart` по умолчанию true: человек правит сообщение затем, чтобы получить
+/// другой ответ на него, а не просто поменять букву в истории.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditMessageCommand {
+    /// Поток диалога, в котором правится сообщение (как при отправке).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_task_id: Option<AgentTaskId>,
+    /// Исправляемое сообщение.
+    pub message_id: String,
+    /// Новый текст сообщения.
+    pub text: String,
+    /// Перезапустить разговор с этого шага.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart: Option<bool>,
+}
+
 /// Решение по артефакту (§6.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactReviewCommand {

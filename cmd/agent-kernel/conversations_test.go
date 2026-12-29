@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -138,6 +139,21 @@ func (s *memoryConversationStore) ListConversationMessages(_ context.Context, co
 	defer s.mu.Unlock()
 	var result []workspace.ConversationMessage
 	for _, m := range s.messages[conversationID] {
+		if m.Sequence > after && workspace.IsActiveConversationMessage(m) {
+			result = append(result, m)
+		}
+		if limit > 0 && len(result) >= limit {
+			break
+		}
+	}
+	return result, nil
+}
+
+func (s *memoryConversationStore) ListAllConversationMessages(_ context.Context, conversationID string, after int64, limit int) ([]workspace.ConversationMessage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result []workspace.ConversationMessage
+	for _, m := range s.messages[conversationID] {
 		if m.Sequence > after {
 			result = append(result, m)
 		}
@@ -146,6 +162,49 @@ func (s *memoryConversationStore) ListConversationMessages(_ context.Context, co
 		}
 	}
 	return result, nil
+}
+
+// UpdateConversationMessageContent переписывает текст сообщения человека.
+func (s *memoryConversationStore) UpdateConversationMessageContent(_ context.Context, conversationID, messageID, ownerID string, content json.RawMessage) (workspace.ConversationMessage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Те же проверки, что в настоящем хранилище: испорченное содержимое и
+	// правка чужого/агентского сообщения не принимаются.
+	if len(content) == 0 || !json.Valid(content) {
+		return workspace.ConversationMessage{}, errors.New("message content must be valid JSON")
+	}
+	for i, m := range s.messages[conversationID] {
+		if m.ID != messageID {
+			continue
+		}
+		if m.SenderType != "human" {
+			return workspace.ConversationMessage{}, workspace.ErrMessageNotEditable
+		}
+		if ownerID != "" && m.SenderID != "" && m.SenderID != ownerID {
+			return workspace.ConversationMessage{}, workspace.ErrMessageNotEditable
+		}
+		m.Content = content
+		m.Status = workspace.MessageStatusEdited
+		s.messages[conversationID][i] = m
+		return m, nil
+	}
+	return workspace.ConversationMessage{}, workspace.ErrMessageNotEditable
+}
+
+// SupersedeConversationMessagesAfter выводит хвост из активной ветки.
+func (s *memoryConversationStore) SupersedeConversationMessagesAfter(_ context.Context, conversationID string, sequence int64) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	superseded := 0
+	for i, m := range s.messages[conversationID] {
+		if m.Sequence <= sequence || m.Status == workspace.MessageStatusSuperseded {
+			continue
+		}
+		m.Status = workspace.MessageStatusSuperseded
+		s.messages[conversationID][i] = m
+		superseded++
+	}
+	return superseded, nil
 }
 
 func (s *memoryConversationStore) GetConversationMessage(_ context.Context, conversationID, messageID string) (workspace.ConversationMessage, error) {
