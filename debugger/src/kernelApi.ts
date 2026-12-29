@@ -1626,6 +1626,34 @@ export async function storageUploadFile(project: string, area: 'workspace' | 'ca
   return response.json()
 }
 
+/** Download one folder (or a whole area with an empty path) as a .tar.gz —
+ *  the same fetch→blob→anchor flow as storageDownloadFile, streamed by the
+ *  kernel so multi-GB trees never materialize on the kernel host. */
+export async function storageDownloadArchive(project: string, area: 'workspace' | 'cache', path: string): Promise<void> {
+  const query = `/v1/workspace/storage/projects/${encodeURIComponent(project)}/files/archive?area=${encodeURIComponent(area)}&path=${encodeURIComponent(path)}`
+  const response = await fetch(`${KERNEL_API}${query}`, { headers: authHeaders() })
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text().catch(() => response.statusText)}`)
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `${path ? path.split('/').pop() : `${project}-${area}`}.tar.gz`
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+/** Upload a .tar.gz (or plain .tar) and have the kernel extract it into ?path=.
+ *  Existing files are overwritten — archive semantics. */
+export async function storageUploadArchive(project: string, area: 'workspace' | 'cache', path: string, data: Blob): Promise<{ path: string; files: number; dirs: number; skipped: number; bytes: number }> {
+  const response = await fetch(`${KERNEL_API}/v1/workspace/storage/projects/${encodeURIComponent(project)}/files/archive?area=${encodeURIComponent(area)}&path=${encodeURIComponent(path)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/gzip', ...authHeaders() },
+    body: data,
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text().catch(() => response.statusText)}`)
+  return response.json()
+}
+
 // ── Storage search / sweep / policies / project tree (stage 1–3) ──────────
 
 /** One flat-search hit; `path` is relative to the area root. */

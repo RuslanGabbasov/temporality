@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, useCallback, useRef, type ChangeEvent, type CSSProperties, type ReactNode } from 'react'
 import { Button, Checkbox, Heading, InlineNotification, Tag } from '@carbon/react'
-import { Copy, Download, Renew, Settings, TrashCan, Upload, ChevronRight, ChevronDown, Checkbox as CheckboxIcon, ArrowsVertical, Close } from '@carbon/icons-react'
+import { Copy, Download, Renew, Settings, TrashCan, Upload, ChevronRight, ChevronDown, Checkbox as CheckboxIcon, ArrowsVertical, Close, Archive } from '@carbon/icons-react'
 import ProjectRequired from './ProjectRequired'
 import Markdown from './Markdown'
 import { useConfirm } from './ConfirmDialog'
@@ -13,6 +13,8 @@ import {
   storageDownloadFile,
   storageDeleteFile,
   storageUploadFile,
+  storageDownloadArchive,
+  storageUploadArchive,
   storageSearch,
   storageOverview,
   storageSweep,
@@ -233,6 +235,9 @@ export default function Storage({ project }: { project: string }) {
   const copiedTimer = useRef<number | null>(null)
   const uploadTarget = useRef<{ area: AreaName; dir: string }>({ area: 'workspace', dir: '' })
   const uploadInput = useRef<HTMLInputElement | null>(null)
+  const archiveTarget = useRef<{ area: AreaName; dir: string }>({ area: 'workspace', dir: '' })
+  const archiveInput = useRef<HTMLInputElement | null>(null)
+  const [archiveNote, setArchiveNote] = useState('')
 
   // ── Search ──
   const [query, setQuery] = useState('')
@@ -554,6 +559,35 @@ export default function Storage({ project }: { project: string }) {
   const startUpload = (area: AreaName, dirPath: string) => {
     uploadTarget.current = { area, dir: dirPath }
     uploadInput.current?.click()
+  }
+
+  const startArchiveUpload = (area: AreaName, dirPath: string) => {
+    archiveTarget.current = { area, dir: dirPath }
+    archiveInput.current?.click()
+  }
+
+  const downloadArchive = async (area: AreaName, entry: StorageFileEntry) => {
+    setBusy(true); setError(''); setArchiveNote('')
+    try {
+      await storageDownloadArchive(project.trim(), area, entry.path)
+    } catch (f) { setError(message(f)) }
+    finally { setBusy(false) }
+  }
+
+  const onArchivePicked = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    const target = archiveTarget.current
+    event.target.value = ''
+    if (!file) return
+    setBusy(true); setError(''); setArchiveNote('')
+    try {
+      const result = await storageUploadArchive(project.trim(), target.area, target.dir, file)
+      if (target.dir) await loadChildren(target.area, target.dir)
+      else await load()
+      setRefreshTick((n) => n + 1)
+      setArchiveNote(t('storage.files_archive_done', { files: String(result.files), skipped: String(result.skipped) }))
+    } catch (f) { setError(message(f)) }
+    finally { setBusy(false) }
   }
 
   const onUploadPicked = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -1686,7 +1720,9 @@ export default function Storage({ project }: { project: string }) {
         </div>
       </div>
       <input ref={uploadInput} type="file" multiple hidden onChange={(e) => void onUploadPicked(e)} />
+      <input ref={archiveInput} type="file" accept=".tar.gz,.tgz,.tar" hidden onChange={(e) => void onArchivePicked(e)} />
       {error && <InlineNotification kind="error" lowContrast title={t('action.error')} subtitle={error} onCloseButtonClick={() => setError('')} style={{ marginBottom: '0.75rem' }} />}
+      {archiveNote && <InlineNotification kind="success" lowContrast title={archiveNote} onCloseButtonClick={() => setArchiveNote('')} style={{ marginBottom: '0.75rem' }} />}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 380px) 1fr', gap: '1rem', flex: 1, minHeight: 0 }}>
         {/* Left: search input + «select» toggle, then results or the lazy tree */}
         <div style={{ border: '1px solid var(--tm-border)', borderRadius: '6px', padding: '0.6rem 0.75rem', overflowY: 'auto', minHeight: 0 }}>
@@ -1750,10 +1786,8 @@ export default function Storage({ project }: { project: string }) {
                   : <Tag type="gray" size="sm">{fmtBytes(selected.entry.bytes)}</Tag>}
                 {selected.entry.mod_at && <span style={{ color: 'var(--tm-text-3)', fontSize: '0.7rem' }}>{new Date(selected.entry.mod_at).toLocaleString()}</span>}
                 <span style={{ marginLeft: 'auto', display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Upload} iconDescription={t('storage.files_upload')} tooltipPosition="bottom" onClick={() => startUpload(selected.area, selected.entry.dir ? selected.entry.path : parentOf(selected.entry.path))} />
-                  {!selected.entry.dir && (
-                    <Button size="sm" kind="ghost" hasIconOnly renderIcon={Download} iconDescription={t('storage.files_download')} tooltipPosition="bottom" onClick={() => void download(selected.area, selected.entry)} />
-                  )}
+                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Upload} iconDescription={selected.entry.dir ? t('storage.files_archive_upload') : t('storage.files_upload')} aria-label={selected.entry.dir ? t('storage.files_archive_upload') : t('storage.files_upload')} tooltipPosition="bottom" onClick={() => { if (selected.entry.dir) startArchiveUpload(selected.area, selected.entry.path); else startUpload(selected.area, selected.entry.dir ? selected.entry.path : parentOf(selected.entry.path)) }} />
+                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={selected.entry.dir ? Archive : Download} iconDescription={selected.entry.dir ? t('storage.files_archive_download') : t('storage.files_download')} aria-label={selected.entry.dir ? t('storage.files_archive_download') : t('storage.files_download')} tooltipPosition="bottom" disabled={busy} onClick={() => { if (selected.entry.dir) void downloadArchive(selected.area, selected.entry); else void download(selected.area, selected.entry) }} />
                   <Button size="sm" kind="ghost" hasIconOnly renderIcon={Copy} iconDescription={copied ? t('storage.copied') : t('storage.copy_path')} tooltipPosition="bottom" disabled={busy} onClick={() => void copyPath()} />
                   <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete')} tooltipPosition="bottom" disabled={busy} onClick={() => void remove(selected.area, selected.entry)} />
                 </span>

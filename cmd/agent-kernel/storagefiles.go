@@ -184,6 +184,71 @@ func registerStorageFileRoutes(mux *http.ServeMux, gate *controlplane.Gate, visi
 		journalStorageFileChange(r.Context(), events, project, area, rel, "delete", 0)
 		writeJSON(w, 200, map[string]any{"deleted": rel})
 	})
+
+	// Folder archive download: one directory — or the whole area with an empty
+	// path — streamed as .tar.gz (docs/sandbox-storage.md §7.3). No temp file:
+	// bytes go from the sandbox straight into the response. The DirSize
+	// pre-check (cached by the dir-sizes walk) refuses oversized trees BEFORE
+	// the status line commits; a failure after streaming began leaves a
+	// truncated download, which the counting writer below turns into a clean
+	// 500 only while that is still possible.
+	mux.HandleFunc("GET /v1/workspace/storage/projects/{projectID}/files/archive", func(w http.ResponseWriter, r *http.Request) {
+		project, area, rel, ok := authorize(w, r, false)
+		if !ok {
+			return
+		}
+		abs, _, _, isDir, err := storage.StatFile(root, project, area, rel)
+		if err != nil {
+			writeError(w, httpStatusFor(err), err)
+			return
+		}
+		if !isDir {
+			if strings.TrimSpace(rel) == "" {
+				writeError(w, 404, fmt.Errorf("area %s does not exist yet", area))
+				return
+			}
+			writeError(w, 400, fmt.Errorf("%q is not a directory — use /file for a single file", rel))
+			return
+		}
+		if size := storage.DirSize(abs); size > storage.MaxArchiveBytes {
+			writeError(w, 413, fmt.Errorf("folder is %s, the archive cap is %s — sweep it or narrow the path", humanBytes(size), humanBytes(storage.MaxArchiveBytes)))
+			return
+		}
+		base := path.Base(filepath.ToSlash(rel))
+		if strings.TrimSpace(rel) == "" {
+			base = project + "-" + area
+		}
+		counting := &countingWriter{ResponseWriter: w}
+		counting.Header().Set("Content-Type", "application/gzip")
+		counting.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": base + ".tar.gz"}))
+		counting.Header().Set("X-Content-Type-Options", "nosniff")
+		if _, err := storage.ArchiveDir(root, project, area, rel, counting); err != nil && counting.written == 0 {
+			writeError(counting, httpStatusFor(err), err)
+		}
+	})
+
+	// Folder archive upload: extract a .tar.gz (or plain tar) body into ?path=
+	// — the upload half of folder transfer. Writer-gated like every mutating
+	// route; extraction overwrites existing files (archive semantics).
+	mux.HandleFunc("POST /v1/workspace/storage/projects/{projectID}/files/archive", func(w http.ResponseWriter, r *http.Request) {
+		project, area, rel, ok := authorize(w, r, true)
+		if !ok {
+			return
+		}
+		if strings.TrimSpace(rel) == "" {
+			writeError(w, 422, errors.New("path is required — name the folder to extract into"))
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, storage.MaxArchiveUploadBytes)
+		stats, err := storage.ExtractArchive(root, project, area, rel, r.Body)
+		if err != nil {
+			writeError(w, httpStatusFor(err), err)
+			return
+		}
+		_ = auditStorageFile(r, ws, workspace.AuditArtifactUpdated, area, project+"/"+rel, map[string]any{"action": "archive_upload", "files": stats.Files, "bytes": stats.Bytes})
+		journalStorageFileChange(r.Context(), events, project, area, rel, "archive_upload", int(stats.Bytes))
+		writeJSON(w, 201, map[string]any{"path": rel, "files": stats.Files, "dirs": stats.Dirs, "skipped": stats.Skipped, "bytes": stats.Bytes})
+	})
 }
 
 // auditStorageFile best-effort records a mutating storage-file operation; the
@@ -222,12 +287,23 @@ func journalStorageFileChange(ctx context.Context, events sandboxProfileOutbox, 
 }
 
 // httpStatusFor maps filesystem errors onto HTTP: missing → 404, invalid
-// paths → 400, everything else → 500.
+// paths → 400, everything else → 500. Archive errors: caps → 413, malformed
+// streams and the request-body cap → 400/413 respectively.
 func httpStatusFor(err error) int {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return 404
 	case errors.Is(err, storage.ErrInvalidProject):
+		return 400
+	case errors.Is(err, storage.ErrNotDirectory):
+		return 400
+	case errors.Is(err, storage.ErrArchiveTooBig), errors.Is(err, storage.ErrArchiveTooManyEntries):
+		return 413
+	// Before the malformed case: a body-cap error arrives wrapped in
+	// ErrArchiveMalformed (double %w) but must still report 413.
+	case errors.As(err, new(*http.MaxBytesError)):
+		return 413
+	case errors.Is(err, storage.ErrArchiveMalformed):
 		return 400
 	default:
 		if strings.Contains(err.Error(), "escapes the") || strings.Contains(err.Error(), "not allowed") {
@@ -235,6 +311,20 @@ func httpStatusFor(err error) int {
 		}
 		return 500
 	}
+}
+
+// countingWriter knows whether any body byte has left the server — the
+// archive download handler may only write an error status before streaming
+// started (afterwards the client already got a 200 and the truncated body).
+type countingWriter struct {
+	http.ResponseWriter
+	written int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(p)
+	c.written += int64(n)
+	return n, err
 }
 
 // detectContentType keeps browsers from executing uploaded content: the mime
