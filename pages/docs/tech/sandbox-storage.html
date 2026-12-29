@@ -324,6 +324,33 @@ plain <code>docker rm</code> (если контейнер успел запус�
 <li>Логи контейнеров ядром не решаются (это уровень демона): для стенда
 рекомендуется <code>daemon.json</code> с <code>log-driver</code> <code>max-size</code>/<code>max-file</code>.</li>
 </ul>
+<h3 id="37-мёртвые-worktree-stale-worktree-retention"><a class="anchor" href="#37-мёртвые-worktree-stale-worktree-retention" aria-label="Section link">#</a>3.7. Мёртвые worktree (stale worktree retention)</h3><p>Второй структурный ответ на воркспейс, забитый таск-клонами: гигиена (§3.4)
+убирает сборочный мусор ВНУТРИ чекаутов, эта область убирает сами чекауты.
+Агенты создают worktree на каждый таск (<code>superapp-90520</code>) или папку таска с
+несколькими (<code>bug90520/wt-fix</code>, <code>bug90520/wt-baseline</code>), ставят зависимости в
+каждый — и десятки копий одного репозитория съедают диск быстрее, чем оператор
+успевает подтирать. Контракт — структурный, не именной:</p>
+<ul>
+<li><strong>Кандидат</strong> — каталог с <code>.git</code> РЕГУЛЯРНЫМ ФАЙЛОМ внутри: указатель
+<code>gitdir:</code>, который оставляет <code>git worktree add</code>. Полный клон (<code>git clone</code>)
+и основной чекаут имеют <code>.git</code> КАТАЛОГ и недостижимы по построению, как бы
+старо они ни выглядели.</li>
+<li><strong>Возраст</strong> — свежий mtime всего дерева, как в §3.4 и скрайтч-свипе: живая
+работа выживает, брошенный таск-клон стареет. Замер с ранним выходом:
+свежий worktree доказывается первым же свежим файлом, полная стоимость —
+только на кандидатах.</li>
+<li><strong>Глубина обнаружения</strong> — два уровня листинга: корень воркспейса и один
+уровень ниже (папки тасков). Глубже — значит снова обходить произвольные
+деревья исходников, от которого этот свип спасает планировщик.</li>
+<li><strong>Защита</strong> — <code>uploads/</code>, <code>inbox/</code>, symlink-и, смонтированное в живые
+песочницы: никогда не кандидаты; worktree — одна единица удаления
+(RemoveAll целиком, незакоммиченные изменения в нём теряются — это
+осознанная цена, которую оператор принимает, включая политику).</li>
+<li>Политика: <code>workspace_worktree_ttl_hours</code>, «0 = выкл» по умолчанию; область
+свипа <code>worktrees</code> — age-only, выборочные пути запрещены (те же причины,
+что у §3.4); stale-метаданные родительского репозитория (<code>git worktree prune</code>) безвредны. На эталонной инсталляции именно здесь живут десятки
+гигабайт.</li>
+</ul>
 <h2 id="4-принципы"><a class="anchor" href="#4-принципы" aria-label="Section link">#</a>4. Принципы</h2><ol>
 <li><strong>Серверная агрегация.</strong> Обход ФС и подсчёт размеров — в ядре, с лимитом
 глубины и времени; фронтенд только рендерит (тот же вывод, что
@@ -371,12 +398,13 @@ docs/system-dashboard.md §1).</li>
 <h3 id="52-детали-проекта"><a class="anchor" href="#52-детали-проекта" aria-label="Section link">#</a>5.2. Детали проекта</h3><p><code>GET /v1/workspace/storage/projects/{id}?depth=4</code> — дерево с размерами и
 mtimes до глубины N, топ файлов по размеру. Reader.</p>
 <h3 id="53-уборка-и-политики-реализовано"><a class="anchor" href="#53-уборка-и-политики-реализовано" aria-label="Section link">#</a>5.3. Уборка и политики (реализовано)</h3><p><code>POST /v1/workspace/storage/projects/{id}/sweep</code> (operator):
-<code>{ &quot;dry_run&quot;: true, &quot;areas&quot;: [&quot;cache&quot;, &quot;workspace&quot;, &quot;scratch&quot;, &quot;artifacts&quot;],    &quot;older_than_hours&quot;: 168, &quot;paths&quot;: [&quot;...&quot;] }</code>.
+<code>{ &quot;dry_run&quot;: true, &quot;areas&quot;: [&quot;cache&quot;, &quot;workspace&quot;, &quot;scratch&quot;, &quot;artifacts&quot;,    &quot;worktrees&quot;], &quot;older_than_hours&quot;: 168, &quot;paths&quot;: [&quot;...&quot;] }</code>.
 Возвращает план (<code>dry_run</code>) или итог. <code>paths</code> — выборочное удаление
-(multi-select UI), без проверки возраста; для <code>artifacts</code> выборочные пути
-запрещены (400) — эта область существует именно для того, чтобы уборку
-можно было запускать не перечисляя каталоги сборки вручную. Аудит +
-события <code>storage.evicted</code> (cap 100 на запуск) и <code>storage.swept</code> (сводка).</p>
+(multi-select UI), без проверки возраста; для <code>artifacts</code> и <code>worktrees</code>
+выборочные пути запрещены (400) — эти области существуют именно для того,
+чтобы уборку можно было запускать не перечисляя каталоги сборки и таск-клоны
+вручную (§3.4, §3.7). Аудит + события <code>storage.evicted</code> (cap 100 на запуск)
+и <code>storage.swept</code> (сводка).</p>
 <p>Ответ не держит HTTP-запрос дольше proxy-таймаута (в live-инсталляции
 nginx перед ядром рвал соединение по ~60 с — клиент видел 502, пока ядро
 продолжало удалять «в никуда»). Обход дерева при планировании ограничен
@@ -389,11 +417,12 @@ nginx перед ядром рвал соединение по ~60 с — кли
 и аудит всё равно записываются; фактические итоги — в <code>storage.swept</code>).
 Пустой план отвечает синхронно без <code>async</code>.</p>
 <p><code>GET</code>/<code>PUT /v1/workspace/storage/policies</code> — политики retention в
-<code>workspace_setting[&quot;storage.policy&quot;]</code>: <code>{enabled, cache_ttl_hours, workspace_stale_hours, scratch_ttl_hours, workspace_artifact_ttl_hours, quota_bytes}</code>. Дефолт: автоудаление ВЫКЛ, кэш 7 дней, скрайтч 72 ч,
-сборочный мусор 0 (выкл). При <code>enabled</code> часовой sweeper чистит кэш,
-старый воркспейс (пропуская <code>uploads/</code>, <code>inbox/</code>), сборочный мусор
-(<code>workspace_artifact_ttl_hours</code>) и пишет <code>storage.swept</code> и
-<code>storage.quota_exceeded</code> при превышении квоты.</p>
+<code>workspace_setting[&quot;storage.policy&quot;]</code>: <code>{enabled, cache_ttl_hours, workspace_stale_hours, scratch_ttl_hours, workspace_artifact_ttl_hours, workspace_worktree_ttl_hours, quota_bytes}</code>. Дефолт: автоудаление ВЫКЛ,
+кэш 7 дней, скрайтч 72 ч, сборочный мусор и мёртвые worktree — 0 (выкл).
+При <code>enabled</code> часовой sweeper чистит кэш, старый воркспейс (пропуская
+<code>uploads/</code>, <code>inbox/</code>), мёртвые worktree (<code>workspace_worktree_ttl_hours</code>,
+§3.7), сборочный мусор (<code>workspace_artifact_ttl_hours</code>) и пишет
+<code>storage.swept</code> и <code>storage.quota_exceeded</code> при превышении квоты.</p>
 <p>Поиск: <code>GET /v1/workspace/storage/projects/{id}/search?q=&amp;area=&amp;sort=&amp;limit=</code>
 (reader) — подстрока по имени/пути, сортировка recent/size/name,
 бюджет ~1.5s с <code>truncated</code> при исчерпании (реализовано).</p>
@@ -442,7 +471,8 @@ mtime каталога рана); удаление сначала делает �
 <code>storage.evicted</code> + сводка <code>storage.swept</code>, неудавшиеся удаления
 логируются и считаются — «ничего не удаляется молча» (§4).</li>
 <li>Порядок (план): снапшот → квоты (<code>storage.quota_exceeded</code>) → политика кэша →
-политика мусора воркспейса → docker-хранилище (§3.6: завершённые
+политика мусора воркспейса → мёртвые worktree (§3.7, по
+<code>workspace_worktree_ttl_hours</code>) → docker-хранилище (§3.6: завершённые
 песочницы и кэш сборки по <code>docker_*_ttl_hours</code>) → <code>storage.swept</code>.</li>
 <li>Каждый шаг логируется slog-ом и журналом; ошибка обхода одного проекта не
 останавливает остальные.</li>
