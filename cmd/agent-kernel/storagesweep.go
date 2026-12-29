@@ -187,13 +187,36 @@ type storageSweepPlanEntry struct {
 
 // storageSweepResponse is the contract the Storage page renders. Plan is a
 // pointer so dry runs always carry a list (even an empty one) while real
-// runs omit the key entirely — «plan только при dry_run».
+// runs omit the key entirely — «plan только при dry_run». Async marks a real
+// run whose deletion continues in the background: removed/freed_bytes then
+// carry the plan totals («к удалению»), and the storage.swept event reports
+// the actual outcome once the goroutine finishes. Truncated means the
+// planning walk hit its budget — the plan (and so the deletion) covers only
+// part of the tree; running the sweep again continues.
 type storageSweepResponse struct {
 	Removed    int                      `json:"removed"`
 	FreedBytes int64                    `json:"freed_bytes"`
 	Plan       *[]storageSweepPlanEntry `json:"plan,omitempty"`
 	DryRun     bool                     `json:"dry_run"`
+	Async      bool                     `json:"async,omitempty"`
+	Truncated  bool                     `json:"truncated,omitempty"`
 }
+
+// storageSweepHTTPPlanBudget is the planning ceiling for the HTTP sweep
+// endpoint: the answer travels through nginx (~60s read timeout), so the
+// walk must finish well inside that window. A truncated plan is partial
+// but honest (docs §11) and the sweep is idempotent — the next run
+// continues where the budget stopped this one. The background cycle keeps
+// the full storageSweepPlanBudget; it answers to no proxy. A var, not a
+// const, so tests can shrink it to force truncation deterministically.
+var storageSweepHTTPPlanBudget = 30 * time.Second
+
+// storageSweepAsyncWG tracks manual sweeps still deleting in the background
+// after their HTTP answer has left. The kernel can restart mid-sweep: the
+// journal shows what actually went, the sweep is idempotent, and the
+// operator simply runs it again. Tests wait on the group instead of polling
+// the filesystem.
+var storageSweepAsyncWG sync.WaitGroup
 
 // storageSweepTarget is one planned removal: the absolute host path the
 // executor unlinks and the root-relative path plans and events report.
@@ -368,7 +391,7 @@ func storageSweepSkipFor(area string) func(rel string, isDir bool) bool {
 // sandbox has mounted is skipped — both decisions live in
 // storage.PlanWorkspaceArtifacts so the manual sweep and the hourly sweeper
 // cannot disagree about what is safe to delete.
-func planArtifactTargets(ctx context.Context, root, project string, cutoff time.Time, state *sweepWalkState, protected []string) ([]storageSweepTarget, error) {
+func planArtifactTargets(ctx context.Context, root, project string, cutoff time.Time, state *sweepWalkState, budget time.Duration, protected []string) ([]storageSweepTarget, error) {
 	base, err := storage.ArtifactBase(root, project)
 	if err != nil {
 		return nil, err
@@ -376,7 +399,7 @@ func planArtifactTargets(ctx context.Context, root, project string, cutoff time.
 	plan := storage.PlanWorkspaceArtifacts(ctx, base, storage.ArtifactOptions{
 		Cutoff:     cutoff,
 		MaxScanned: storageSweepMaxScanned,
-		Budget:     storageSweepPlanBudget,
+		Budget:     budget,
 		Protected:  protected,
 	})
 	state.scanned += plan.Scanned
@@ -770,7 +793,7 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 			trigger: "manual",
 			actor:   actorFromRequest(r),
 		}
-		state := &sweepWalkState{ctx: r.Context(), deadline: time.Now().Add(storageSweepPlanBudget)}
+		state := &sweepWalkState{ctx: r.Context(), deadline: time.Now().Add(storageSweepHTTPPlanBudget)}
 		type areaPlan struct {
 			area    string
 			hours   int
@@ -830,7 +853,7 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 					continue
 				}
 				cutoff := time.Now().Add(-time.Duration(plan.hours) * time.Hour)
-				t, perr := planArtifactTargets(r.Context(), root, project, cutoff, state, activeSandboxMountPaths(r.Context()))
+				t, perr := planArtifactTargets(r.Context(), root, project, cutoff, state, storageSweepHTTPPlanBudget, activeSandboxMountPaths(r.Context()))
 				if perr != nil {
 					writeError(w, 500, perr)
 					return
@@ -908,35 +931,73 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 				}
 			}
 			emitStorageSweptEvent(r.Context(), events, observation.Context{Project: project, Actor: actorFromRequest(r)}, sweptData(true, removed, freed))
-			slog.Info("storage sweep dry run", "project", project, "mode", mode, "targets", removed, "freed_bytes", freed, "duration_ms", time.Since(started).Milliseconds())
-			writeJSON(w, 200, storageSweepResponse{Removed: removed, FreedBytes: freed, Plan: &entries, DryRun: true})
+			slog.Info("storage sweep dry run", "project", project, "mode", mode, "targets", removed, "freed_bytes", freed, "truncated", state.truncated, "duration_ms", time.Since(started).Milliseconds())
+			writeJSON(w, 200, storageSweepResponse{Removed: removed, FreedBytes: freed, Plan: &entries, DryRun: true, Truncated: state.truncated})
 			return
 		}
-		removed := 0
-		var freed int64
+		// A real run reports the plan totals and answers at once: deleting a
+		// real workspace unlinks far more than any proxy timeout lets a request
+		// wait for, and a synchronous answer here is exactly how the Storage
+		// page collected 502s from nginx while the kernel went on deleting
+		// into a closed connection. The goroutine runs on context.Background()
+		// — the client (and nginx) may be gone, but the journal, the swept
+		// summary and the audit row must still be written. The executor's
+		// mutex keeps this from interleaving with the hourly sweeper; the
+		// Lstat guard inside it makes a repeat run idempotent.
+		plannedTargets := 0
+		var plannedBytes int64
 		for _, plan := range plans {
-			if len(plan.targets) == 0 {
-				continue
+			plannedTargets += len(plan.targets)
+			for _, target := range plan.targets {
+				plannedBytes += target.Bytes
 			}
-			run := &storageSweepRun{policy: "manual", hours: plan.hours, journal: journal}
-			done, bytes := executeStorageSweep(r.Context(), project, plan.area, run, plan.targets)
-			removed += done
-			freed += bytes
 		}
-		emitStorageSweptEvent(r.Context(), events, observation.Context{Project: project, Actor: actorFromRequest(r)}, sweptData(false, removed, freed))
-		// Best-effort audit: the journal already carries the deletions, and a
-		// failed audit row must not fail a sweep that already happened.
-		_ = ws.RecordAccessAudit(r.Context(), requestUserID(r), auditStorageSwept, "storage", project, map[string]any{
-			"areas":              areas,
-			"mode":               mode,
-			"older_than_hours":   req.OlderThanHours,
-			"paths":              len(req.Paths),
-			"removed":            removed,
-			"freed_bytes":        freed,
-			"evicted_suppressed": journal.suppressed,
-		})
-		slog.Info("storage sweep done", "project", project, "mode", mode, "removed", removed, "freed_bytes", freed, "evicted_logged", journal.logged, "evicted_suppressed", journal.suppressed, "duration_ms", time.Since(started).Milliseconds())
-		writeJSON(w, 200, storageSweepResponse{Removed: removed, FreedBytes: freed, DryRun: false})
+		actor := actorFromRequest(r)
+		userID := requestUserID(r)
+		pathsCount := len(req.Paths)
+		auditDetails := func(removed int, freed int64) map[string]any {
+			return map[string]any{
+				"areas":              areas,
+				"mode":               mode,
+				"older_than_hours":   req.OlderThanHours,
+				"paths":              pathsCount,
+				"removed":            removed,
+				"freed_bytes":        freed,
+				"evicted_suppressed": journal.suppressed,
+			}
+		}
+		if plannedTargets == 0 {
+			// Nothing to delete: no background work, the empty run still leaves
+			// its summary and audit so «ничего не удаляется молча» holds for
+			// no-ops too. async stays unset — the client renders «завершено».
+			emitStorageSweptEvent(r.Context(), events, observation.Context{Project: project, Actor: actor}, sweptData(false, 0, 0))
+			_ = ws.RecordAccessAudit(r.Context(), userID, auditStorageSwept, "storage", project, auditDetails(0, 0))
+			slog.Info("storage sweep done", "project", project, "mode", mode, "removed", 0, "freed_bytes", 0, "evicted_logged", journal.logged, "evicted_suppressed", journal.suppressed, "duration_ms", time.Since(started).Milliseconds())
+			writeJSON(w, 200, storageSweepResponse{DryRun: false, Truncated: state.truncated})
+			return
+		}
+		storageSweepAsyncWG.Add(1)
+		go func() {
+			defer storageSweepAsyncWG.Done()
+			ctx := context.Background()
+			removed := 0
+			var freed int64
+			for _, plan := range plans {
+				if len(plan.targets) == 0 {
+					continue
+				}
+				run := &storageSweepRun{policy: "manual", hours: plan.hours, journal: journal}
+				done, bytes := executeStorageSweep(ctx, project, plan.area, run, plan.targets)
+				removed += done
+				freed += bytes
+			}
+			emitStorageSweptEvent(ctx, events, observation.Context{Project: project, Actor: actor}, sweptData(false, removed, freed))
+			// Best-effort audit: the journal already carries the deletions, and a
+			// failed audit row must not fail a sweep that already happened.
+			_ = ws.RecordAccessAudit(ctx, userID, auditStorageSwept, "storage", project, auditDetails(removed, freed))
+			slog.Info("storage sweep done", "project", project, "mode", mode, "async", true, "removed", removed, "freed_bytes", freed, "evicted_logged", journal.logged, "evicted_suppressed", journal.suppressed, "duration_ms", time.Since(started).Milliseconds())
+		}()
+		writeJSON(w, 200, storageSweepResponse{Removed: plannedTargets, FreedBytes: plannedBytes, DryRun: false, Async: true, Truncated: state.truncated})
 	})
 
 	// Retention policy (docs §3.3): installation settings in
@@ -1128,7 +1189,7 @@ func sweepProjectArea(ctx context.Context, root, project, area string, cutoff ti
 		err     error
 	)
 	if area == storage.AreaArtifacts {
-		targets, err = planArtifactTargets(ctx, root, project, cutoff, state, protected)
+		targets, err = planArtifactTargets(ctx, root, project, cutoff, state, storageSweepPlanBudget, protected)
 	} else {
 		var base string
 		base, err = storage.ResolveAreaPath(root, project, area, "")

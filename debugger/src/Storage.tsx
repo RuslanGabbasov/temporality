@@ -686,7 +686,7 @@ export default function Storage({ project }: { project: string }) {
   const runSweep = async (dryRun: boolean) => {
     const st = sweep
     if (!st) return
-    const areasPicked = (['cache', 'workspace', 'scratch'] as SweepArea[]).filter((a) => st.areas[a])
+    const areasPicked = (['cache', 'workspace', 'scratch', 'artifacts'] as SweepArea[]).filter((a) => st.areas[a])
     if (areasPicked.length === 0) { setSweep({ ...st, err: t('storage.sweep_need_area') }); return }
     const hours = AGE_HOURS[st.age]
     const body: StorageSweepBody = hours === undefined
@@ -1195,6 +1195,9 @@ export default function Storage({ project }: { project: string }) {
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
             <div style={fieldLabelStyle}>{t('storage.sweep_plan_title')}</div>
+            {plan.truncated && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--tm-warning)' }}>{t('storage.sweep_truncated')}</div>
+            )}
             {plan.removed === 0 ? (
               <div style={{ fontSize: '0.78rem', color: 'var(--tm-muted)' }}>{t('storage.sweep_nothing')}</div>
             ) : (
@@ -1227,16 +1230,32 @@ export default function Storage({ project }: { project: string }) {
           </div>
         )
       })()}
-      {sweep.step === 'done' && sweep.result && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          <div style={{ fontSize: '0.8rem', color: 'var(--tm-success)' }}>{t('storage.sweep_done_title')}</div>
-          <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_removed', { n: sweep.result.removed.toLocaleString() })}</div>
-          <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_freed_actual', { size: fmtBytes(sweep.result.freed_bytes) })}</div>
-          <div className="form-actions" style={{ marginTop: 0 }}>
-            <Button size="sm" kind="primary" onClick={() => setSweep(null)}>{t('action.close')}</Button>
+      {sweep.step === 'done' && sweep.result && (() => {
+        const r = sweep.result
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            {r.async ? (
+              <>
+                <div style={{ fontSize: '0.8rem', color: 'var(--tm-success)' }}>{t('storage.sweep_async_title')}</div>
+                <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_async_planned', { n: r.removed.toLocaleString(), size: fmtBytes(r.freed_bytes) })}</div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)' }}>{t('storage.sweep_async_hint')}</div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: '0.8rem', color: 'var(--tm-success)' }}>{t('storage.sweep_done_title')}</div>
+                <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_removed', { n: r.removed.toLocaleString() })}</div>
+                <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_freed_actual', { size: fmtBytes(r.freed_bytes) })}</div>
+              </>
+            )}
+            {r.truncated && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--tm-warning)' }}>{t('storage.sweep_truncated')}</div>
+            )}
+            <div className="form-actions" style={{ marginTop: 0 }}>
+              <Button size="sm" kind="primary" onClick={() => setSweep(null)}>{t('action.close')}</Button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      })()}
     </AppModal>
   )
 

@@ -24,6 +24,7 @@ let snapshot: StorageSnapshot
 
 const overview = vi.fn(async () => snapshot)
 const listDir = vi.fn(async () => ({ entries: [] }))
+const sweep = vi.fn(async () => ({ removed: 0, freed_bytes: 0, dry_run: true, plan: [] }))
 const getPolicies = vi.fn(async () => ({
   enabled: false,
   cache_ttl_hours: 168,
@@ -42,7 +43,7 @@ vi.mock('./kernelApi', async (importOriginal) => {
     storageDirSizes: async () => ({ sizes: [] }),
     storageSearch: async () => ({ results: [], truncated: false, elapsed_ms: 0 }),
     storageGetPolicies: () => getPolicies(),
-    storageSweep: async () => ({ removed: 0, freed_bytes: 0, dry_run: true, plan: [] }),
+    storageSweep: (...args: Parameters<typeof import('./kernelApi').storageSweep>) => sweep(...args),
   }
 })
 
@@ -109,7 +110,16 @@ afterEach(() => {
   container?.remove()
   overview.mockClear()
   listDir.mockClear()
+  sweep.mockClear()
 })
+
+/** Clicks the dialog button by its label (the plan/apply actions are unique on the page). */
+async function clickDialogButton(re: RegExp) {
+  const button = [...container.querySelectorAll('button')].find((b) => re.test(b.textContent ?? ''))
+  expect(button, `a «${re.source}» button must be present`).toBeTruthy()
+  await act(async () => { button!.click() })
+  await settle()
+}
 
 describe('storage page run scratch', () => {
   it('shows «not counted» instead of «empty» when the walk ran out of budget', async () => {
@@ -215,5 +225,44 @@ describe('storage clean-up of build output', () => {
     expect(text()).toContain('Сборочный мусор в воркспейсе, ч')
     const input = [...container.querySelectorAll('input[type="number"]')]
     expect(input.length).toBeGreaterThanOrEqual(4)
+  })
+
+  // The artifacts checkbox used to be dead UI: the dialog rendered it, but
+  // runSweep filtered its hard-coded area list over cache/workspace/scratch
+  // only, so «Сборочный мусор» was never sent and a pick of artifacts alone
+  // was rejected as «отметьте хотя бы одну область».
+  it('sends the artifacts area in the sweep request when checked', async () => {
+    snapshot = snapshotWith({ scratch_truncated: false, scratch_unreadable: false }, false)
+    await mountPage()
+    await openSweepDialog()
+    const checkbox = container.querySelector('#storage-sweep-artifacts') as HTMLInputElement
+    await act(async () => { checkbox!.click() })
+    await settle()
+    await clickDialogButton(/^Показать план$/)
+
+    expect(sweep).toHaveBeenCalledTimes(1)
+    const [project, body] = sweep.mock.calls[0]
+    expect(project).toBe('omni')
+    expect(body.areas).toContain('artifacts')
+  })
+
+  it('renders a truncated plan with a re-run hint and the async result as background state', async () => {
+    snapshot = snapshotWith({ scratch_truncated: false, scratch_unreadable: false }, false)
+    sweep.mockImplementation(async (_project, body) => body.dry_run
+      ? { removed: 2, freed_bytes: 5000, dry_run: true, plan: [{ path: 'projects/omni/a', bytes: 3000 }], truncated: true }
+      : { removed: 2, freed_bytes: 5000, dry_run: false, async: true, truncated: true })
+    await mountPage()
+    await openSweepDialog()
+    await clickDialogButton(/^Показать план$/)
+
+    expect(text()).toContain('План неполный')
+    await clickDialogButton(/^Удалить по плану$/)
+
+    expect(text()).toContain('Очистка выполняется в фоне')
+    expect(text()).toContain('Запланировано к удалению: 2 объектов, 4.9 KiB')
+    expect(text()).toContain('обновите страницу')
+    expect(text()).toContain('План неполный')
+    // The synchronous «done» copy must not leak into the async state.
+    expect(text()).not.toContain('Очистка завершена')
   })
 })

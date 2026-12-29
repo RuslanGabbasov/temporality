@@ -204,9 +204,16 @@ func TestStorageSweepRemovesStaleFilesAndJournals(t *testing.T) {
 	require.Equal(t, 200, status, body)
 	view := decodeSweep(t, body)
 	require.False(t, view.DryRun)
+	// The answer reports the plan and returns before the deletions finish:
+	// async=true, removed/freed_bytes are the plan totals.
+	require.True(t, view.Async)
 	require.Equal(t, 2, view.Removed)
 	require.Equal(t, int64(400), view.FreedBytes)
 	require.NotContains(t, body, `"plan"`)
+
+	// The deletions, journal rows and audit happen in the background
+	// goroutine — wait for it before asserting the final state.
+	storageSweepAsyncWG.Wait()
 
 	_, err := os.Stat(filepath.Join(root, "cache", "alpha", "old.bin"))
 	require.True(t, os.IsNotExist(err))
@@ -269,6 +276,7 @@ func TestStorageSweepCollapsesWhollyStaleDirectory(t *testing.T) {
 	status, body = sweepPost(t, server, "operatortoken", "alpha",
 		`{"dry_run":false,"areas":["cache"],"older_than_hours":24}`)
 	require.Equal(t, 200, status, body)
+	storageSweepAsyncWG.Wait()
 	_, err := os.Stat(filepath.Join(root, "cache", "alpha", "toolchain"))
 	require.True(t, os.IsNotExist(err))
 	// One directory removal is one journal row with the subtree's bytes.
@@ -294,9 +302,11 @@ func TestStorageSweepSelectivePathsIgnoreAge(t *testing.T) {
 		`{"dry_run":false,"areas":["cache","workspace"],"paths":["keep.bin","uploads/user.txt"]}`)
 	require.Equal(t, 200, status, body)
 	view := decodeSweep(t, body)
+	require.True(t, view.Async)
 	require.Equal(t, 2, view.Removed)
 	require.Equal(t, int64(50), view.FreedBytes)
 	require.NotContains(t, body, `"plan"`)
+	storageSweepAsyncWG.Wait()
 
 	_, err := os.Stat(filepath.Join(root, "cache", "alpha", "keep.bin"))
 	require.True(t, os.IsNotExist(err))
@@ -382,6 +392,7 @@ func TestStorageSweepWorkspaceAgeSparesUserData(t *testing.T) {
 		`{"dry_run":false,"areas":["workspace"],"older_than_hours":24}`)
 	require.Equal(t, 200, status, body)
 	require.Equal(t, 2, decodeSweep(t, body).Removed)
+	storageSweepAsyncWG.Wait()
 
 	for _, kept := range []string{
 		"projects/alpha", // never the project root itself
@@ -416,6 +427,7 @@ func TestStorageSweepStaleDirWithSymlinkDoesNotCollapse(t *testing.T) {
 	status, body := sweepPost(t, server, "operatortoken", "alpha",
 		`{"dry_run":false,"areas":["cache"],"older_than_hours":24}`)
 	require.Equal(t, 200, status, body)
+	storageSweepAsyncWG.Wait()
 	// The symlink is not an ordinary file: age mode leaves it alone, which
 	// also forbids collapsing its parent (RemoveAll would take the link).
 	_, err := os.Stat(filepath.Join(bundle, "old.bin"))
@@ -446,11 +458,14 @@ func TestStorageSweepEvictedEventCap(t *testing.T) {
 		`{"dry_run":false,"areas":["cache"],"older_than_hours":24}`)
 	require.Equal(t, 200, status, body)
 	view := decodeSweep(t, body)
+	require.True(t, view.Async)
 	require.Equal(t, 150, view.Removed)
 	require.Equal(t, int64(150), view.FreedBytes)
 
 	// The journal is capped at the first 100 rows; the summary carries the
-	// suppressed tail so the totals still reconcile.
+	// suppressed tail so the totals still reconcile. The execution is
+	// background — wait for it before reading the journal.
+	storageSweepAsyncWG.Wait()
 	require.Len(t, outbox.byType("storage.evicted"), 100)
 	swept := outbox.byType("storage.swept")
 	require.Len(t, swept, 1)
@@ -548,6 +563,76 @@ func TestStorageSweepAgeDefaultsFromPolicy(t *testing.T) {
 	require.Equal(t, 0, view.Removed)
 	require.NotNil(t, view.Plan)
 	require.Empty(t, *view.Plan)
+}
+
+// The HTTP planning budget exists so the answer beats the proxy timeout: a
+// tree that cannot be walked inside it truncates the plan instead of holding
+// the request (the live 502 case). A truncated dry run says so; a truncated
+// real run with nothing planned answers synchronously (async=false) and
+// deletes nothing.
+func TestStorageSweepPlanBudgetTruncates(t *testing.T) {
+	stale := time.Now().Add(-48 * time.Hour)
+	root := writeSweepFixture(t,
+		sweepFixtureFile{rel: "cache/alpha/old.bin", bytes: 300, modAt: stale},
+	)
+	outbox := &captureProfileOutbox{}
+	server := newStorageSweepTestServer(t, root, map[string][]string{"alpha": {}}, newFakeStorageSweepStore(), outbox)
+	defer server.Close()
+
+	realBudget := storageSweepHTTPPlanBudget
+	storageSweepHTTPPlanBudget = time.Nanosecond
+	t.Cleanup(func() { storageSweepHTTPPlanBudget = realBudget })
+
+	status, body := sweepPost(t, server, "operatortoken", "alpha",
+		`{"dry_run":true,"areas":["cache"],"older_than_hours":24}`)
+	require.Equal(t, 200, status, body)
+	view := decodeSweep(t, body)
+	require.True(t, view.Truncated)
+	require.Equal(t, 0, view.Removed)
+
+	status, body = sweepPost(t, server, "operatortoken", "alpha",
+		`{"dry_run":false,"areas":["cache"],"older_than_hours":24}`)
+	require.Equal(t, 200, status, body)
+	view = decodeSweep(t, body)
+	require.False(t, view.Async) // nothing planned — no background run
+	require.True(t, view.Truncated)
+	_, err := os.Stat(filepath.Join(root, "cache", "alpha", "old.bin"))
+	require.NoError(t, err)
+	// The empty run still leaves its summary.
+	require.Len(t, outbox.byType("storage.swept"), 2) // one per request, dry + real
+}
+
+// A real run with a plan answers before the deletions happen and still
+// finishes them: the background goroutine outlives the request, journals
+// every removal and reports the ACTUAL totals in storage.swept — not the
+// planned ones the HTTP answer carried.
+func TestStorageSweepAsyncRunCompletesAfterAnswer(t *testing.T) {
+	stale := time.Now().Add(-48 * time.Hour)
+	root := writeSweepFixture(t,
+		sweepFixtureFile{rel: "cache/alpha/old.bin", bytes: 300, modAt: stale},
+	)
+	store := newFakeStorageSweepStore()
+	outbox := &captureProfileOutbox{}
+	server := newStorageSweepTestServer(t, root, map[string][]string{"alpha": {}}, store, outbox)
+	defer server.Close()
+
+	status, body := sweepPost(t, server, "operatortoken", "alpha",
+		`{"dry_run":false,"areas":["cache"],"older_than_hours":24}`)
+	require.Equal(t, 200, status, body)
+	view := decodeSweep(t, body)
+	require.True(t, view.Async)
+	require.Equal(t, 1, view.Removed)
+
+	// The answer is already out; the file may or may not be gone yet — the
+	// contract is only that the background run finishes the job.
+	storageSweepAsyncWG.Wait()
+	_, err := os.Stat(filepath.Join(root, "cache", "alpha", "old.bin"))
+	require.True(t, os.IsNotExist(err))
+	swept := outbox.byType("storage.swept")
+	require.Len(t, swept, 1)
+	require.Equal(t, false, swept[0].Data["dry_run"])
+	require.Equal(t, 1, swept[0].Data["removed"])
+	require.Len(t, store.audits, 1)
 }
 
 func TestStoragePoliciesRoundTrip(t *testing.T) {

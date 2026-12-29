@@ -1705,6 +1705,11 @@ export interface StorageSweepResult {
   freed_bytes: number
   plan?: { path: string; bytes: number }[]
   dry_run: boolean
+  /** true = удаление продолжается в фоне; removed/freed_bytes — итоги плана,
+   *  фактические итоги придут событием storage.swept. */
+  async?: boolean
+  /** План неполный: обход дерева упёрся в бюджет — запустите очистку ещё раз. */
+  truncated?: boolean
 }
 
 /** Dry-run first, then the real sweep; operator rights are enforced

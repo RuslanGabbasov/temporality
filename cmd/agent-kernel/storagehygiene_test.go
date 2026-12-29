@@ -103,7 +103,9 @@ func TestStorageSweepArtifactsAppliesJournalsAndSparesFreshWork(t *testing.T) {
 	require.Equal(t, 200, status, body)
 	view := decodeSweep(t, body)
 	require.False(t, view.DryRun)
+	require.True(t, view.Async)
 	require.Equal(t, 4, view.Removed)
+	storageSweepAsyncWG.Wait()
 
 	// Regenerable output is gone …
 	for _, rel := range []string{"projects/alpha/wt-a/node_modules", "projects/alpha/wt-a/bin",
