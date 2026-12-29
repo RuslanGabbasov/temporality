@@ -25,6 +25,10 @@ import { AttentionPanel } from "../features/attention/AttentionPanel";
 import { useAttentionCount } from "../features/attention/store";
 import { SessionWorkspace } from "../features/workspace/SessionWorkspace";
 import { SettingsPanel } from "../features/settings/SettingsPanel";
+import { RunsPanel } from "../features/agent/RunsPanel";
+import { loadAgentRuns } from "../features/agent/api";
+import { parseNotificationLink, subscribeNotificationOpen } from "../features/notifications/navigation";
+import type { AgentRun } from "../api/types";
 import { EmptyWorkspace } from "../features/workspace/EmptyWorkspace";
 import { createWorkSession, deleteWorkSession, listWorkSessions } from "../features/session/api";
 import { suggestSessionTitle } from "../features/session/sessionsModel";
@@ -41,6 +45,9 @@ export function AppShell() {
   // меняется мгновенно, не влияя на агентские циклы (§4.3).
   const [activeSessionId, setActiveSessionId] = useState<string | undefined>();
   const [attentionOpen, setAttentionOpen] = useState(false);
+  // Работа агентов: все запуски пользователя и их трасса (§8.2 ТЗ).
+  const [runsOpen, setRunsOpen] = useState(false);
+  const [runs, setRuns] = useState<AgentRun[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -53,6 +60,26 @@ export function AppShell() {
   const connection = useConnectionStatus();
   const attentionCount = useAttentionCount();
   const home = useHomeDir();
+  const runningCount = useMemo(() => runs.filter((run) => run.status === "running").length, [runs]);
+
+  // Идущие запуски видны цифрой в рейке: человек должен знать, что агенты
+  // работают, не открывая для этого отдельный экран.
+  useEffect(() => {
+    let cancelled = false;
+    const read = (): void => {
+      void loadAgentRuns()
+        .then((list) => {
+          if (!cancelled) setRuns(list);
+        })
+        .catch(() => undefined);
+    };
+    read();
+    const timer = globalThis.setInterval(read, 20000);
+    return () => {
+      cancelled = true;
+      globalThis.clearInterval(timer);
+    };
+  }, []);
 
   const reloadSessions = useCallback(async (): Promise<WorkSession[]> => {
     try {
@@ -219,16 +246,36 @@ export function AppShell() {
       }
       if (event.key === "Escape") {
         if (settingsOpen) setSettingsOpen(false);
+        else if (runsOpen) setRunsOpen(false);
         else if (attentionOpen) setAttentionOpen(false);
       }
     };
     globalThis.document?.addEventListener("keydown", onKeyDown);
     return () => globalThis.document?.removeEventListener("keydown", onKeyDown);
-  }, [switchBy, createSession, attentionOpen, settingsOpen]);
+  }, [switchBy, createSession, attentionOpen, settingsOpen, runsOpen]);
 
   const activeSession = useMemo(
     () => sessions.find((session) => session.id === activeSessionId),
     [sessions, activeSessionId],
+  );
+
+  // Нажали на уведомление о работе агента — открываем то, о чём оно было.
+  // О локальной операции говорит «Работа агентов» с её трассой, о запросе
+  // решения — «Центр внимания» (§5.3 «вернуться к месту возникновения события»).
+  useEffect(
+    () =>
+      subscribeNotificationOpen((link) => {
+        const target = parseNotificationLink(link);
+        if (target === null) return;
+        if (target.requestId !== undefined) {
+          setRunsOpen(false);
+          setAttentionOpen(true);
+          return;
+        }
+        setAttentionOpen(false);
+        setRunsOpen(true);
+      }),
+    [],
   );
 
   return (
@@ -239,12 +286,18 @@ export function AppShell() {
         activeSessionId={activeSessionId}
         attentionCount={attentionCount}
         attentionOpen={attentionOpen}
+        runningCount={runningCount}
+        runsOpen={runsOpen}
         connection={connection.view}
         creating={creating}
         onOpenSession={openSession}
         onDeleteSession={askDelete}
         onCreateSession={(title) => void createSession(title)}
         onOpenAttention={() => setAttentionOpen(true)}
+        onOpenRuns={() => {
+          setAttentionOpen(false);
+          setRunsOpen(true);
+        }}
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <main className="workbench__main">
@@ -253,7 +306,9 @@ export function AppShell() {
             {error}
           </div>
         )}
-        {attentionOpen ? (
+        {runsOpen ? (
+          <RunsPanel onClose={() => setRunsOpen(false)} />
+        ) : attentionOpen ? (
           <AttentionPanel onClose={() => setAttentionOpen(false)} onOpenSession={openSession} />
         ) : activeSession !== undefined ? (
           <SessionWorkspace

@@ -23,6 +23,7 @@ import { buildChangePicture, totalFiles, type ChangeStream } from "./changesMode
 import type { CheckoutGitState, SessionGitActivity } from "../../api/types";
 import type { WaitingItem } from "../attention/aggregate";
 import { loadAgentRunDetail } from "../agent/api";
+import { RunTraceList } from "../agent/RunTrace";
 
 export interface SessionOverviewProps {
   /** Запросы, требующие решения человека, — уже отобранные для этой сессии. */
@@ -272,17 +273,14 @@ export function overviewFileCount(git: CheckoutGitState | undefined, activity: S
  * Итог работы агента и его трасса (§8.2 «переход от результата к работе»).
  *
  * Клик по результату обязан открывать содержимое, а не пустой диалог: здесь
- * видно, чем кончилась работа и что агент делал. Подробности не вываливаются
- * потоком — показываются последние значимые шаги, полная трасса раскрывается
- * отдельно.
+ * видно, чем кончилась работа и что агент делал. Трасса рисуется тем же
+ * готовым рендером, что и в «Работе агентов», — с человеческими названиями
+ * шагов, сворачиваемыми ходами и подробностями (§8.2 «не дублировать трассу
+ * в нескольких местах»).
  */
 function RunOutcome({ run, detail }: { run: AgentRun; detail: AgentRunDetail | null }) {
   const { t } = useLocale();
-  const [traceOpen, setTraceOpen] = useState(false);
   const trace = detail?.trace ?? [];
-  const steps = trace
-    .filter((entry) => entry.event.startsWith("tool.") || entry.event.startsWith("agent.message"))
-    .slice(-4);
 
   return (
     <div className="overview__outcome">
@@ -292,36 +290,13 @@ function RunOutcome({ run, detail }: { run: AgentRun; detail: AgentRunDetail | n
       {run.error !== undefined && run.error !== "" && (
         <p className="overview__sub overview__sub--error">{run.error}</p>
       )}
-      {steps.length === 0 ? (
+      {/* Подробная трасса — тот же готовый рендер, что и в «Работе агентов»
+          (§13.3 «трассировку переиспользовать», §8.2 «не дублировать трассу в
+          нескольких местах»). Раньше здесь был голый список типов событий. */}
+      {trace.length === 0 ? (
         <p className="muted">{t("overview.runNoSteps")}</p>
       ) : (
-        <ul className="overview__steps">
-          {steps.map((entry, index) => (
-            <li key={`${entry.occurred_at}-${index}`}>
-              <span className="overview__step-event">{entry.event}</span>
-              {entry.text !== undefined && entry.text !== "" && (
-                <span className="overview__step-text">{entry.text}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {trace.length > 0 && (
-        <button type="button" className="overview__more" onClick={() => setTraceOpen((value) => !value)}>
-          {traceOpen ? t("overview.hideTrace") : t("overview.showTrace", { count: trace.length })}
-        </button>
-      )}
-      {traceOpen && (
-        <ul className="overview__trace">
-          {trace.map((entry, index) => (
-            <li key={`${entry.occurred_at}-${index}`}>
-              <span className="overview__step-event">{entry.event}</span>
-              {entry.text !== undefined && entry.text !== "" && (
-                <span className="overview__step-text">{entry.text}</span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <RunTraceList trace={trace} truncated={detail?.trace_truncated} />
       )}
     </div>
   );

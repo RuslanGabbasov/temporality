@@ -25,6 +25,9 @@ export interface SessionRailProps {
   /** Сколько событий ждут человека — одна цифра на всю очередь (§5.3). */
   attentionCount: number;
   attentionOpen: boolean;
+  /** Сколько запусков агентов идёт прямо сейчас: работа, за которой следят. */
+  runningCount: number;
+  runsOpen: boolean;
   connection: ConnectionView;
   creating: boolean;
   onOpenSession: (sessionId: string) => void;
@@ -32,6 +35,8 @@ export interface SessionRailProps {
   /** Удалить сессию: спрашиваем подтверждение, действие необратимо. */
   onDeleteSession: (session: WorkSession) => void;
   onOpenAttention: () => void;
+  /** Работа агентов: все запуски пользователя и их трасса (§8.2 ТЗ). */
+  onOpenRuns: () => void;
   onOpenSettings: () => void;
 }
 
@@ -50,12 +55,15 @@ export function SessionRail({
   activeSessionId,
   attentionCount,
   attentionOpen,
+  runningCount,
+  runsOpen,
   connection,
   creating,
   onOpenSession,
   onCreateSession,
   onDeleteSession,
   onOpenAttention,
+  onOpenRuns,
   onOpenSettings,
 }: SessionRailProps) {
   const { t } = useLocale();
@@ -175,6 +183,18 @@ export function SessionRail({
           <span className={cx("rail__dot", attentionCount > 0 && "rail__dot--attention")} aria-hidden="true" />
           <span className="rail__action-title">{t("rail.attention")}</span>
           {attentionCount > 0 && <Badge tone="warning">{attentionCount}</Badge>}
+        </button>
+        {/* Работа агентов — все запуски пользователя с трассой. Без этой точки
+            входа трасса фонового рана была недоступна нигде в клиенте. */}
+        <button
+          type="button"
+          className={cx("rail__action", runsOpen && "rail__action--active", runningCount > 0 && "rail__action--attention")}
+          onClick={onOpenRuns}
+          aria-current={runsOpen ? "true" : undefined}
+        >
+          <span className={cx("rail__dot", runningCount > 0 && "rail__dot--live")} aria-hidden="true" />
+          <span className="rail__action-title">{t("rail.runs")}</span>
+          {runningCount > 0 && <Badge tone="accent">{runningCount}</Badge>}
         </button>
         <button type="button" className="rail__action" onClick={onOpenSettings}>
           <Icon name="settings" size={15} className="rail__action-icon" />

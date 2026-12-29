@@ -12,7 +12,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use protocol::ids::{new_id, NotificationId};
 use protocol::{Notification, NotificationClass, NotificationPriority, NotificationSettings};
-use tauri::{App, AppHandle};
+use tauri::{App, AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 /// Окно дедупликации: одинаковые события из разных каналов не дублируются.
@@ -338,14 +338,61 @@ pub fn awaiting_human_event(
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
+/// Событие приложения «открыть то, о чём было уведомление». Фронтенд слушает
+/// его и переходит к месту возникновения события (§5.3 «из любого элемента
+/// должно быть возможно вернуться к месту возникновения события»).
+pub const NOTIFICATION_OPEN_EVENT: &str = "desktop://notification-open";
+
+/// Ключ, под которым глубокая ссылка лежит в данных нативного уведомления.
+const DEEP_LINK_KEY: &str = "deep_link";
+
 /// Инициализация системы уведомлений: сохранение хэндла приложения для
-/// нативных уведомлений ОС.
+/// нативных уведомлений ОС и обработка нажатия на уведомление.
 pub fn init(app: &App) -> tauri::Result<()> {
     let _ = APP_HANDLE.set(app.handle().clone());
+    register_action_handler(app.handle());
     Ok(())
 }
 
+/// Нажатие на уведомление открывает то, о чём оно было.
+///
+/// Раньше уведомление только показывалось: deep link (`task://…`,
+/// `task://…#hreq-…`) формировался, но не передавался системе и некому было
+/// обработать нажатие. Клик по уведомлению ничего не открывал, и человек
+/// видел в центре уведомлений операции агента, к которым нельзя перейти.
+fn register_action_handler(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.notification().on_action(move |performed| {
+        // "tap" — нажатие на само уведомление; кнопки действий мы не заводим.
+        if performed.action_id() != "tap" {
+            return;
+        }
+        let link = performed
+            .notification()
+            .and_then(|notification| notification.extra().get(DEEP_LINK_KEY))
+            .and_then(|value| value.as_str())
+            .map(str::to_string);
+        let Some(link) = link else { return };
+        // Окно приложения выводится на передний план: человек нажал на
+        // уведомление, чтобы попасть в приложение, а не остаться в фоне.
+        focus_main_window(&handle);
+        let _ = handle.emit(NOTIFICATION_OPEN_EVENT, link);
+    });
+}
+
+/// Вывести главное окно приложения на передний план.
+fn focus_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 /// Нативное уведомление ОС через `tauri-plugin-notification`.
+///
+/// В данные уведомления кладётся глубокая ссылка (`action_route`) — по ней
+/// нажатие открывает нужную сессию, диалог или карточку решения.
 pub fn show_native(event: &Notification) {
     let Some(app) = APP_HANDLE.get() else {
         return;
@@ -353,6 +400,9 @@ pub fn show_native(event: &Notification) {
     let mut builder = app.notification().builder().title(event.title.clone());
     if let Some(body) = &event.body {
         builder = builder.body(body.clone());
+    }
+    if let Some(link) = &event.action_route {
+        builder = builder.extra(DEEP_LINK_KEY, link.clone());
     }
     let _ = builder.show();
 }

@@ -13,6 +13,7 @@
 import type {
   Agent,
   AgentRun,
+  AgentRunTraceEntry,
   AgentTask,
   AppSettings,
   CalendarEvent,
@@ -106,6 +107,49 @@ function expandMockHome(raw: string): string {
 function folderFor(dialogId: string): string {
   if (dialogId === "") return "сервере";
   return "/Users/dev/Projects/backend";
+}
+
+/** Итог фонового рана в dev-режиме — как agent.summary настоящего запуска. */
+const MOCK_RUN_ANSWER =
+  "Работу закончил: посмотрел auth/session.ts, исправил сравнение срока сессии и добавил тесты. " +
+  "Изменения лежат в рабочей копии, коммит не делал — решение за вами.";
+
+/**
+ * Трасса фонового рана в dev-режиме — по образцу настоящей трассы со стенда:
+ * старт запуска, ходы модели, вызовы инструментов с их выводом и итог.
+ */
+function mockRunTrace(title: string): AgentRunTraceEntry[] {
+  const at = (minute: number): string => new Date(Date.UTC(2026, 11, 29, 10, minute, 0)).toISOString();
+  return [
+    { occurred_at: at(0), event: "run.started", text: title },
+    { occurred_at: at(1), event: "model.completed", turn: 1, tokens: 18420 },
+    {
+      occurred_at: at(2),
+      event: "tool.completed",
+      text: "shell",
+      detail: "exit_code=0\n M auth/session.ts\n M src/sync.rs\n?? auth/session.test.ts",
+      duration_ms: 420,
+      turn: 1,
+    },
+    {
+      occurred_at: at(3),
+      event: "tool.completed",
+      text: "read_file",
+      detail: "auth/session.ts — 128 строк",
+      duration_ms: 60,
+      turn: 1,
+    },
+    { occurred_at: at(4), event: "model.completed", turn: 2, tokens: 21377 },
+    {
+      occurred_at: at(5),
+      event: "tool.completed",
+      text: "local_shell",
+      detail: "exit_code=0\n running 3 tests\n test result: ok. 3 passed; 0 failed",
+      duration_ms: 3100,
+      turn: 2,
+    },
+    { occurred_at: at(6), event: "agent.summary", detail: MOCK_RUN_ANSWER, markdown: true, turn: 2 },
+  ];
 }
 
 /**
@@ -1176,7 +1220,13 @@ export class MockDesktopClient implements DesktopClient {
       case "get_agent_run": {
         const runId = String(args.run_id ?? args.runId ?? "");
         const run = this.agentRuns.find((candidate) => candidate.run_id === runId);
-        return (run ? { ...run, trace: [] } : null) as T;
+        // Трасса — как у настоящего фонового рана со стенда: старт, ходы
+        // модели, вызовы инструментов с выводом и итог. Пустая трасса в
+        // фикстуре означала, что просмотр трассы в dev-режиме проверить
+        // нельзя — а именно на неё и жаловались.
+        return (run
+          ? { ...run, answer: MOCK_RUN_ANSWER, trace: mockRunTrace(run.title) }
+          : null) as T;
       }
       case "get_agent_run_activity":
         return null as T;

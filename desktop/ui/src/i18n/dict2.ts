@@ -7,6 +7,7 @@
 export const ru2 = {
   // Рейка рабочих сессий
   "rail.label": "Рабочие сессии",
+  "rail.runs": "Работа агентов",
   "rail.searchPlaceholder": "Поиск по сессиям…",
   "rail.searchLabel": "Поиск по рабочим сессиям",
   "rail.newSession": "Новая сессия",
@@ -67,6 +68,22 @@ export const ru2 = {
   "overview.localUnavailableHint": "Изменения на этой машине не видны, пока нет связи.",
   "overview.serverKeepsWorking": "Агент продолжает работу на сервере — недоступность ноутбука его не останавливает.",
   "overview.openTerminals": "Терминалы",
+
+  // Работа агентов: все запуски пользователя и их трасса (§8.2 ТЗ worksessions.md)
+  "runs.title": "Работа агентов",
+  "runs.subtitle": "Запуски всех ваших агентов и их трасса.",
+  "runs.runningNow": "сейчас работают: {count}",
+  "runs.filterLabel": "Показать запуски",
+  "runs.filter.all": "Все",
+  "runs.filter.running": "В работе",
+  "runs.filter.completed": "Завершены",
+  "runs.filter.failed": "С ошибкой",
+  "runs.loading": "Читаем запуски…",
+  "runs.emptyTitle": "Запусков нет",
+  "runs.emptyHint": "Здесь появится работа ваших агентов: что они делают и чем это кончилось.",
+  "runs.traceLoading": "Читаем трассу…",
+  "runs.traceUnavailable": "Трасса этого запуска недоступна.",
+  "runs.traceEmpty": "В трассе этого запуска пока нет записей.",
 
   // Диалог с агентом
   "chat.label": "Диалог с агентом",
@@ -318,6 +335,7 @@ export const ru2 = {
 
 export const en2 = {
   "rail.label": "Work sessions",
+  "rail.runs": "Agent work",
   "rail.searchPlaceholder": "Search sessions…",
   "rail.searchLabel": "Search work sessions",
   "rail.newSession": "New session",
@@ -376,6 +394,21 @@ export const en2 = {
   "overview.localUnavailableHint": "Changes on this machine are not visible until it reconnects.",
   "overview.serverKeepsWorking": "The agent keeps working on the server — your laptop going offline does not stop it.",
   "overview.openTerminals": "Terminals",
+
+  "runs.title": "Agent work",
+  "runs.subtitle": "All your agent runs and their trace.",
+  "runs.runningNow": "running now: {count}",
+  "runs.filterLabel": "Show runs",
+  "runs.filter.all": "All",
+  "runs.filter.running": "Running",
+  "runs.filter.completed": "Completed",
+  "runs.filter.failed": "Failed",
+  "runs.loading": "Reading runs…",
+  "runs.emptyTitle": "No runs yet",
+  "runs.emptyHint": "Your agents' work appears here: what they are doing and how it ended.",
+  "runs.traceLoading": "Reading the trace…",
+  "runs.traceUnavailable": "The trace of this run is unavailable.",
+  "runs.traceEmpty": "This run has no trace entries yet.",
 
   "chat.label": "Dialog with the agent",
   "chat.loading": "Loading dialog…",

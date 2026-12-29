@@ -1,0 +1,395 @@
+/* --- Работа агентов: все запуски пользователя и их трасса (§8.2 ТЗ) ------ */
+
+.runs {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+}
+
+.runs__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.runs__head h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.runs__head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.runs__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.runs__filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.runs__filter--active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.runs__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.runs__row {
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.runs__row--open {
+  border-color: var(--color-accent);
+}
+
+.runs__row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.runs__row-main:hover {
+  background: var(--color-surface-2);
+}
+
+.runs__row-icon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+}
+
+.runs__row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.runs__row-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runs__row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.runs__row-chevron {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+}
+
+.runs__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 10px;
+}
+
+.runs__answer {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.runs__error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--color-danger);
+}
+
+/* --- Трасса запуска (RunTraceList) --------------------------------------- */
+
+/* Стили переехали сюда из удалённого agents.css: рендер трассы остался, а
+   оформление вместе с файлом пропало, и трасса выглядела голым текстом. */
+
+.runs-trace {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.runs-trace__row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+
+.runs-trace__row--expandable:hover {
+  background: var(--color-surface-2);
+}
+
+.runs-trace__row--focused {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  background: var(--color-accent-soft);
+}
+
+.runs-trace__row--error .runs-trace__event {
+  color: var(--color-danger);
+}
+
+.runs-trace__row--muted .runs-trace__event {
+  color: var(--color-text-muted);
+}
+
+.runs-trace__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1);
+}
+
+.runs-trace__group-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.runs-trace__group-head:hover {
+  background: var(--color-surface-2);
+}
+
+.runs-trace__group-tools,
+.runs-trace__group-tokens {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.runs-trace__group-preview {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.runs-trace__group-time {
+  flex: none;
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.runs-trace__group-dot {
+  /* Точка не сжимается: без запрета она превращалась бы в овал. */
+  flex: 0 0 auto;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+}
+
+.runs-trace__group-dot--running {
+  background: var(--color-accent);
+}
+
+.runs-trace__group-dot--done {
+  background: var(--color-success);
+}
+
+.runs-trace__group-dot--error {
+  background: var(--color-danger);
+}
+
+.runs-trace__group-body {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.runs-trace__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.runs-trace__head:disabled {
+  cursor: default;
+}
+
+.runs-trace__head:focus-visible {
+  outline: 1px solid var(--color-focus);
+  outline-offset: -1px;
+}
+
+.runs-trace__time {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.runs-trace__event {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.runs-trace__row:not(.runs-trace__row--tool) .runs-trace__event {
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.runs-trace__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+
+.runs-trace__badge {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.runs-trace__badge + .runs-trace__badge {
+  margin-left: 0;
+}
+
+.runs-trace__badge--error {
+  color: var(--color-danger);
+}
+
+.runs-trace__badge--live {
+  color: var(--color-accent);
+}
+
+.runs-trace__chevron {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.runs-trace__body {
+  margin: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) calc(var(--space-2) + 14px);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+
+.runs-trace__body--raw {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+}
+
+.runs-trace__note {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  padding: var(--space-1) var(--space-2);
+}

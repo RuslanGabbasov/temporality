@@ -46,10 +46,12 @@ export function formatTraceMs(ms: number, t: Translate): string {
 // словаря событий (eventCatalog, тот же язык, что в веб-трейсе); последний
 // фолбэк — сырой тип.
 export function traceRowTitle(entry: AgentRunTraceEntry, t: Translate, locale: string): string {
-  if (entry.event === "tool.running" || entry.event === "tool.completed" || entry.event === "tool.failed" || entry.event === "tool.blocked") {
-    // Имя инструмента — обычный текст: иконка рисуется рядом в разметке, а не
-    // подмешивается в строку, которую потом читает и поиск, и озвучка.
-    return `${entry.text ?? ""}`.trim();
+  // Любое событие инструмента называется именем инструмента: в трассе
+  // фонового рана человек ищет глазами именно его (shell, read_file), а не
+  // тип события. `tool.started` здесь раньше не значился, и строка показывала
+  // голое «tool.started» вместо имени команды.
+  if (entry.event.startsWith("tool.")) {
+    return `${entry.text ?? ""}`.trim() || entry.event;
   }
   if (entry.event === "model.reasoning") return t("agents.thinking");
   if (entry.event === "model.completed") return t("agents.runs.traceResponse");
