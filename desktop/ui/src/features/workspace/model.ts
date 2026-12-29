@@ -16,7 +16,7 @@
  * на сервере (§4.3).
  */
 
-import type { WorkSession } from "../../api/types";
+import type { AgentTask, DialogMessage, WorkSession } from "../../api/types";
 import { linksOfKind } from "../session/sessionsModel";
 
 /** Вкладки рабочего пространства (§8 ТЗ: диалог, изменения, терминалы). */
@@ -174,6 +174,48 @@ export function sessionRunIds(session: WorkSession): string[] {
 /** Work items сессии (§4.1). */
 export function sessionTaskIds(session: WorkSession): string[] {
   return linksOfKind(session, "task").map((link) => link.ref_id);
+}
+
+/** Имя диалога по первому сообщению: без служебных упоминаний и без лишней длины. */
+export function dialogTitle(text: string, fallback: string): string {
+  const cleaned = text
+    .replace(/@folder:[^\s]+/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned === "") return fallback;
+  const line = cleaned.split("\n")[0] ?? cleaned;
+  return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line;
+}
+
+/**
+ * Диалог сессии, известный по собственной переписке (§4.1 ТЗ worksessions).
+ *
+ * Список диалогов сессии — это её собственные связи, а не пересечение с общим
+ * списком агентских задач. Общий список описывает не все диалоги: диалог,
+ * породивший запуск, ядро из него убирало, и сессия оставалась вовсе без
+ * диалогов — «диалог всегда пуст». Поэтому диалог, которого в общем списке
+ * нет, восстанавливается по его же переписке.
+ *
+ * Связь без единого сообщения диалога не даёт: это след неотправленного
+ * сообщения, а не разговор, и показывать его пустым диалогом нечестно.
+ */
+export function dialogTaskFromHistory(
+  dialogId: string,
+  history: DialogMessage[],
+  fallbackTitle: string,
+): AgentTask | undefined {
+  if (history.length === 0) return undefined;
+  const first = history.find((message) => message.role === "user") ?? history[0];
+  const last = history[history.length - 1];
+  return {
+    id: dialogId,
+    agent_id: "",
+    title: dialogTitle(first.content, fallbackTitle),
+    status: "idle",
+    artifact_ids: [],
+    created_at: first.created_at,
+    updated_at: last.created_at,
+  } as AgentTask;
 }
 
 /**

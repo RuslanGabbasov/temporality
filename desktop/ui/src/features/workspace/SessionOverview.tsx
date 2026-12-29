@@ -14,19 +14,20 @@
  * экрана. Техническая последовательность открывается по запросу, из трассы.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { AgentRun, ExecutionNode } from "../../api/types";
+import type { AgentRun, AgentRunDetail, ExecutionNode } from "../../api/types";
 import { Badge, Button, Icon, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { buildChangePicture, totalFiles, type ChangeStream } from "./changesModel";
 import type { CheckoutGitState, SessionGitActivity } from "../../api/types";
 import type { WaitingItem } from "../attention/aggregate";
+import { loadAgentRunDetail } from "../agent/api";
 
 export interface SessionOverviewProps {
   /** Запросы, требующие решения человека, — уже отобранные для этой сессии. */
   waiting: WaitingItem[];
-  /** Запуски агентов сессии. */
+  /** Запуски агентов этой сессии — уже отобранные, не все запуски пользователя. */
   runs: AgentRun[];
   /** Общая картина изменений этой сессии. */
   streams: ChangeStream[];
@@ -36,8 +37,10 @@ export interface SessionOverviewProps {
   nodes: ExecutionNode[];
   /** Перейти к изменениям. */
   onOpenChanges: () => void;
-  /** Открыть диалог с агентом, который ждёт ответа. */
-  onOpenDialog: (agentId?: string) => void;
+  /** Открыть диалог сессии по его id. */
+  onOpenDialog: (dialogId?: string) => void;
+  /** Диалог, которому принадлежит запуск (по связи «сообщение → запуск»). */
+  dialogForRun?: (runId: string) => string | undefined;
   /** Ответить на запрос прямо здесь (§10). */
   onAnswer: (item: WaitingItem) => void;
   /** Открыть терминалы и состояние сред. */
@@ -52,11 +55,17 @@ export function SessionOverview({
   nodes,
   onOpenChanges,
   onOpenDialog,
+  dialogForRun,
   onAnswer,
   onOpenTerminals,
 }: SessionOverviewProps) {
   const { t } = useLocale();
   const [showAllResults, setShowAllResults] = useState(false);
+  // Раскрытый результат: его итог и трасса. Клик по результату обязан
+  // открывать содержимое, а не пустой диалог (§8.2 «переход от результата к
+  // работе агента»).
+  const [openRun, setOpenRun] = useState<string | undefined>();
+  const [runDetail, setRunDetail] = useState<AgentRunDetail | null>(null);
 
   const needsAnswer = useMemo(() => waiting.filter((item) => !item.resolved), [waiting]);
   const readyToReview = useMemo(() => runs.filter((run) => run.status === "completed"), [runs]);
@@ -69,10 +78,37 @@ export function SessionOverview({
   const localNode = nodes[0];
   const localAvailable = localNode?.connection_state === "connected";
 
+  /**
+   * Открыть результат: диалог, которому принадлежит запуск, а если диалога
+   * нет — сам результат с трассой. Пустого экрана не бывает ни в одном из
+   * случаев.
+   */
   const openAgent = useCallback(
-    (run: AgentRun) => onOpenDialog(run.agent_id),
-    [onOpenDialog],
+    (run: AgentRun) => {
+      const dialogId = dialogForRun?.(run.run_id) ?? (run.task_id !== undefined ? dialogForRun?.(run.task_id) : undefined);
+      if (dialogId !== undefined && dialogId !== "") {
+        onOpenDialog(dialogId);
+        return;
+      }
+      setOpenRun((current) => (current === run.run_id ? undefined : run.run_id));
+    },
+    [dialogForRun, onOpenDialog],
   );
+
+  // Трасса раскрытого результата читается по требованию (§8.2).
+  useEffect(() => {
+    if (openRun === undefined) {
+      setRunDetail(null);
+      return;
+    }
+    let cancelled = false;
+    void loadAgentRunDetail(openRun).then((loaded) => {
+      if (!cancelled) setRunDetail(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [openRun]);
 
   return (
     <div className="overview">
@@ -156,9 +192,10 @@ export function SessionOverview({
                   {run.error !== undefined && run.error !== "" && (
                     <div className="overview__sub overview__sub--error">{run.error}</div>
                   )}
+                  {openRun === run.run_id && <RunOutcome run={run} detail={runDetail} />}
                 </div>
                 <Button variant="secondary" size="sm" onClick={() => openAgent(run)}>
-                  {t("overview.showDiff")}
+                  {openRun === run.run_id ? t("overview.collapseRun") : t("overview.showDiff")}
                 </Button>
               </article>
             ))}
@@ -172,9 +209,10 @@ export function SessionOverview({
                     {run.title === "" ? t("overview.agentWork") : run.title}
                     <Badge tone="neutral">{t("overview.working")}</Badge>
                   </div>
+                  {openRun === run.run_id && <RunOutcome run={run} detail={runDetail} />}
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => openAgent(run)}>
-                  {t("overview.openDialog")}
+                  {openRun === run.run_id ? t("overview.collapseRun") : t("overview.openDialog")}
                 </Button>
               </article>
             ))}
@@ -228,4 +266,63 @@ export function SessionOverview({
 /** Сколько всего файлов в картине — используется и здесь, и в «Изменениях». */
 export function overviewFileCount(git: CheckoutGitState | undefined, activity: SessionGitActivity | undefined): number {
   return totalFiles(buildChangePicture({ git, activity }));
+}
+
+/**
+ * Итог работы агента и его трасса (§8.2 «переход от результата к работе»).
+ *
+ * Клик по результату обязан открывать содержимое, а не пустой диалог: здесь
+ * видно, чем кончилась работа и что агент делал. Подробности не вываливаются
+ * потоком — показываются последние значимые шаги, полная трасса раскрывается
+ * отдельно.
+ */
+function RunOutcome({ run, detail }: { run: AgentRun; detail: AgentRunDetail | null }) {
+  const { t } = useLocale();
+  const [traceOpen, setTraceOpen] = useState(false);
+  const trace = detail?.trace ?? [];
+  const steps = trace
+    .filter((entry) => entry.event.startsWith("tool.") || entry.event.startsWith("agent.message"))
+    .slice(-4);
+
+  return (
+    <div className="overview__outcome">
+      {detail?.answer !== undefined && detail.answer !== "" && (
+        <p className="overview__summary">{detail.answer}</p>
+      )}
+      {run.error !== undefined && run.error !== "" && (
+        <p className="overview__sub overview__sub--error">{run.error}</p>
+      )}
+      {steps.length === 0 ? (
+        <p className="muted">{t("overview.runNoSteps")}</p>
+      ) : (
+        <ul className="overview__steps">
+          {steps.map((entry, index) => (
+            <li key={`${entry.occurred_at}-${index}`}>
+              <span className="overview__step-event">{entry.event}</span>
+              {entry.text !== undefined && entry.text !== "" && (
+                <span className="overview__step-text">{entry.text}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {trace.length > 0 && (
+        <button type="button" className="overview__more" onClick={() => setTraceOpen((value) => !value)}>
+          {traceOpen ? t("overview.hideTrace") : t("overview.showTrace", { count: trace.length })}
+        </button>
+      )}
+      {traceOpen && (
+        <ul className="overview__trace">
+          {trace.map((entry, index) => (
+            <li key={`${entry.occurred_at}-${index}`}>
+              <span className="overview__step-event">{entry.event}</span>
+              {entry.text !== undefined && entry.text !== "" && (
+                <span className="overview__step-text">{entry.text}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }

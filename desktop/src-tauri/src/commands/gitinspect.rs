@@ -484,6 +484,10 @@ pub struct CheckoutDiff {
 }
 
 /// Читает diff рабочей копии. Ничего не меняет: только `git diff`.
+///
+/// Неотслеживаемый файл `git diff` не показывает вовсе — для него diff
+/// синтезируется как добавление файла, иначе клик по новому файлу в списке
+/// изменений открывал пустоту.
 pub fn checkout_diff_at(path: &Path, staged: bool, file: Option<String>) -> CheckoutDiff {
     let path_text = path.to_string_lossy().to_string();
     if git_dir(path).is_none() {
@@ -519,10 +523,78 @@ pub fn checkout_diff_at(path: &Path, staged: bool, file: Option<String>) -> Chec
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     match run_git(path, &arg_refs) {
         Ok(output) => {
+            // Новый файл ещё не в индексе: `git diff` о нём молчит, поэтому
+            // показываем его как добавление — иначе в списке изменений он
+            // есть, а по клику пусто.
+            let output = if output.trim().is_empty() && !staged {
+                match file.as_ref() {
+                    Some(name) if is_untracked(path, name) => added_file_diff(path, name),
+                    _ => output,
+                }
+            } else {
+                output
+            };
             let (diff, truncated) = truncate_diff(&output);
             CheckoutDiff { path: path_text, staged, file, diff, truncated, files, error: None }
         }
         Err(error) => CheckoutDiff { path: path_text, staged, file, files, error: Some(error), ..Default::default() },
+    }
+}
+
+/// Файл не отслеживается git: `git ls-files --error-unmatch` о нём не знает.
+fn is_untracked(path: &Path, file: &str) -> bool {
+    run_git(path, &["ls-files", "--error-unmatch", "--", file]).is_err()
+}
+
+/// Diff добавленного файла: `git diff --no-index` против пустого файла.
+///
+/// Код возврата 1 здесь означает «файлы различаются», а не ошибку, поэтому
+/// вывод принимается при любом статусе, пока он есть. Путь в заголовке
+/// приводится к пути внутри репозитория, чтобы заголовок был таким же, как
+/// у обычного diff.
+fn added_file_diff(path: &Path, file: &str) -> String {
+    let absolute = path.join(file);
+    if !absolute.is_file() {
+        return String::new();
+    }
+    let output = git_command(path)
+        .args(["diff", "--no-color", "--no-index", "--", null_device(), &absolute.to_string_lossy()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+    let Ok(output) = output else {
+        return String::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    if text.trim().is_empty() {
+        return String::new();
+    }
+    // Заголовок `diff --git a/… b/…` несёт временные и абсолютные пути —
+    // заменяем их на путь внутри репозитория.
+    let normalized = file.replace('\\', "/");
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let rewritten = if line.starts_with("diff --git ") {
+            format!("diff --git a/{normalized} b/{normalized}")
+        } else if line.starts_with("--- ") {
+            "--- /dev/null".to_string()
+        } else if line.starts_with("+++ ") {
+            format!("+++ b/{normalized}")
+        } else {
+            line.to_string()
+        };
+        out.push_str(&rewritten);
+        out.push('\n');
+    }
+    out
+}
+
+/// Пустое устройство для `git diff --no-index`: `/dev/null` на unix.
+fn null_device() -> &'static str {
+    if cfg!(windows) {
+        "NUL"
+    } else {
+        "/dev/null"
     }
 }
 
@@ -905,6 +977,48 @@ R  old name.rs -> new name.rs
         let diff = checkout_diff_at(&dir, false, Some("документация.md".to_string()));
         let text = format!("{diff:?}");
         assert!(!text.contains("\\320"), "в diff тоже не должно быть восьмеричных экранов: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Клик по новому файлу в списке изменений открывает его diff.
+    ///
+    /// «Клик на изменённый элемент ничего не открывает» — новый файл в списке
+    /// есть, а `git diff` о нём молчит: он ещё не в индексе. Пустой diff и был
+    /// причиной пустого диалога.
+    #[test]
+    fn shows_added_file_diff_for_untracked_file() {
+        let dir = real_repo("untracked");
+        std::fs::write(dir.join("Персональный организатор работы.md"), "# План\nпервая строка\n").expect("file");
+
+        let diff = checkout_diff_at(&dir, false, Some("Персональный организатор работы.md".to_string()));
+        assert_eq!(diff.error, None, "ошибки быть не должно: {:?}", diff.error);
+        assert!(
+            diff.diff.contains("+первая строка"),
+            "новый файл должен показываться как добавленный: {:?}",
+            diff.diff,
+        );
+        assert!(
+            diff.diff.contains("+++ b/Персональный организатор работы.md"),
+            "заголовок diff должен нести путь в репозитории: {:?}",
+            diff.diff,
+        );
+        assert!(
+            !diff.diff.contains("/dev/null\n+++ /"),
+            "в заголовке не должно остаться абсолютных путей: {:?}",
+            diff.diff,
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Отслеживаемый изменённый файл показывается обычным diff, без подмены.
+    #[test]
+    fn keeps_regular_diff_for_tracked_file() {
+        let dir = real_repo("tracked");
+        std::fs::write(dir.join("note.txt"), "первая строка\nвторая строка\n").expect("file");
+
+        let diff = checkout_diff_at(&dir, false, Some("note.txt".to_string()));
+        assert!(diff.diff.contains("+вторая строка"), "обычный diff должен остаться: {:?}", diff.diff);
+        assert!(!diff.diff.contains("--- /dev/null"), "отслеживаемый файл не добавлен: {:?}", diff.diff);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

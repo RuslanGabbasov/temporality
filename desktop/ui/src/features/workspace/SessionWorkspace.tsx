@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentRun,
   AgentTask,
+  DialogMessage,
   Project,
   RepositoryCheckout,
   WorkSession,
@@ -24,7 +25,7 @@ import type {
 import { Badge, Icon, cx } from "../../design";
 import { updateWorkSession } from "../session/api";
 import { useLocale } from "../../i18n";
-import { loadAgentRuns, loadAgentTasks, loadAgents } from "../agent/api";
+import { loadAgentRuns, loadAgentTasks, loadAgents, loadDialog } from "../agent/api";
 import type { Agent } from "../../api/types";
 import { AgentChat } from "./AgentChat";
 import { ChangesView } from "./ChangesView";
@@ -33,12 +34,15 @@ import { EnvironmentMenu } from "./EnvironmentMenu";
 import {
   attachCheckout,
   detachCheckout,
+  dialogTaskFromHistory,
+  dialogTitle,
   loadEnvironment,
   loadWorkspaceState,
   markVisited,
   saveWorkspaceState,
   sessionDialogIds,
   sessionRepositoryIds,
+  sessionRunIds,
   type WorkspaceTab,
 } from "./model";
 import { addWorkSessionLink } from "../session/api";
@@ -89,6 +93,10 @@ export function SessionWorkspace({
   // списка не должна их стирать — иначе человек напишет агенту и его диалог
   // исчезнет у него на глазах.
   const [draftDialogs, setDraftDialogs] = useState<AgentTask[]>([]);
+  // Запуски, принадлежащие этой сессии, и диалог каждого из них: так обзор
+  // показывает свою работу, а не все запуски пользователя подряд.
+  const [linkedRunIds, setLinkedRunIds] = useState<Set<string>>(new Set());
+  const [runDialogs, setRunDialogs] = useState<Record<string, string>>({});
   // Имя работы правится там же, где показано: опечатка в названии — не повод
   // заводить новую сессию (§5.1 ТЗ).
   const [renaming, setRenaming] = useState(false);
@@ -125,14 +133,48 @@ export function SessionWorkspace({
       // Диалоги сессии с сервера плюс созданные только что: черновик живёт до
       // первого сообщения и подтверждается сервером позже.
       const fromServer = loadedTasks.filter((task) => dialogIds.has(task.id));
+      // Переписка диалогов сессии нужна дважды: чтобы восстановить диалог,
+      // которого нет в общем списке, и чтобы знать, какие запуски породили её
+      // сообщения (связь «сообщение → запуск», §5).
+      const histories = await Promise.all(
+        [...dialogIds].map((id) =>
+          loadDialog(id)
+            .then((history) => [id, history] as const)
+            .catch(() => [id, [] as DialogMessage[]] as const),
+        ),
+      );
+      // Диалоги сессии, которых нет в общем списке агентских задач, живут в
+      // своих связях и своей переписке: без этого сессия оставалась без
+      // диалогов вовсе — «диалог всегда пуст».
+      const listed = new Set(fromServer.map((task) => task.id));
+      const recovered = histories
+        .filter(([id]) => !listed.has(id))
+        .map(([id, history]) => dialogTaskFromHistory(id, history, t("chat.newDialog")))
+        .filter((task): task is AgentTask => task !== undefined);
+      const described = [...fromServer, ...recovered];
       setDialogs((prev) => {
         const created = draftRef.current.filter(
-          (draft) => !fromServer.some((task) => task.id === draft.id),
+          (draft) => !described.some((task) => task.id === draft.id),
         );
-        return [...created, ...fromServer, ...prev.filter((task) => !dialogIds.has(task.id) && !created.some((d) => d.id === task.id) && draftRef.current.some((d) => d.id === task.id))];
+        return [...created, ...described, ...prev.filter((task) => !dialogIds.has(task.id) && !created.some((d) => d.id === task.id) && draftRef.current.some((d) => d.id === task.id))];
       });
       setAgents(loadedAgents);
       setRuns(loadedRuns);
+      // Запуски этой сессии: связанные с ней явно либо порождённые
+      // сообщениями её диалогов. Чужие результаты в обзор не попадают (§6 ТЗ:
+      // «интерфейс не показывает случайное смешение… результатов двух сессий»).
+      const linked = new Set<string>(sessionRunIds(session));
+      const owner: Record<string, string> = {};
+      for (const [id, history] of histories) {
+        for (const message of history) {
+          for (const taskId of message.linked_task_ids ?? []) {
+            linked.add(taskId);
+            owner[taskId] = id;
+          }
+        }
+      }
+      setLinkedRunIds(linked);
+      setRunDialogs(owner);
       // Копии этой сессии: привязанные к её репозиториям либо выбранные
       // человеком на этой машине. Чужие копии сессии не показываются (§6 ТЗ:
       // «интерфейс не показывает случайное смешение файлов, веток, диалогов и
@@ -150,7 +192,7 @@ export function SessionWorkspace({
     } finally {
       setLoading(false);
     }
-  }, [session]);
+  }, [session, t]);
 
   useEffect(() => {
     void reload();
@@ -288,14 +330,41 @@ export function SessionWorkspace({
     };
   }, [paths, session.id, session.updated_at]);
 
+  // Запуски именно этой сессии: показать все запуски пользователя подряд —
+  // это и есть «в результаты агентов попали вообще все результаты».
+  //
+  // Признаков принадлежности два: явная связь с сессией либо диалог сессии,
+  // которому запуск принадлежит — по связи «сообщение → запуск» из переписки
+  // и по task_id самого запуска.
+  const sessionRuns = useMemo(() => {
+    const dialogIds = new Set(dialogs.map((dialog) => dialog.id));
+    return runs.filter(
+      (run) =>
+        linkedRunIds.has(run.run_id) ||
+        (run.task_id !== undefined && (linkedRunIds.has(run.task_id) || dialogIds.has(run.task_id))),
+    );
+  }, [runs, linkedRunIds, dialogs]);
+
+  // Диалог каждого запуска: к нему и ведёт клик по результату (§8.2).
+  const runOwner = useMemo(() => {
+    const out: Record<string, string> = { ...runDialogs };
+    const dialogIds = new Set(dialogs.map((dialog) => dialog.id));
+    for (const run of runs) {
+      if (run.task_id !== undefined && dialogIds.has(run.task_id) && out[run.run_id] === undefined) {
+        out[run.run_id] = run.task_id;
+      }
+    }
+    return out;
+  }, [runDialogs, runs, dialogs]);
+
   const agentNames = useMemo(() => {
     const out: Record<string, string> = {};
-    for (const run of runs) {
+    for (const run of sessionRuns) {
       const name = run.title === "" ? (run.agent_id ?? "") : run.title;
       if (name !== "") out[run.run_id] = name;
     }
     return out;
-  }, [runs]);
+  }, [sessionRuns]);
 
   const overviewPicture = useMemo(() => {
     const git = folder === undefined ? undefined : gitStates[folder];
@@ -304,7 +373,10 @@ export function SessionWorkspace({
 
   // Запросы, требующие решения человека, относятся к этой сессии, если связаны
   // с её запусками или её задачами.
-  const sessionRunIds = useMemo(() => new Set(runs.map((run) => run.run_id)), [runs]);
+  const sessionRunIdSet = useMemo(
+    () => new Set([...sessionRunIds(session), ...linkedRunIds]),
+    [session, linkedRunIds],
+  );
   const sessionTaskIds = useMemo(() => new Set(dialogs.map((dialog) => dialog.id)), [dialogs]);
   const { items: waitingItems } = useWaitingState();
   const waiting = useMemo(
@@ -313,13 +385,13 @@ export function SessionWorkspace({
         if (item.resolved) return false;
         const requestId = item.link?.request_id ?? "";
         const taskId = item.link?.task_id ?? "";
-        if (requestId !== "" && [...sessionRunIds].some((id) => requestId.includes(id))) return true;
+        if (requestId !== "" && [...sessionRunIdSet].some((id) => requestId.includes(id))) return true;
         if (taskId !== "" && sessionTaskIds.has(taskId)) return true;
         // Запрос без привязки к сессии показывать в её обзоре нельзя: это
         // смешение контекстов (§6 ТЗ next-ux-refactoring2).
         return false;
       }),
-    [waitingItems, sessionRunIds, sessionTaskIds],
+    [waitingItems, sessionRunIdSet, sessionTaskIds],
   );
   // Фрагмент кода, который человек открыл из чата: по нему вкладка «Изменения»
   // открывает нужный файл на нужной строке, а не показывает всё подряд.
@@ -388,7 +460,9 @@ export function SessionWorkspace({
                 title={t("ws.renameHint")}
                 onClick={startRename}
               >
-                <h1>{title.title}</h1>
+                {/* Длинное название обрезается до одной строки — полное имя
+                    остаётся в подсказке, чтобы его можно было прочитать. */}
+                <h1 title={shown.title}>{title.title}</h1>
               </button>
             )}
             <p className="ws__subject">
@@ -475,18 +549,16 @@ export function SessionWorkspace({
              состояние рабочих сред — в этом порядке (§13.2). */
           <SessionOverview
             waiting={waiting}
-            runs={runs}
+            runs={sessionRuns}
             streams={overviewPicture.streams}
             fileCount={totalFiles(overviewPicture)}
             nodes={nodes}
             onOpenChanges={() => patch({ tab: "changes" })}
-            onOpenDialog={(agentId) => {
-              if (agentId !== undefined) {
-                const dialog = dialogs.find((item) => item.agent_id === agentId);
-                if (dialog !== undefined) patch({ dialogId: dialog.id });
-              }
+            onOpenDialog={(dialogId) => {
+              if (dialogId !== undefined) patch({ dialogId });
               patch({ tab: "dialog" });
             }}
+            dialogForRun={(runId) => runOwner[runId]}
             onAnswer={(item) => {
               // Ответ прямо из обзора (§10): если запрос открывается без полной
               // рабочей области — открываем его, иначе ведём в диалог агента.
@@ -510,7 +582,7 @@ export function SessionWorkspace({
               session={session}
               dialogs={dialogs}
               agents={agents}
-              runs={runs}
+              runs={sessionRuns}
               folders={folders}
               activeDialogId={activeDialog?.id}
               loading={loading}
@@ -552,13 +624,4 @@ function repositoryLabel(count: number): string {
   return `${count} репозиториев`;
 }
 
-/** Имя диалога по первому сообщению: без упоминаний и без лишней длины. */
-function dialogTitle(text: string, fallback: string): string {
-  const cleaned = text
-    .replace(/@folder:[^\s]+/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (cleaned === "") return fallback;
-  const line = cleaned.split("\n")[0] ?? cleaned;
-  return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line;
-}
+/** Имя диалога по первому сообщению живёт в модели (./model) — здесь оно тоже нужно. */

@@ -612,6 +612,45 @@ func TestDesktopDialogMessagesCarryLinkedRuns(t *testing.T) {
 	require.Empty(t, payload.Messages[1].LinkedTaskIDs)
 }
 
+// Диалог, породивший запуск, остаётся диалогом: на его id ссылаются связи
+// рабочей сессии, и без него сессия открывалась пустой.
+func TestDesktopAgentTasksKeepDialogWithLinkedRun(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	base := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+
+	desk := conv.addConversation(workspace.Conversation{
+		ID: "conv-desk-run", OwnerID: "alice", Title: "Разберись с требованиями",
+		Metadata: desktopThreadMetadata("task:dialog-run-1"), CreatedAt: base, UpdatedAt: base,
+	})
+	conv.addMessage(desktopTestConvMessage("cm-1", desk.ID, "human", "сделай прототип", base))
+	conv.addLink("conv-desk-run", "run-42", "bgtask-42")
+
+	// Тот же случай для прямого чата веба: своего ключа потока у него нет,
+	// и он по-прежнему показывается своим раном, а не отдельным потоком.
+	conv.addConversation(workspace.Conversation{ID: "conv-web-run", OwnerID: "alice", Title: "Веб-запуск", CreatedAt: base, UpdatedAt: base})
+	conv.addLink("conv-web-run", "run-1", "")
+
+	server := newDesktopConvTestServer(t, store, conv, "")
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-tasks")
+	require.Equal(t, 200, status, body)
+
+	var payload struct {
+		AgentTasks []desktopAgentTask `json:"agent_tasks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	byID := map[string]desktopAgentTask{}
+	for _, task := range payload.AgentTasks {
+		byID[task.ID] = task
+	}
+
+	require.Contains(t, byID, "dialog-run-1",
+		"диалог десктопа остаётся в списке, даже когда породил запуск: на его id ссылается сессия")
+	require.Equal(t, "Разберись с требованиями", byID["dialog-run-1"].Title)
+	require.NotContains(t, byID, "conv-web-run", "прямой чат веба показывается своим раном, как и прежде")
+}
+
 // ---- удаление потоков диалогов (§3.2 редизайна UX) ----
 
 func TestDesktopMessagesBindAndSwitchConversationProject(t *testing.T) {

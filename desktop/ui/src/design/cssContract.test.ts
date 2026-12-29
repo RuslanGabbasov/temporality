@@ -113,4 +113,39 @@ describe("css рабочего места", () => {
       /\.ws__split-main[\s\S]{0,60}display\s*:\s*none/,
     );
   });
+
+  it("обзор занимает всю ширину, а не сжимается по содержимому влево", () => {
+    // «Слиплось всё слева»: рабочее тело — flex-строка, и обзор без растяжения
+    // занимал только ширину своего содержимого, оставляя пол-экрана пустым.
+    const overview = ruleBody(".overview");
+    expect(overview, ".overview должен быть объявлен").not.toBe("");
+    expect(overview, "обзор растягивается на всю ширину").toMatch(/flex\s*:\s*1/);
+    expect(overview, "и не растягивается содержимым").toMatch(/min-width\s*:\s*0/);
+  });
+
+  it("имя файла в изменениях стоит рядом со своим статусом, а не у правого края", () => {
+    const item = ruleBody(".changes__file-item");
+    expect(item, ".changes__file-item должен быть объявлен").not.toBe("");
+    expect(item, "space-between разносил точку статуса и имя файла по краям строки").not.toMatch(
+      /justify-content\s*:\s*space-between/,
+    );
+    const name = ruleBody(".changes__file-name");
+    expect(name, "имя занимает свободное место и обрезается, а не выталкивается").toMatch(/flex\s*:\s*1/);
+    expect(name).toMatch(/min-width\s*:\s*0/);
+  });
+
+  it("длинное название работы занимает одну строку, а не две", () => {
+    const title = ruleBody(".ws__rename h1");
+    expect(title, ".ws__rename h1 должен быть объявлен").not.toBe("");
+    expect(title, "название обрезается многоточием").toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(title, "и не переносится на вторую строку").toMatch(/white-space\s*:\s*nowrap/);
+  });
+
+  it("счётчик файлов в изменениях не наезжает на заголовок потоков", () => {
+    const head = ruleBody(".changes__streams-head");
+    expect(head, ".changes__streams-head должен быть объявлен").not.toBe("");
+    expect(head, "счётчик живёт под заголовком, а не в той же строке").toMatch(
+      /flex-direction\s*:\s*column/,
+    );
+  });
 });

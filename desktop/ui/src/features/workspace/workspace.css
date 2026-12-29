@@ -924,9 +924,11 @@
 }
 
 .changes__file-item {
+  /* Имя файла стоит рядом со своей точкой статуса, а служебные пометки
+     уходят вправо. С space-between на двух детях имя уезжало к правому краю,
+     и строка выглядела разорванной надвое. */
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   width: 100%;
   padding: 5px 8px;
@@ -1302,6 +1304,10 @@
 /* Ответ на два вопроса: что ждёт решения человека и что уже готово. Порядок
    блоков повторяет приоритет из §13.2 ТЗ. */
 .overview {
+  /* Обзор занимает всю ширину рабочего места: рабочее тело — flex-строка, и без
+     растяжения все блоки сжимались по содержимому в левой половине экрана. */
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -1431,6 +1437,64 @@
   text-decoration: underline;
 }
 
+/* Раскрытый результат агента: итог и его шаги (§8.2). Клик по результату
+   открывает содержимое здесь же, а не пустой диалог. */
+.overview__outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--color-surface-2);
+}
+
+.overview__summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.overview__steps,
+.overview__trace {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.overview__trace {
+  max-height: 220px;
+  overflow: auto;
+  padding-top: 4px;
+  border-top: 1px solid var(--color-border);
+}
+
+.overview__steps li,
+.overview__trace li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.overview__step-event {
+  flex: none;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.overview__step-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* --- Изменения: общая картина и потоки (§4.3, §6 ТЗ worksessions) -------- */
 
 /* Слева логические потоки изменений, справа файлы выбранного потока и его
@@ -1454,10 +1518,12 @@
 }
 
 .changes__streams-head {
+  /* Счётчик файлов живёт под заголовком, а не справа от него: в узкой колонке
+     «ПОТОКИ ИЗМЕНЕНИЙ» и «файлов в работе: N» наезжали друг на друга. */
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .changes__streams-head h3 {
@@ -1471,6 +1537,7 @@
 
 .changes__streams-head .muted {
   font-size: 11.5px;
+  line-height: 1.35;
 }
 
 .changes__nogit {
@@ -1586,6 +1653,7 @@
 }
 
 .changes__file-name {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1748,6 +1816,8 @@
    подсказке, интерфейс остаётся спокойным. */
 .ws__rename {
   display: block;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   border: none;
   background: none;
@@ -1769,7 +1839,12 @@
   font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  overflow-wrap: anywhere;
+  /* Длинное название работы не должно съедать пол-экрана: одна строка с
+     многоточием, полное имя — в подсказке и при переименовании. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .ws__rename-input {

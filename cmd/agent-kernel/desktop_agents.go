@@ -384,8 +384,17 @@ func (d *desktopAPI) appendConversationThreads(ctx context.Context, userID strin
 		if seen[threadID] {
 			continue
 		}
-		if links, err := d.conv.ListConversationTasks(ctx, conversation.ID); err == nil && desktopConversationLinked(links, seen) {
-			continue // разговор показан через свой ран/делегацию
+		// Диалог десктопа остаётся диалогом, даже если породил запуск: у него
+		// своя идентичность (ключ потока task:/agent:), и именно на неё
+		// ссылаются связи рабочей сессии. Запуск показан карточкой внутри
+		// ленты (linked_task_ids), а не вместо диалога — иначе диалог
+		// исчезал из списка сессии и открывался пустым.
+		// Прямой чат веба такой идентичности не имеет и по-прежнему
+		// показывается своим раном.
+		if desktopDialogThreadID(conversation) == "" {
+			if links, err := d.conv.ListConversationTasks(ctx, conversation.ID); err == nil && desktopConversationLinked(links, seen) {
+				continue // разговор показан через свой ран/делегацию
+			}
 		}
 		seen[threadID] = true
 		if hidden[threadID] {
@@ -407,18 +416,26 @@ func (d *desktopAPI) appendConversationThreads(ctx context.Context, userID strin
 	}
 }
 
-// desktopConversationThreadID — идентификатор потока диалога разговора:
-// ключ привязки desktop-потока (task:/agent:) либо сам id разговора.
-func desktopConversationThreadID(conversation workspace.Conversation) string {
+// desktopDialogThreadID — id диалогового потока, к которому привязан разговор
+// (task:/agent: в metadata). Пустая строка — это прямой чат веба без своего
+// ключа потока: его идентичность — сам разговор или его ран.
+func desktopDialogThreadID(conversation workspace.Conversation) string {
 	var metadata struct {
 		DesktopThread string `json:"desktop_thread"`
 	}
 	_ = json.Unmarshal(conversation.Metadata, &metadata)
 	key := strings.TrimSpace(metadata.DesktopThread)
-	if strings.HasPrefix(key, "task:") || strings.HasPrefix(key, "agent:") {
-		if id := strings.TrimSpace(strings.SplitN(key, ":", 2)[1]); id != "" {
-			return id
-		}
+	if !strings.HasPrefix(key, "task:") && !strings.HasPrefix(key, "agent:") {
+		return ""
+	}
+	return strings.TrimSpace(strings.SplitN(key, ":", 2)[1])
+}
+
+// desktopConversationThreadID — идентификатор потока диалога разговора:
+// ключ привязки desktop-потока (task:/agent:) либо сам id разговора.
+func desktopConversationThreadID(conversation workspace.Conversation) string {
+	if id := desktopDialogThreadID(conversation); id != "" {
+		return id
 	}
 	return conversation.ID
 }
