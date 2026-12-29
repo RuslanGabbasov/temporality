@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Temporality Desktop — рабочее пространство по ТЗ worksessions.md</title>
+<style>
+  :root{
+    --bg:#f7f5f0; --surface:#fff; --surface2:#ede8df; --border:#d8d5cd;
+    --text:#0f1f1d; --muted:#56635f; --accent:#2a6b63; --accent-soft:#e3ebe8;
+    --danger:#b96b61; --danger-soft:#f3e2df; --warn:#e09b5a; --warn-soft:#f6e7d5;
+    --ok:#5e887a; --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}
+  h1{font-size:20px;margin:0 0 6px}
+  h2{font-size:15px;margin:0 0 10px}
+  h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 8px}
+  .muted{color:var(--muted)}
+  .mono{font-family:var(--mono)}
+  .page{max-width:1320px;margin:0 auto;padding:24px 20px 60px}
+  .lead{color:var(--muted);max-width:900px;margin:0 0 18px}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin:0 0 14px;flex-wrap:wrap}
+  .tab{padding:8px 14px;border:none;background:none;font:inherit;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent}
+  .tab.active{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
+  .screen{display:none}
+  .screen.active{display:block}
+
+  /* рамка приложения */
+  .app{display:grid;grid-template-columns:250px minmax(0,1fr);gap:14px;align-items:start}
+  .rail{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px}
+  .rail h3{margin-bottom:10px}
+  .sess{padding:8px 10px;border-radius:9px;margin-bottom:4px;cursor:pointer}
+  .sess:hover{background:var(--surface2)}
+  .sess.active{background:var(--accent-soft)}
+  .sess b{display:block;font-size:13px;font-weight:600}
+  .sess span{font-size:12px;color:var(--muted)}
+  .badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;background:var(--surface2);color:var(--muted)}
+  .badge.ok{background:var(--accent-soft);color:var(--accent)}
+  .badge.warn{background:var(--warn-soft);color:#8a5a20}
+  .badge.bad{background:var(--danger-soft);color:var(--danger)}
+
+  .work{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  .head{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border)}
+  .head h2{margin:0;font-size:17px}
+  .head .sub{font-size:12px;color:var(--muted)}
+  .head .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .wtabs{display:flex;gap:2px;padding:0 16px;border-bottom:1px solid var(--border)}
+  .wtab{padding:9px 12px;font-size:13px;color:var(--muted);border-bottom:2px solid transparent;cursor:pointer}
+  .wtab.active{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
+  .body{padding:14px 16px}
+
+  .grid2{display:grid;grid-template-columns:minmax(230px,290px) minmax(0,1fr);gap:14px}
+  .card{border:1px solid var(--border);border-radius:10px;padding:12px;background:var(--surface)}
+  .card + .card{margin-top:10px}
+  .stream{border:1px solid transparent;border-radius:10px;padding:9px 11px;margin-bottom:5px;cursor:pointer}
+  .stream:hover{background:var(--surface2)}
+  .stream.active{background:var(--accent-soft);border-color:var(--accent-soft)}
+  .stream .t{font-weight:600;font-size:13px;display:flex;gap:6px;align-items:center}
+  .stream .m{display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--muted);margin-top:3px;flex-wrap:wrap}
+  .note{font-size:11.5px;color:var(--muted);margin-top:8px}
+
+  .files{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:2px}
+  .file{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;font-size:12.5px}
+  .file.active{background:var(--surface2)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:0 0 auto}
+  .dot.ok{background:var(--ok)} .dot.bad{background:var(--danger)} .dot.add{background:var(--ok)}
+  .fname{font-family:var(--mono);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tag{margin-left:auto;font-size:11px;white-space:nowrap}
+  .tag.warn{color:#8a5a20} .tag.bad{color:var(--danger)} .tag.m{color:var(--muted)}
+
+  .diff{border:1px solid var(--border);border-radius:10px;overflow:hidden;font-family:var(--mono);font-size:12px}
+  .hunk{background:var(--surface2);color:var(--muted);padding:4px 10px;border-bottom:1px solid var(--border)}
+  .ln{display:grid;grid-template-columns:34px 34px 14px minmax(0,1fr);padding:1px 6px}
+  .ln .n{color:#8a928f;text-align:right;padding-right:6px;user-select:none}
+  .ln.add{background:#e3ebe8} .ln.add .s{color:var(--accent)}
+  .ln.del{background:#f3e2df} .ln.del .s{color:var(--danger)}
+  .ln .s{color:var(--muted)}
+
+  .row{display:flex;gap:10px;align-items:flex-start}
+  .row + .row{margin-top:10px}
+  .ic{width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;flex:0 0 auto;font-size:13px}
+  .ic.w{background:var(--warn-soft);color:#8a5a20}
+  .ic.b{background:var(--danger-soft);color:var(--danger)}
+  .grow{flex:1;min-width:0}
+  .t2{font-weight:600;font-size:13.5px}
+  .s2{font-size:12.5px;color:var(--muted)}
+  .btn{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:5px 10px;font:inherit;font-size:12.5px;cursor:pointer}
+  .btn.pri{background:var(--accent);border-color:var(--accent);color:#f7f5f0}
+  .btn.sm{padding:3px 8px;font-size:12px}
+  .frag{display:inline-block;padding:1px 5px;border-radius:5px;background:var(--accent-soft);color:var(--accent);font-family:var(--mono);font-size:12px}
+  .empty{padding:22px;text-align:center;color:var(--muted);font-size:13px}
+  .legend{margin-top:22px;border-top:1px solid var(--border);padding-top:14px;font-size:13px;color:var(--muted);max-width:980px}
+  .legend b{color:var(--text)}
+  .cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .cmp h4{margin:0 0 6px;font-size:12.5px;font-family:var(--mono)}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Рабочее пространство разработчика — макеты по ТЗ worksessions.md</h1>
+  <p class="lead">
+    Четыре экрана. Первые два — то, что уже сделано. Третий и четвёртый — то, что
+    предлагается сделать дальше. Макет показывает состояния из §13.4 ТЗ: обычное,
+    пустое, с пересечениями, с конфликтом, с недоступной машиной.
+  </p>
+
+  <div class="tabs">
+    <button class="tab active" data-s="s1">1. Изменения — сделано</button>
+    <button class="tab" data-s="s2">2. Диалог с фрагментами — сделано</button>
+    <button class="tab" data-s="s3">3. Обзор сессии — предложение</button>
+    <button class="tab" data-s="s4">4. Сравнение потоков — предложение</button>
+    <button class="tab" data-s="s5">5. Состояния</button>
+  </div>
+
+  <!-- 1 -->
+  <section class="screen active" id="s1">
+    <div class="app">
+      <aside class="rail">
+        <h3>Рабочие сессии</h3>
+        <div class="sess active"><b>Исправление авторизации</b><span>backend · 3 потока изменений</span></div>
+        <div class="sess"><b>Переработка вёрстки</b><span>frontend · 1 поток</span></div>
+        <div class="sess"><b>Разбор заметок</b><span>без каталога</span></div>
+      </aside>
+      <div class="work">
+        <div class="head">
+          <div>
+            <h2>Исправление авторизации</h2>
+            <div class="sub">Reporting · 1 репозиторий · ~/Projects/backend</div>
+          </div>
+          <div class="right">
+            <span class="badge ok">2 агента работают</span>
+            <button class="btn sm">Окружение</button>
+          </div>
+        </div>
+        <div class="wtabs">
+          <div class="wtab">Диалог</div>
+          <div class="wtab active">Изменения</div>
+          <div class="wtab">Терминалы</div>
+        </div>
+        <div class="body grid2">
+          <div>
+            <h3>Потоки изменений <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">файлов в работе: 4</span></h3>
+            <div class="stream active">
+              <div class="t">Мои изменения</div>
+              <div class="m"><span class="badge warn">ожидает проверки</span><span>файлов: 3</span></div>
+              <div class="m" style="color:#8a5a20">пересечений: 1</div>
+            </div>
+            <div class="stream">
+              <div class="t">✦ Правка синхронизации</div>
+              <div class="m"><span class="badge warn">ожидает проверки</span><span>1 файл</span></div>
+            </div>
+            <div class="stream">
+              <div class="t">✦ Тесты на токен</div>
+              <div class="m"><span class="badge ok">выполняется</span><span>файлов пока нет</span></div>
+            </div>
+            <p class="note">Один файл правят несколько потоков — это пересечение, а не конфликт.</p>
+          </div>
+          <div>
+            <h3>Мои изменения <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">файлов: 3</span></h3>
+            <ul class="files">
+              <li class="file active"><span class="dot"></span><span class="fname">auth/session.ts</span></li>
+              <li class="file"><span class="dot"></span><span class="fname">src/sync.rs</span><span class="tag warn">правят несколько потоков</span><span class="tag m">чьё — не подтверждено</span></li>
+              <li class="file"><span class="dot add"></span><span class="fname">auth/session.test.ts</span></li>
+            </ul>
+            <div class="diff">
+              <div class="hunk">@@ -42,10 +42,13 @@ export async function refreshSession(token: string) {</div>
+              <div class="ln"><span class="n">42</span><span class="n">42</span><span class="s"></span><span>const payload = await decodeToken(token);</span></div>
+              <div class="ln del"><span class="n">43</span><span class="n"></span><span class="s">-</span><span>if (payload.exp &lt; Date.now() / 1000) {</span></div>
+              <div class="ln add"><span class="n"></span><span class="n">43</span><span class="s">+</span><span>const isExpired = payload.exp &lt; Date.now() / 1000;</span></div>
+              <div class="ln add"><span class="n"></span><span class="n">44</span><span class="s">+</span><span>if (isExpired) {</span></div>
+              <div class="ln add"><span class="n"></span><span class="n">45</span><span class="s">+</span><span>&nbsp;&nbsp;throw new SessionExpiredError(payload.sub);</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="legend">
+      <b>Что здесь по ТЗ:</b> §4.3 — выбрать поток, увидеть файлы, посмотреть diff,
+      понять происхождение. §5.1 — потоки названы по смыслу работы. §5.3 — состояние
+      у каждого потока. §5.4 и §6.5 — файл src/sync.rs помечен «чьё — не подтверждено»:
+      его трогал агент, но он изменён и в рабочей копии, и приписывать его агенту
+      молча нельзя. §6.3 — «правят несколько потоков» это пересечение, а не конфликт.
+    </div>
+  </section>
+
+  <!-- 2 -->
+  <section class="screen" id="s2">
+    <div class="app">
+      <aside class="rail">
+        <h3>Рабочие сессии</h3>
+        <div class="sess active"><b>Исправление авторизации</b><span>backend · 3 потока изменений</span></div>
+        <div class="sess"><b>Переработка вёрстки</b><span>frontend · 1 поток</span></div>
+      </aside>
+      <div class="work">
+        <div class="head">
+          <div><h2>Исправление авторизации</h2><div class="sub">Reporting · ~/Projects/backend</div></div>
+          <div class="right"><span class="badge ok">Summarizer в работе</span></div>
+        </div>
+        <div class="wtabs">
+          <div class="wtab active">Диалог</div>
+          <div class="wtab">Изменения <span class="badge">4</span></div>
+          <div class="wtab">Терминалы</div>
+        </div>
+        <div class="body">
+          <div class="card" style="margin-bottom:10px">
+            <div class="row">
+              <div class="ic">✦</div>
+              <div class="grow">
+                <div class="t2">Summarizer <span class="muted" style="font-weight:400;font-size:12px">09:42</span></div>
+                <div style="margin-top:6px">
+                  Посмотрел <span class="frag">auth/session.ts</span>. Время истечения
+                  сравнивалось в секундах, а возвращалось как есть. Исправил сравнение в
+                  <span class="frag">src/sync.rs:42</span> и добавил тест в
+                  <span class="frag">auth/session.test.ts</span>.
+                </div>
+                <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="btn sm">Открыть в изменениях</button>
+                  <button class="btn sm">Показать трассу</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="muted" style="font-size:12.5px">
+              Диалог занимает всю ширину: держать в одном окне и разговор, и дифф
+              смысла нет. Ссылки на фрагменты открывают «Изменения» сразу на нужном
+              файле и строке.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="legend">
+      <b>Что здесь по ТЗ:</b> §8.2 — диалог остаётся местом взаимодействия, а не
+      заменяет общую картину. §4.3 — переход к нужному месту кода. Диалог во всю
+      ширину — по вашему требованию; так же требует §4 ТЗ: «Не нужно постоянно
+      показывать все три части в максимально развёрнутом виде».
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section class="screen" id="s3">
+    <div class="app">
+      <aside class="rail">
+        <h3>Рабочие сессии</h3>
+        <div class="sess active"><b>Исправление авторизации</b><span>backend · 3 потока изменений</span></div>
+        <div class="sess"><b>Переработка вёрстки</b><span>frontend · 1 поток</span></div>
+      </aside>
+      <div class="work">
+        <div class="head">
+          <div><h2>Исправление авторизации</h2><div class="sub">Reporting · ~/Projects/backend</div></div>
+          <div class="right"><span class="badge warn">нужно ваше решение</span></div>
+        </div>
+        <div class="wtabs">
+          <div class="wtab active">Обзор</div>
+          <div class="wtab">Изменения <span class="badge">4</span></div>
+          <div class="wtab">Диалог</div>
+          <div class="wtab">Терминалы</div>
+        </div>
+        <div class="body">
+          <h3>Что происходит с задачей</h3>
+          <div class="card">
+            <div class="row">
+              <div class="ic w">!</div>
+              <div class="grow">
+                <div class="t2">Агент ждёт вашего ответа</div>
+                <div class="s2">Правка синхронизации: «Менять поведение при истёкшем токене
+                  молча или бросать SessionExpiredError?»</div>
+                <div style="margin-top:8px;display:flex;gap:6px">
+                  <button class="btn pri sm">Ответить</button>
+                  <button class="btn sm">Открыть диалог</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <h3 style="margin-top:16px">Изменения кода</h3>
+          <div class="card">
+            <div class="row">
+              <div class="ic">±</div>
+              <div class="grow">
+                <div class="t2">3 потока, 4 файла <span class="badge warn">1 ожидает проверки</span></div>
+                <div class="s2">Мои изменения · Правка синхронизации · Тесты на токен</div>
+              </div>
+              <button class="btn sm">Открыть изменения</button>
+            </div>
+          </div>
+
+          <h3 style="margin-top:16px">Результаты агентов</h3>
+          <div class="card">
+            <div class="row">
+              <div class="ic">✓</div>
+              <div class="grow">
+                <div class="t2">Правка синхронизации — готово <span class="badge ok">можно проверять</span></div>
+                <div class="s2">Изменён src/sync.rs, добавлен тест. Ожидает вашего решения.</div>
+              </div>
+              <button class="btn sm">Посмотреть diff</button>
+            </div>
+          </div>
+
+          <h3 style="margin-top:16px">Рабочие среды</h3>
+          <div class="card">
+            <div class="row">
+              <div class="ic">⌂</div>
+              <div class="grow">
+                <div class="t2">Локальная машина доступна <span class="badge ok">подключён</span></div>
+                <div class="s2">MacBook-Air · shell, docker, files</div>
+              </div>
+              <button class="btn sm">Терминалы</button>
+            </div>
+            <div class="row">
+              <div class="ic w">⌂</div>
+              <div class="grow">
+                <div class="t2">Серверная среда работает независимо</div>
+                <div class="s2">Тесты на токен выполняются на сервере и не зависят от вашего ноутбука.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="legend">
+      <b>Что здесь по ТЗ:</b> §4.2 — обзор отвечает на вопрос «что происходит и что делать
+      дальше»: запросы, изменения, результаты, состояние сред. §13.2 — приоритет: задача,
+      состояние, изменения, запросы, результаты. §9 — состояние сред показано в контексте
+      конкретной работы, а не отдельным центром инфраструктуры. Прямо запрещённого §4.2
+      здесь нет: ни полной трассы каждого агента, ни потока мелких событий.
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section class="screen" id="s4">
+    <div class="app">
+      <aside class="rail">
+        <h3>Рабочие сессии</h3>
+        <div class="sess active"><b>Исправление авторизации</b><span>backend · 3 потока изменений</span></div>
+      </aside>
+      <div class="work">
+        <div class="head">
+          <div><h2>Исправление авторизации</h2><div class="sub">Reporting · ~/Projects/backend</div></div>
+          <div class="right"><button class="btn sm">Сравнить поток с…</button></div>
+        </div>
+        <div class="wtabs">
+          <div class="wtab">Диалог</div>
+          <div class="wtab active">Изменения</div>
+          <div class="wtab">Терминалы</div>
+        </div>
+        <div class="body">
+          <h3>Сравнение: «Мои изменения» и «Правка синхронизации»</h3>
+          <div class="card" style="margin-bottom:10px">
+            <div class="row">
+              <div class="ic w">!</div>
+              <div class="grow">
+                <div class="t2">Общий файл: src/sync.rs</div>
+                <div class="s2">Оба потока правят этот файл. Настоящего конфликта git нет —
+                  это пересечение, его можно разобрать по частям.</div>
+              </div>
+            </div>
+          </div>
+          <div class="cmp">
+            <div>
+              <h4>Мои изменения · src/sync.rs</h4>
+              <div class="diff">
+                <div class="hunk">@@ -40,4 +40,5 @@</div>
+                <div class="ln add"><span class="n"></span><span class="n">41</span><span class="s">+</span><span>// проверка срока</span></div>
+              </div>
+            </div>
+            <div>
+              <h4>Правка синхронизации · src/sync.rs</h4>
+              <div class="diff">
+                <div class="hunk">@@ -40,4 +40,6 @@</div>
+                <div class="ln add"><span class="n"></span><span class="n">41</span><span class="s">+</span><span>const isExpired = …</span></div>
+                <div class="ln add"><span class="n"></span><span class="n">42</span><span class="s">+</span><span>if (isExpired) throw …</span></div>
+              </div>
+            </div>
+          </div>
+          <div style="margin-top:12px;display:flex;gap:8px">
+            <button class="btn pri">Объединить потоки</button>
+            <button class="btn">Показать общий diff</button>
+            <button class="btn">Исключить мои правки</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="legend">
+      <b>Что здесь по ТЗ:</b> §6.2 — сравнение потоков и переход между файлами. §6.3 —
+      различать пересечение и настоящий конфликт. §6.4 — интеграция: объединить,
+      исключить, проверить итоговый diff, и перед операцией показать последствия.
+      §12 — не превращать это в полноценный Git-клиент: своих веток и коммитов не
+      создаём, используем существующие операции.
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section class="screen" id="s5">
+    <div class="grid2" style="grid-template-columns:1fr 1fr">
+      <div class="card">
+        <h3>Пустые состояния</h3>
+        <div class="empty">
+          Рабочая копия не выбрана<br>
+          <span style="font-size:12px">Укажите каталог сессии — здесь появятся изменения и diff.</span>
+        </div>
+        <div class="empty" style="border-top:1px solid var(--border)">
+          В этом каталоге нет git<br>
+          <span style="font-size:12px">Изменения кода здесь показать не получится.</span>
+        </div>
+        <div class="empty" style="border-top:1px solid var(--border)">
+          В этом потоке изменений нет
+        </div>
+      </div>
+      <div class="card">
+        <h3>Конфликты и недоступность</h3>
+        <div class="row" style="margin-bottom:10px">
+          <div class="ic b">!</div>
+          <div class="grow">
+            <div class="t2">Настоящий конфликт git</div>
+            <div class="s2">src/sync.rs — в рабочей копии конфликт слияния.
+              Нужно разрешить, прежде чем интегрировать поток.</div>
+            <div style="margin-top:8px"><button class="btn sm">Разобрать конфликт</button></div>
+          </div>
+        </div>
+        <div class="row">
+          <div class="ic w">⌂</div>
+          <div class="grow">
+            <div class="t2">Локальная машина недоступна</div>
+            <div class="s2">Изменения на ноутбуке не видны, пока нет связи. Агент
+              продолжает работу на сервере — это не остановилось.</div>
+            <div style="margin-top:8px"><button class="btn sm">Повторить подключение</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="legend">
+      <b>Что здесь по ТЗ:</b> §13.4 — конкретные состояния вместо абстрактных концепций:
+      пусто, нет git, конфликт, машина недоступна. §9 — недоступность локальной машины
+      не разрушает рабочий контекст, а показывается в контексте работы. §6.3 — настоящий
+      конфликт отличается от пересечения и предлагает понятное разрешение.
+    </div>
+  </section>
+</div>
+
+<script>
+  document.querySelectorAll('.tab').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('active') });
+      document.querySelectorAll('.screen').forEach(function (s) { s.classList.remove('active') });
+      tab.classList.add('active');
+      document.getElementById(tab.dataset.s).classList.add('active');
+    });
+  });
+</script>
+</body>
+</html>
