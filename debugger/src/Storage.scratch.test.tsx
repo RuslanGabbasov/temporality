@@ -24,7 +24,11 @@ let snapshot: StorageSnapshot
 
 const overview = vi.fn(async () => snapshot)
 const listDir = vi.fn(async () => ({ entries: [] }))
-const sweep = vi.fn(async () => ({ removed: 0, freed_bytes: 0, dry_run: true, plan: [] }))
+// Typed after the real storageSweep so mock.calls stays a proper tuple and
+// mockImplementation keeps its parameter types — the build type-checks tests
+// (tsconfig.app.json includes all of src), an untyped vi.fn would break it.
+type StorageSweepFn = typeof import('./kernelApi').storageSweep
+const sweep = vi.fn<StorageSweepFn>(async () => ({ removed: 0, freed_bytes: 0, dry_run: true, plan: [] }))
 const getPolicies = vi.fn(async () => ({
   enabled: false,
   cache_ttl_hours: 168,
@@ -43,7 +47,7 @@ vi.mock('./kernelApi', async (importOriginal) => {
     storageDirSizes: async () => ({ sizes: [] }),
     storageSearch: async () => ({ results: [], truncated: false, elapsed_ms: 0 }),
     storageGetPolicies: () => getPolicies(),
-    storageSweep: (...args: Parameters<typeof import('./kernelApi').storageSweep>) => sweep(...args),
+    storageSweep: (...args: Parameters<StorageSweepFn>) => sweep(...args),
   }
 })
 
