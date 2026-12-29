@@ -13,7 +13,7 @@
 import { useEffect, useState } from "react";
 
 import type { AgentRun, AgentRunDetail } from "../../api/types";
-import { cx } from "../../design";
+import { Icon, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { loadAgentRunDetail } from "../agent/api";
 import type { StreamState } from "../agent/streaming";
@@ -66,9 +66,7 @@ export function ProgressSteps({ stream, runs, status }: ProgressStepsProps) {
       >
         <span className={cx("ws-progress__spinner", stream !== undefined && "ws-progress__spinner--live")} aria-hidden="true" />
         <span className="ws-progress__title">{headline}</span>
-        <span className="ws-progress__chevron" aria-hidden="true">
-          {open ? "⌃" : "⌄"}
-        </span>
+        <Icon name={open ? "chevronUp" : "chevronDown"} size={14} className="ws-progress__chevron" />
       </button>
 
       {open && (

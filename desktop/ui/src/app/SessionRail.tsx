@@ -14,7 +14,7 @@
 import { useMemo, useState } from "react";
 
 import type { WorkSession } from "../api/types";
-import { Badge, Input, cx } from "../design";
+import { Badge, Icon, Input, cx } from "../design";
 import { useLocale } from "../i18n";
 import type { ConnectionView } from "./connection";
 
@@ -116,7 +116,7 @@ export function SessionRail({
           onDeleteSession(session);
         }}
       >
-        ✕
+        <Icon name="close" size={14} />
       </button>
     </div>
   );
@@ -141,7 +141,7 @@ export function SessionRail({
         disabled={creating}
         onClick={() => onCreateSession(query.trim() === "" ? undefined : query.trim())}
       >
-        <span aria-hidden="true">＋</span> {t("rail.newSession")}
+        <Icon name="plus" size={15} /> {t("rail.newSession")}
       </button>
 
       <div className="rail__list">
@@ -177,9 +177,7 @@ export function SessionRail({
           {attentionCount > 0 && <Badge tone="warning">{attentionCount}</Badge>}
         </button>
         <button type="button" className="rail__action" onClick={onOpenSettings}>
-          <span className="rail__action-icon" aria-hidden="true">
-            ⚙
-          </span>
+          <Icon name="settings" size={15} className="rail__action-icon" />
           <span className="rail__action-title">{t("rail.settings")}</span>
           <span className={cx("rail__dot", `rail__dot--${connection.tone}`)} title={connection.label} aria-hidden="true" />
         </button>

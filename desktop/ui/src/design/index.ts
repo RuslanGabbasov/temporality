@@ -27,6 +27,8 @@ export { Markdown } from "./Markdown";
 export type { MarkdownProps } from "./Markdown";
 export { Avatar, initials } from "./Avatar";
 export type { AvatarProps } from "./Avatar";
+export { Icon, ICON_NAMES } from "./icons";
+export type { IconName, IconProps } from "./icons";
 export { Tooltip } from "./Tooltip";
 export type { TooltipProps } from "./Tooltip";
 export { Spinner, Skeleton } from "./Spinner";

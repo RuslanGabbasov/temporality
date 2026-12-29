@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { Icon } from "./icons";
 import { cx } from "./cx";
 import { useLocale } from "../i18n";
 
@@ -99,7 +100,7 @@ export function Modal({
             {title}
           </h2>
           <button type="button" className="modal-close" aria-label={t("common.close")} onClick={onClose}>
-            ×
+            <Icon name="close" size={16} />
           </button>
         </div>
         <div className="modal-body">{children}</div>

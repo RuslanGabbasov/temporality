@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AgentRunTraceEntry } from "../../api/types";
-import { Markdown } from "../../design";
+import { Icon, Markdown } from "../../design";
 import { useLocale } from "../../i18n";
 import { eventInfo } from "@temporality/ui-core";
 
@@ -47,7 +47,9 @@ export function formatTraceMs(ms: number, t: Translate): string {
 // фолбэк — сырой тип.
 export function traceRowTitle(entry: AgentRunTraceEntry, t: Translate, locale: string): string {
   if (entry.event === "tool.running" || entry.event === "tool.completed" || entry.event === "tool.failed" || entry.event === "tool.blocked") {
-    return `⚙ ${entry.text ?? ""}`.trim();
+    // Имя инструмента — обычный текст: иконка рисуется рядом в разметке, а не
+    // подмешивается в строку, которую потом читает и поиск, и озвучка.
+    return `${entry.text ?? ""}`.trim();
   }
   if (entry.event === "model.reasoning") return t("agents.thinking");
   if (entry.event === "model.completed") return t("agents.runs.traceResponse");
@@ -237,7 +239,7 @@ export function RunTraceList({
             <span className="runs-trace__badge runs-trace__badge--live">{t("agents.runs.traceRunning")}</span>
           )}
           {expandable && (
-            <span className="runs-trace__chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
+            <Icon name={open ? "chevronDown" : "chevronRight"} size={13} className="runs-trace__chevron" />
           )}
         </button>
         {open &&
@@ -285,7 +287,7 @@ export function RunTraceList({
                   : t("agents.runs.traceKnowledge")}
               </span>
               {summary !== null && summary.tools > 0 && (
-                <span className="runs-trace__group-tools">⚙ {summary.tools}</span>
+                <span className="runs-trace__group-tools"><Icon name="settings" size={13} /> {summary.tools}</span>
               )}
               {summary !== null && summary.tokens > 0 && (
                 <span className="runs-trace__group-tokens">
@@ -310,7 +312,7 @@ export function RunTraceList({
                   aria-hidden="true"
                 />
               )}
-              <span className="runs-trace__chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
+              <Icon name={open ? "chevronDown" : "chevronRight"} size={13} className="runs-trace__chevron" />
             </button>
             {open && <ul className="runs-trace__group-body">{section.rows.map(renderRow)}</ul>}
           </li>

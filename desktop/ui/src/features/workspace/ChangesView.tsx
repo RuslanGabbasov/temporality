@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { CheckoutDiff, CheckoutGitState, RepositoryCheckout } from "../../api/types";
-import { Badge, Button, cx } from "../../design";
+import { Badge, Button, Icon, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { checkoutDiff, inspectCheckout } from "../environment/repos/api";
 import { GitDiff } from "./GitDiff";
@@ -157,7 +157,7 @@ export function ChangesView({ sessionId, checkouts, folders, compact = false, on
       {current !== undefined && (
         <header className="changes__head">
           <div className="changes__file">
-            <span aria-hidden="true">📄</span>
+            <Icon name="file" size={15} />
             <strong>{activeFile ?? t("changes.allFiles")}</strong>
             {activeFile !== undefined && files.length > 1 && (
               <span className="muted">{fileLabel(files.length)}</span>

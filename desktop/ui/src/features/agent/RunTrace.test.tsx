@@ -99,7 +99,11 @@ describe("RunTraceList", () => {
     });
     const head = container.querySelector(".runs-trace__group-head")!;
     expect(head.textContent).toContain("Ход 3");
-    expect(head.textContent).toContain("⚙ 1");
+    // Счётчик инструментов показан числом, а иконка рядом — настоящий SVG, а
+    // не символ ⚙, подмешанный в текст.
+    const tools = head.querySelector(".runs-trace__group-tools")!;
+    expect(tools.textContent?.trim()).toBe("1");
+    expect(tools.querySelector("svg"), "иконка инструментов — svg").not.toBeNull();
     expect(head.textContent).toContain("77 токенов");
     expect(container.querySelector(".runs-trace__group-preview")!.textContent).toBe("Промежуточный ответ");
     expect(container.querySelector(".runs-trace__group-dot--done")).not.toBeNull();

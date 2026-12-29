@@ -1,5 +1,15 @@
 /* Стили примитивов design system. Все значения — из tokens.css. */
 
+/* --- Иконки ---------------------------------------------------------------- */
+
+/* Один класс на все иконки: SVG рисуется currentColor, поэтому наследует цвет
+   текста и одинаково выглядит в светлой и тёмной теме. */
+.icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
 /* --- Button ---------------------------------------------------------------- */
 
 .btn {
@@ -374,11 +384,14 @@
 }
 
 .modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   border: none;
   background: transparent;
   color: var(--color-text-muted);
-  font-size: var(--text-xl);
-  line-height: 1;
   cursor: pointer;
   border-radius: var(--radius-sm);
 }

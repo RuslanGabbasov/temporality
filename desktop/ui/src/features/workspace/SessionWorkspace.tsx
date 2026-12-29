@@ -21,7 +21,7 @@ import type {
   RepositoryCheckout,
   WorkSession,
 } from "../../api/types";
-import { Badge, cx } from "../../design";
+import { Badge, Icon, cx } from "../../design";
 import { updateWorkSession } from "../session/api";
 import { useLocale } from "../../i18n";
 import { loadAgentRuns, loadAgentTasks, loadAgents } from "../agent/api";
@@ -318,7 +318,7 @@ export function SessionWorkspace({
                 aria-label={t("session.deleteNamed", { name: session.title })}
                 onClick={() => onDelete(session)}
               >
-                <span aria-hidden="true">🗑</span>
+                <Icon name="trash" size={15} />
               </button>
             )}
             <EnvironmentMenu

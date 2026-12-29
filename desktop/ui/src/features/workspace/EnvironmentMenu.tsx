@@ -17,7 +17,7 @@
 import { useState } from "react";
 
 import type { RepositoryCheckout } from "../../api/types";
-import { cx } from "../../design";
+import { Icon, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { FolderPicker } from "./FolderPicker";
 
@@ -59,13 +59,13 @@ export function EnvironmentMenu({ home, folders, checkouts, onAttach, onDetach }
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <span aria-hidden="true">🖥</span>
+        <Icon name="monitor" size={15} />
         <span>{t("env.label")}</span>
         <span className="envmenu__sep" aria-hidden="true">
           ·
         </span>
         <span className="envmenu__current">{label}</span>
-        <span aria-hidden="true">⌄</span>
+        <Icon name={open ? "chevronUp" : "chevronDown"} size={14} />
       </button>
 
       {open && (
@@ -87,7 +87,7 @@ export function EnvironmentMenu({ home, folders, checkouts, onAttach, onDetach }
                       title={t("env.detach", { path: entry.path })}
                       onClick={() => onDetach(entry.path)}
                     >
-                      ✕
+                      <Icon name="close" size={13} />
                     </button>
                   )}
                 </li>

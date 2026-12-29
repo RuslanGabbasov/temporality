@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { FolderCandidate, FolderCompletion, RepositoryProbe } from "../../api/types";
-import { cx } from "../../design";
+import { Icon, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { completeFolder } from "../agent/folderComplete";
 import { probeFolder } from "../environment/repos/api";
@@ -74,7 +74,7 @@ export function FolderPicker({ value, onPick, onCancel, autoFocus }: FolderPicke
         key: `choose:${current.path}`,
         // Строка действия отличается от строк каталогов: иначе «Выбрать X» и
         // «X» выглядят одинаково и человек не понимает, что произойдёт.
-        label: `✓ ${t("folder.choose", { name: current.name })}`,
+        label: `${t("folder.choose", { name: current.name })}`,
         sub: current.is_git ? `${current.display} · ${t("folder.gitRepo")}` : `${current.display} · ${t("folder.notGit")}`,
         path: current.path,
         choose: true,
@@ -182,7 +182,10 @@ export function FolderPicker({ value, onPick, onCancel, autoFocus }: FolderPicke
               onMouseEnter={() => setHighlight(index)}
               onClick={() => enter(row)}
             >
-              <span className="folderpicker__name">{row.label}</span>
+              <span className="folderpicker__name">
+                {row.choose && <Icon name="check" size={14} />}
+                {row.label}
+              </span>
               <span className="folderpicker__sub muted">{row.sub}</span>
             </button>
           </li>

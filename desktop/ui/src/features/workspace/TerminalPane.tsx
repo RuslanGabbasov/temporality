@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button, cx, currentTheme } from "../../design";
+import { Button, Icon, cx, currentTheme } from "../../design";
 import { useLocale } from "../../i18n";
 import {
   TERMINAL_DATA_EVENT,
@@ -185,7 +185,7 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
                 aria-label={t("terminals.closeTab")}
                 onClick={() => void close(item.id)}
               >
-                ✕
+                <Icon name="close" size={13} />
               </button>
             </span>
           ))}

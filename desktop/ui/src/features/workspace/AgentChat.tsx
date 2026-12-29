@@ -19,7 +19,7 @@ import type {
   DialogMessage,
   WorkSession,
 } from "../../api/types";
-import { Button, cx } from "../../design";
+import { Button, Icon, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { loadDialog, sendMessage, editMessage } from "../agent/api";
 import { loadDraft, saveDraft } from "../agent/drafts";
@@ -299,7 +299,7 @@ export function AgentChat({
             {message.role !== "user" && (
               <header className="msg__head">
                 <span className="msg__avatar" aria-hidden="true">
-                  ✳
+                  <Icon name="sparkle" size={14} />
                 </span>
                 <strong>{agentName ?? t("chat.agent")}</strong>
                 <time className="muted">{formatClock(message.created_at)}</time>
@@ -350,7 +350,7 @@ export function AgentChat({
                     aria-label={t("chat.editMessage")}
                     onClick={() => startEdit(message)}
                   >
-                    ✎
+                    <Icon name="pencil" size={13} />
                   </button>
                 )}
               </>
@@ -400,7 +400,7 @@ export function AgentChat({
             aria-label={t("chat.send")}
             onClick={() => void send()}
           >
-            ↑
+            <Icon name="send" size={15} />
           </Button>
         </div>
       </div>
