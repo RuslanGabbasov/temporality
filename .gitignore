@@ -18,6 +18,8 @@ __pycache__/
 
 node_modules/
 .tmp-probe/
+.tmp-checks/
+.tmp-webkit/
 
 # Rust / desktop build output
 desktop/target/
