@@ -80,15 +80,49 @@ func TestPickBackgroundProjectRules(t *testing.T) {
 }
 
 func TestConversationLaunchIDsAreDeterministic(t *testing.T) {
-	task1, run1 := conversationLaunchIDs("conv-1", "msg-1")
-	task2, run2 := conversationLaunchIDs("conv-1", "msg-1")
+	task1, run1 := conversationLaunchIDs("conv-1", "msg-1", "")
+	task2, run2 := conversationLaunchIDs("conv-1", "msg-1", "")
 	require.Equal(t, task1, task2, "a replayed launch converges on the same task")
 	require.Equal(t, run1, run2)
 	require.Equal(t, task1+"-run", run1)
-	task3, _ := conversationLaunchIDs("conv-1", "msg-2")
+	task3, _ := conversationLaunchIDs("conv-1", "msg-2", "")
 	require.NotEqual(t, task1, task3, "a different message is a different launch key")
-	task4, _ := conversationLaunchIDs("conv-2", "msg-1")
+	task4, _ := conversationLaunchIDs("conv-2", "msg-1", "")
 	require.NotEqual(t, task1, task4, "a different conversation is a different launch key")
+
+	// §7.2: one turn may carry several independent delegation intents — each
+	// is its own task; the same intent replays onto the same reservation.
+	taskA, runA := conversationLaunchIDs("conv-1", "msg-1", "intent-a")
+	taskB, _ := conversationLaunchIDs("conv-1", "msg-1", "intent-b")
+	require.NotEqual(t, taskA, taskB, "a different intent of the same turn is a different task")
+	require.NotEqual(t, task1, taskA, "an intent-scoped launch never collides with the legacy key")
+	taskA2, runA2 := conversationLaunchIDs("conv-1", "msg-1", "intent-a")
+	require.Equal(t, taskA, taskA2, "the same intent converges on the same task")
+	require.Equal(t, runA, runA2)
+	require.Equal(t, taskA+"-run", runA)
+}
+
+// TestDelegationIntentIDIsDerivedFromTheRequest (§7.2 «Не полагаться
+// исключительно на генерируемый моделью идентификатор»): the intent identity
+// follows WHAT is delegated, so a retried turn reproduces it, while three
+// different assignments in one message get three different intents.
+func TestDelegationIntentIDIsDerivedFromTheRequest(t *testing.T) {
+	base := StartBackgroundTaskRequest{Title: "Аудит API", Objective: "проверить контракт", ProjectID: "p1"}
+	same := base
+	same.Title = "  Аудит API  "
+	require.Equal(t, delegationIntentID(base), delegationIntentID(same), "whitespace never splits one intent")
+	for name, mutate := range map[string]func(*StartBackgroundTaskRequest){
+		"title": func(r *StartBackgroundTaskRequest) { r.Title = "Аудит БД" },
+		"objective": func(r *StartBackgroundTaskRequest) {
+			r.Objective = "проверить производительность"
+		},
+		"project":     func(r *StartBackgroundTaskRequest) { r.ProjectID = "p2" },
+		"parent_task": func(r *StartBackgroundTaskRequest) { r.ParentTaskID = "parent-1" },
+	} {
+		other := base
+		mutate(&other)
+		require.NotEqual(t, delegationIntentID(base), delegationIntentID(other), "a different %s is a different intent", name)
+	}
 }
 
 // TestConversationRunAgentPref pins the launch-executor preference chain
@@ -198,6 +232,8 @@ type stubLaunchStarter struct {
 	gotAmendTask    string
 	gotAmendText    string
 	gotCancelLink   workspace.ConversationTask
+	gotInstructRun  string
+	gotInstructText string
 	err             error
 }
 
@@ -228,6 +264,17 @@ func (s *stubLaunchStarter) CancelBackgroundTask(_ context.Context, _ workspace.
 		return nil, s.err
 	}
 	return []string{link.RunID}, nil
+}
+
+func (s *stubLaunchStarter) AddRunInstruction(_ context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, runID, text string) (RunInstructionResult, error) {
+	s.gotConversation = conversation
+	s.gotOrigin = origin
+	s.gotInstructRun = runID
+	s.gotInstructText = text
+	if s.err != nil {
+		return RunInstructionResult{}, s.err
+	}
+	return RunInstructionResult{Accepted: true, RunID: runID, TaskID: "t-1", Status: "running"}, nil
 }
 
 func TestStartBackgroundTaskToolContract(t *testing.T) {
@@ -262,10 +309,26 @@ func TestStartBackgroundTaskToolContract(t *testing.T) {
 	require.Equal(t, "alpha", stub.gotRequest.ProjectID)
 	require.Equal(t, []string{"отчёт готов"}, stub.gotRequest.AcceptanceCriteria)
 	require.Equal(t, "parent-9", stub.gotRequest.ParentTaskID)
+	// The delegation intent (§7.2) is derived server-side from the request —
+	// the model cannot pin or spoof it through arguments.
+	expectedIntent := delegationIntentID(StartBackgroundTaskRequest{Title: "Исследовать модуль", Objective: "Полный аудит календарного модуля", ProjectID: "alpha", ParentTaskID: "parent-9"})
+	require.Equal(t, expectedIntent, stub.gotRequest.DelegationIntentID)
+	require.Len(t, stub.gotRequest.DelegationIntentID, 32)
 
 	// The model cannot spoof the server context through arguments: nothing
 	// but the declared fields is forwarded.
 	require.Empty(t, strings.TrimSpace(stub.gotRequest.ExecutionMode))
+	_, err = tool.run(context.Background(), map[string]any{
+		"title": "Проверить Redis", "objective": "диагностика", "project_id": "alpha", "delegation_intent_id": "spoofed",
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, stub.gotRequest.DelegationIntentID, expectedIntent, "a different assignment is a different intent")
+	require.NotEqual(t, "spoofed", stub.gotRequest.DelegationIntentID, "the intent never comes from the model")
+	_, err = tool.run(context.Background(), map[string]any{
+		"title": "Исследовать модуль", "objective": "Полный аудит календарного модуля", "project_id": "alpha", "parent_task_id": "parent-9",
+	})
+	require.NoError(t, err)
+	require.Equal(t, expectedIntent, stub.gotRequest.DelegationIntentID, "a replayed invocation reproduces the intent")
 
 	// Required fields are enforced by the tool itself.
 	_, err = tool.run(context.Background(), map[string]any{"title": "x"})
@@ -301,10 +364,11 @@ func TestAssistantTaskControlToolsContract(t *testing.T) {
 	_, err = read.run(context.Background(), map[string]any{})
 	require.ErrorContains(t, err, "task_id")
 
-	// amend_background_task: the instruction rides to the launcher's
-	// continuation path against the explicit reference.
+	// continue_background_task (ex-amend_background_task): the instruction rides
+	// to the launcher's continuation path against the explicit reference.
 	stub := &stubLaunchStarter{}
-	amend := buildAssistantAmendBackgroundTaskTool(stub, conversation, origin)
+	amend := buildAssistantContinueBackgroundTaskTool(stub, conversation, origin)
+	require.Equal(t, "continue_background_task", amend.def.Name)
 	require.Equal(t, []string{"task_id", "instruction"}, amend.def.Parameters["required"])
 	result, err = amend.run(context.Background(), map[string]any{"task_id": "task-a", "instruction": "добавь раздел о рисках"})
 	require.NoError(t, err)
@@ -315,19 +379,59 @@ func TestAssistantTaskControlToolsContract(t *testing.T) {
 	_, err = amend.run(context.Background(), map[string]any{"task_id": "task-a"})
 	require.ErrorContains(t, err, "instruction")
 
+	// The legacy alias (§6.1) is the same continuation under the retired name.
+	alias := buildAssistantAmendBackgroundTaskTool(stub, conversation, origin)
+	require.Equal(t, "amend_background_task", alias.def.Name)
+	require.Equal(t, alias.def.Parameters["required"], amend.def.Parameters["required"])
+	stub.gotAmendTask = ""
+	_, err = alias.run(context.Background(), map[string]any{"task_id": "task-b", "instruction": "ещё"})
+	require.NoError(t, err)
+	require.Equal(t, "task-b", stub.gotAmendTask, "the alias rides the same continuation path")
+
+	// add_run_instruction (docs/conversation-runtime-improvement.md §3.2/§6.1):
+	// an explicit run_id, the user's words, server-pinned origin — never a
+	// launch and never a guess of the target.
+	stub = &stubLaunchStarter{}
+	instruct := buildAssistantAddRunInstructionTool(stub, conversation, origin)
+	require.Equal(t, "add_run_instruction", instruct.def.Name)
+	require.Equal(t, []string{"run_id", "text"}, instruct.def.Parameters["required"])
+	result, err = instruct.run(context.Background(), map[string]any{"run_id": "run-a", "text": "проверь также persistence"})
+	require.NoError(t, err)
+	require.Contains(t, result, `"accepted":true`)
+	require.Contains(t, result, `"run_id":"run-a"`)
+	require.Equal(t, "run-a", stub.gotInstructRun)
+	require.Equal(t, "проверь также persistence", stub.gotInstructText)
+	require.Equal(t, "msg-1", stub.gotOrigin.ID, "the origin is server-pinned")
+	_, err = instruct.run(context.Background(), map[string]any{"run_id": "run-a"})
+	require.ErrorContains(t, err, "text")
+	// A finished run is the domain «stale» answer, not a tool error the model
+	// would retry: the launcher refused, the model offers a continuation.
+	stub.err = ErrRunNotActive
+	result, err = instruct.run(context.Background(), map[string]any{"run_id": "run-a", "text": "x"})
+	require.NoError(t, err)
+	require.Contains(t, result, `"status":"stale"`)
+	require.Contains(t, result, `"accepted":false`)
+	// Any other refusal (unknown run, no rights) stays an error for the model.
+	stub.err = workspace.ErrNotFound
+	_, err = instruct.run(context.Background(), map[string]any{"run_id": "run-x", "text": "x"})
+	require.ErrorIs(t, err, workspace.ErrNotFound)
+
 	// cancel_background_task: resolves the reference inside THIS conversation,
 	// then rides the launcher's cancellation service.
-	cancel := buildAssistantCancelBackgroundTaskTool(store, stub, conversation)
+	cancelStub := &stubLaunchStarter{}
+	cancel := buildAssistantCancelBackgroundTaskTool(store, cancelStub, conversation)
 	require.Equal(t, []string{"task_id"}, cancel.def.Parameters["required"])
 	result, err = cancel.run(context.Background(), map[string]any{"task_id": "task-b"})
 	require.NoError(t, err)
 	require.Contains(t, result, `"cancelled_runs":["run-b"]`)
-	require.Equal(t, "run-b", stub.gotCancelLink.RunID)
+	require.Equal(t, "run-b", cancelStub.gotCancelLink.RunID)
 	_, err = cancel.run(context.Background(), map[string]any{"task_id": "task-of-someone-else"})
 	require.ErrorIs(t, err, workspace.ErrNotFound)
 
 	// An unconfigured launcher refuses honestly instead of pretending.
-	_, err = buildAssistantAmendBackgroundTaskTool(nil, conversation, origin).run(context.Background(), map[string]any{"task_id": "task-a", "instruction": "x"})
+	_, err = buildAssistantContinueBackgroundTaskTool(nil, conversation, origin).run(context.Background(), map[string]any{"task_id": "task-a", "instruction": "x"})
+	require.ErrorContains(t, err, "not configured")
+	_, err = buildAssistantAddRunInstructionTool(nil, conversation, origin).run(context.Background(), map[string]any{"run_id": "run-a", "text": "x"})
 	require.ErrorContains(t, err, "not configured")
 	_, err = buildAssistantCancelBackgroundTaskTool(store, nil, conversation).run(context.Background(), map[string]any{"task_id": "task-a"})
 	require.ErrorContains(t, err, "not configured")

@@ -54,35 +54,6 @@ type conversationStore interface {
 
 type conversationTurnRunner func(context.Context, workspace.Conversation, []workspace.ConversationMessage, string) (string, error)
 
-// webTurnAbsorbFunc — хук докидки реплик, отправленных во время летящего
-// хода (зеркало run.user_note): ход вызывает его на границах шагов и
-// дописывает новые сообщения пользователя в свой контекст.
-type webTurnAbsorbFunc func() []llm.Message
-
-type conversationAbsorbKey struct{}
-
-func withConversationAbsorb(ctx context.Context, absorb webTurnAbsorbFunc) context.Context {
-	return context.WithValue(ctx, conversationAbsorbKey{}, absorb)
-}
-
-func conversationAbsorbFrom(ctx context.Context) webTurnAbsorbFunc {
-	absorb, _ := ctx.Value(conversationAbsorbKey{}).(webTurnAbsorbFunc)
-	return absorb
-}
-
-// turnNotePrefix рамкирует реплику, докинутую в летящий ход: модель встречает
-// её как дополнение к запросу в работе, а не как новую задачу (формулировка
-// повторяет userNotePrefix ранов — единый язык дополнений).
-const turnNotePrefix = "User follow-up for this conversation turn (sent while the agent was answering — treat it as an addendum to the request in progress, not a separate task):\n\n"
-
-func turnNoteMessage(message workspace.ConversationMessage) llm.Message {
-	text := strings.TrimSpace(conversationMessageText(message.Content))
-	if len(text) > 4096 {
-		text = text[:4096]
-	}
-	return llm.Message{Role: "user", Content: turnNotePrefix + text}
-}
-
 // dispatchTaskDirective — контракт прямого веб-хода (workspace_chat): ход без
 // инструментов отвечает честно и не изображает исполнения. Маркер
 // DISPATCH_TASK упразднён (docs/conversational-runtime-refactoring.md §12.5):
@@ -146,18 +117,56 @@ type webTurnDispatcher struct {
 	// inFlight tracks the cancellable model call of every running turn —
 	// the user's stop button (§13.1): key conversationID:sendMessageID.
 	inFlight sync.Map
-	// busy держит один летящий ход на разговор (conversationID → messageID):
-	// реплика, отправленная во время «раздумий», докидывается в контекст
-	// текущего хода (как run.user_note), а не порождает параллельный ход с
-	// отдельным контекстом. pending — очередь таких реплик.
-	busy    sync.Map
-	pending sync.Map
+	// slots is the overload guard (docs/conversation-runtime-improvement.md
+	// §4.3): bounded parallel turns per owner and per conversation. A turn
+	// that cannot get a slot waits with its row still `queued` — the limit
+	// never absorbs, merges or drops a message.
+	slots sync.Map
 }
 
-// webTurnPending — реплики, докинутые в летящий ход разговора.
-type webTurnPending struct {
-	mu   sync.Mutex
-	msgs []workspace.ConversationMessage
+// Turn concurrency limits (§4.3). Independent turns must not mean an
+// unbounded fan-out to the model: one conversation floods no faster than
+// perConversationTurnSlots, one owner holds at most perOwnerTurnSlots model
+// calls at a time. Waiting turns keep status `queued` and stay visible.
+const (
+	perConversationTurnSlots = 4
+	perOwnerTurnSlots        = 16
+)
+
+// turnSlotKey names one limiter bucket.
+type turnSlotKey struct {
+	scope string // "conversation" | "owner"
+	id    string
+}
+
+// acquireTurnSlots reserves one execution slot for a turn of conversation,
+// blocking while the limits are exhausted. Returns the release func.
+func (d *webTurnDispatcher) acquireTurnSlots(conversation workspace.Conversation) func() {
+	keys := []turnSlotKey{{scope: "conversation", id: conversation.ID}}
+	if conversation.OwnerID != "" {
+		keys = append(keys, turnSlotKey{scope: "owner", id: conversation.OwnerID})
+	}
+	for _, key := range keys {
+		d.turnSlot(key) <- struct{}{}
+	}
+	return func() {
+		for _, key := range keys {
+			<-d.turnSlot(key)
+		}
+	}
+}
+
+// turnSlot returns the counting semaphore of one limiter bucket. The map
+// entry outlives the turns it throttles — a bucket costs a few bytes per
+// conversation/owner, and CompareAndDelete racing an acquire could split one
+// bucket into two and break the limit.
+func (d *webTurnDispatcher) turnSlot(key turnSlotKey) chan struct{} {
+	limit := perConversationTurnSlots
+	if key.scope == "owner" {
+		limit = perOwnerTurnSlots
+	}
+	value, _ := d.slots.LoadOrStore(key, make(chan struct{}, limit))
+	return value.(chan struct{})
 }
 
 // webTurnFlight is one running turn's cancel handle. userCancelled tells a
@@ -177,49 +186,19 @@ func (d *webTurnDispatcher) webStore() (webTurnStore, bool) {
 	return store, ok
 }
 
-// dispatch hands one accepted turn to a detached goroutine. A message sent
-// while the conversation's turn is in flight is NOT a new turn: it queues as
-// a mid-turn note and the running turn splices it into its context at the
-// next model-round boundary (the run.user_note contract). True = absorbed.
-func (d *webTurnDispatcher) dispatch(conversation workspace.Conversation, message workspace.ConversationMessage) bool {
-	if _, loaded := d.busy.LoadOrStore(conversation.ID, message.ID); loaded {
-		queue := d.pendingFor(conversation.ID)
-		queue.mu.Lock()
-		queue.msgs = append(queue.msgs, message)
-		queue.mu.Unlock()
-		return true
-	}
-	go d.runTurn(conversation, message)
-	return false
-}
-
-func (d *webTurnDispatcher) pendingFor(conversationID string) *webTurnPending {
-	value, _ := d.pending.LoadOrStore(conversationID, &webTurnPending{})
-	return value.(*webTurnPending)
-}
-
-func (d *webTurnDispatcher) drainPending(conversationID string) []workspace.ConversationMessage {
-	queue := d.pendingFor(conversationID)
-	queue.mu.Lock()
-	defer queue.mu.Unlock()
-	if len(queue.msgs) == 0 {
-		return nil
-	}
-	msgs := queue.msgs
-	queue.msgs = nil
-	return msgs
-}
-
-func (d *webTurnDispatcher) pendingContains(conversationID, messageID string) bool {
-	queue := d.pendingFor(conversationID)
-	queue.mu.Lock()
-	defer queue.mu.Unlock()
-	for _, message := range queue.msgs {
-		if message.ID == messageID {
-			return true
-		}
-	}
-	return false
+// dispatch hands one accepted turn to a detached goroutine. EVERY message is
+// its own turn with its own context and its own answer (docs/conversation-
+// runtime-improvement.md §4.1/§4.2): a message sent while another turn of
+// the conversation is in flight never becomes a note to that turn — the only
+// path to a running executor is the explicit Run Instruction
+// (add_run_instruction / POST …/runs/{id}/note). The goroutine takes a
+// concurrency slot first (§4.3); a turn waiting for a slot stays `queued`.
+func (d *webTurnDispatcher) dispatch(conversation workspace.Conversation, message workspace.ConversationMessage) {
+	go func() {
+		release := d.acquireTurnSlots(conversation)
+		defer release()
+		d.runTurn(conversation, message)
+	}()
 }
 
 // Conversation Turn 2.0 lease (docs/conversational-runtime-refactoring.md
@@ -249,28 +228,6 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	flightKey := conversation.ID + ":" + message.ID
 	d.inFlight.Store(flightKey, flight)
 	defer d.inFlight.Delete(flightKey)
-	// Ход один на разговор: по завершении незабранные реплики уходят обычными
-	// ходами — их история уже включает этот ответ, контексты не разъезжаются.
-	defer func() {
-		d.busy.Delete(conversation.ID)
-		for _, left := range d.drainPending(conversation.ID) {
-			d.dispatch(conversation, left)
-		}
-	}()
-	// Докидка реплик, отправленных во время хода: модель встречает их на
-	// границах шагов (как run.user_note) — дополнение к запросу в работе.
-	absorb := func() []llm.Message {
-		notes := d.drainPending(conversation.ID)
-		if len(notes) == 0 {
-			return nil
-		}
-		messages := make([]llm.Message, 0, len(notes))
-		for _, note := range notes {
-			messages = append(messages, turnNoteMessage(note))
-			_ = store.SetConversationMessageStatus(context.Background(), note.ID, "completed")
-		}
-		return messages
-	}
 	turn, ok := d.resolveTurn(ctx, store, conversation, message)
 	if !ok {
 		return
@@ -326,7 +283,7 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	started := time.Now()
 	d.log.Info("web conversation turn started", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID, "trace", tokenKey)
 	emitConversationRuntimeEvent(context.Background(), d.events, turnStarted, conversation.ID, turn.ID, "", tokenKey, map[string]any{"message_id": message.ID, "through_seq": turn.ThroughSeq, "project_id": conversationProjectID(conversation)})
-	answer, err := d.turn(withConversationAbsorb(ctx, absorb), conversation, history, tokenKey)
+	answer, err := d.turn(ctx, conversation, history, tokenKey)
 	if err != nil {
 		if flight.userCancelled.Load() {
 			// The user's stop button (§13.1 «отмена пользователем»): park the
@@ -459,11 +416,6 @@ func (d *webTurnDispatcher) recoverStaleTurn(message workspace.ConversationMessa
 	if !ok {
 		return
 	}
-	// Реплика ждёт докидки в летящий ход — она не осиротела: скан не должен
-	// ни перезапускать её, ни закрывать как невостребованную.
-	if d.pendingContains(message.ConversationID, message.ID) {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conversation, err := store.GetConversation(ctx, message.ConversationID)
@@ -477,7 +429,7 @@ func (d *webTurnDispatcher) recoverStaleTurn(message workspace.ConversationMessa
 	}
 	// Разговор ушёл дальше без этого ответа (retry через ран переносит
 	// ответы transcript-синком): перезапуск старого хода внёс бы ответ задним
-	// числом — закрываем ход терминально, снимая блокировку очереди.
+	// числом — закрываем ход терминально.
 	if following, listErr := store.ListConversationMessages(ctx, conversation.ID, message.Sequence, 50); listErr == nil {
 		for _, candidate := range following {
 			if candidate.SenderType == "human" && candidate.Source == "workspace_chat" {
@@ -1172,13 +1124,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			return
 		}
 		created.Status = "queued"
-		// Поглощение (зеркало run.user_note): реплика, отправленная во время
-		// летящего хода, докидывается в его контекст на границе шага — отдельный
-		// ход и свой ответ ей не нужны (клиент узнаёт по `absorbed`).
-		if turns.dispatch(conversation, created) {
-			writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "turn": turn, "duplicate": false, "absorbed": true})
-			return
-		}
+		turns.dispatch(conversation, created)
 		writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "turn": turn, "duplicate": false})
 	})
 

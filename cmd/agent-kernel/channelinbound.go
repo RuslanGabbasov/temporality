@@ -1051,11 +1051,11 @@ func (l *channelInboundLoop) handleIntake(ctx context.Context, message agent.Inb
 	// The message is accepted into processing — the sender gets the read mark
 	// now, long before the answer lands.
 	l.markRead(ctx, channelSettings, message.ChatID, message.ID)
-	// A live routed run no longer captures the sender's next message
-	// (docs/conversational-runtime-refactoring.md §1.1 «активные задачи не
-	// захватывают разговор»): the message rides the conversation turn, and a
-	// change to running work is an explicit reference through the Lead's
-	// amend_background_task (§7.4), never an implicit steal.
+	// A live routed run never captures the sender's next message
+	// (docs/conversation-runtime-improvement.md §4.1): the message rides its
+	// own conversation turn; a change to RUNNING work is an explicit Run
+	// Instruction through the conversation agent's add_run_instruction, a continuation of a
+	// finished task is continue_background_task (§6.1) — never an implicit steal.
 	// The conversation runtime serves the message (docs/conversational-
 	// runtime-refactoring.md §12.5). A decline is a transient failure — the
 	// row stays visible in the Входящие list for a retry, never a silent drop

@@ -22,6 +22,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 
+	agent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/workspace"
 )
@@ -142,7 +143,7 @@ func TestLiveConversationLaunchRedriveFaultInjection(t *testing.T) {
 			Source: "workspace_chat", Status: "queued", Content: json.RawMessage(`{"text":"нужна работа"}`),
 		})
 		require.NoError(t, err)
-		taskID, runID := conversationLaunchIDs(convID, originID)
+		taskID, runID := conversationLaunchIDs(convID, originID, "")
 		require.NoError(t, store.ReserveConversationTask(ctx, conversation, originID,
 			workspace.Task{ID: taskID, ProjectID: projectID, AgentID: agentID, Title: "Работа", Prompt: "Цель работы"}, runID, ""))
 		// The recovery scan only sees reservations older than its grace window.
@@ -310,7 +311,7 @@ func TestLiveConversationTaskDeliversAndContinues(t *testing.T) {
 		Source: "workspace_chat", Status: "completed", Content: json.RawMessage(`{"text":"сделай работу"}`),
 	})
 	require.NoError(t, err)
-	taskID, runID := conversationLaunchIDs(convID, originID)
+	taskID, runID := conversationLaunchIDs(convID, originID, "")
 
 	// The launch reserves its durable delivery promise: the outbox row exists
 	// before any answer, keyed deterministically by the run.
@@ -360,7 +361,7 @@ func TestLiveConversationTaskDeliversAndContinues(t *testing.T) {
 
 	// A stuck pre-fix link ('active' over a finished run, no delivery row)
 	// heals on the continuation attempt instead of refusing forever.
-	taskID2, runID2 := conversationLaunchIDs(convID, originID+"-stuck")
+	taskID2, runID2 := conversationLaunchIDs(convID, originID+"-stuck", "")
 	origin2 := originID + "-stuck"
 	_, _, err = store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
 		ID: origin2, ConversationID: convID, SenderType: "human", SenderID: owner,
@@ -393,4 +394,160 @@ func mustConversationTasks(t *testing.T, ctx context.Context, store *workspace.S
 	links, err := store.ListConversationTasks(ctx, convID)
 	require.NoError(t, err)
 	return links
+}
+
+// signalTemporalStub records the kernel.user_note signals of the Run
+// Instruction path and answers with the production fault modes — a workflow
+// that is gone (the run finished and closed) or a transport failure.
+type signalRecord struct {
+	workflowID string
+	signal     string
+}
+
+type signalTemporalStub struct {
+	client.Client
+	mu       sync.Mutex
+	signals  []signalRecord
+	notes    []agent.UserNote
+	notFound bool
+	err      error
+}
+
+func (s *signalTemporalStub) SignalWorkflow(_ context.Context, workflowID, _ string, signal string, arg interface{}) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.signals = append(s.signals, signalRecord{workflowID: workflowID, signal: signal})
+	if note, ok := arg.(agent.UserNote); ok {
+		s.notes = append(s.notes, note)
+	}
+	if s.notFound {
+		return &serviceerror.NotFound{}
+	}
+	return s.err
+}
+
+// TestLiveConversationRunInstruction pins the explicit Run Instruction
+// (docs/conversation-runtime-improvement.md §3.2/§8): the run is resolved
+// inside THIS conversation, a live run gets the kernel.user_note signal plus
+// the traced run.user_note journal event, a finished run answers stale, and a
+// foreign or unknown run is not found — never a signal.
+func TestLiveConversationRunInstruction(t *testing.T) {
+	store, db := liveDiagStore(t)
+	ctx := context.Background()
+	suffix := fmt.Sprint(time.Now().UnixNano())
+	owner, agentID, projectID := "instruct-user-"+suffix, "instruct-agent-"+suffix, "instruct-project-"+suffix
+	convID, foreignConvID := "instruct-conv-"+suffix, "instruct-conv-other-"+suffix
+
+	_, err := db.ExecContext(ctx, `INSERT INTO workspace_user (id, name, role, active) VALUES ($1, 'Instruct owner', 'admin', true)`, owner)
+	require.NoError(t, err)
+	require.NoError(t, store.CreateAgent(ctx, &workspace.Agent{ID: agentID, Name: "Instruct executor", Model: "instruct-model", Provider: "instruct-test", Enabled: true}))
+	require.NoError(t, store.CreateProject(ctx, &workspace.Project{ID: projectID, Name: "Instruct", DefaultAgentID: agentID, IntakeEnabled: true}))
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: convID, OwnerID: owner, AgentID: "lead"}))
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: foreignConvID, OwnerID: owner, AgentID: "lead"}))
+	t.Cleanup(func() {
+		for _, id := range []string{convID, foreignConvID} {
+			for _, stmt := range []string{
+				`DELETE FROM conversation_task WHERE conversation_id=$1`,
+				`DELETE FROM conversation_turn WHERE conversation_id=$1`,
+				`DELETE FROM conversation_message WHERE conversation_id=$1`,
+				`DELETE FROM conversation WHERE id=$1`,
+			} {
+				_, _ = db.ExecContext(ctx, stmt, id)
+			}
+		}
+		for _, stmt := range []string{
+			`DELETE FROM workspace_run WHERE project_id=$1`,
+			`DELETE FROM workspace_task WHERE project_id=$1`,
+			`DELETE FROM workspace_project WHERE id=$1`,
+		} {
+			_, _ = db.ExecContext(ctx, stmt, projectID)
+		}
+		_, _ = db.ExecContext(ctx, `DELETE FROM workspace_agent WHERE id=$1`, agentID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM workspace_user WHERE id=$1`, owner)
+	})
+
+	temporal := &signalTemporalStub{}
+	outbox := &captureConversationOutbox{}
+	launcher := &conversationTaskLauncher{
+		ws: store, temporal: temporal, events: outbox,
+		sourceID: "live-instruct", taskQueue: "test-task-queue", log: slog.Default(),
+	}
+	conversation := workspace.Conversation{ID: convID, OwnerID: owner, AgentID: "lead"}
+	origin := workspace.ConversationMessage{ID: "instruct-origin-" + suffix, ConversationID: convID, SenderType: "human", SenderID: owner}
+
+	// seed reserves one task of this conversation with a run in the given
+	// stored status, plus (optionally) a task of another conversation.
+	seed := func(taskID, runID, status string) workspace.Task {
+		t.Helper()
+		task := workspace.Task{ID: taskID, ProjectID: projectID, AgentID: agentID, Title: "Диагностика", Prompt: "Цель"}
+		require.NoError(t, store.ReserveConversationTask(ctx, conversation, origin.ID, task, runID, ""))
+		require.NoError(t, store.ActivateMatrixConversationTask(ctx, convID, taskID, runID))
+		require.NoError(t, store.CreateRun(ctx, &workspace.Run{ID: runID, RunID: runID, TaskID: taskID, ProjectID: projectID, AgentID: agentID, Status: status}))
+		return task
+	}
+	liveTask, liveRun := "instruct-task-live-"+suffix, "instruct-run-live-"+suffix
+	seed(liveTask, liveRun, "started")
+	doneTask, doneRun := "instruct-task-done-"+suffix, "instruct-run-done-"+suffix
+	seed(doneTask, doneRun, "completed")
+	foreignTask, foreignRun := "instruct-task-foreign-"+suffix, "instruct-run-foreign-"+suffix
+	foreignOrigin := workspace.ConversationMessage{ID: "instruct-origin-other-" + suffix, ConversationID: foreignConvID, SenderType: "human", SenderID: owner}
+	require.NoError(t, store.ReserveConversationTask(ctx, workspace.Conversation{ID: foreignConvID, OwnerID: owner}, foreignOrigin.ID,
+		workspace.Task{ID: foreignTask, ProjectID: projectID, AgentID: agentID, Title: "Чужая", Prompt: "Цель"}, foreignRun, ""))
+	require.NoError(t, store.CreateRun(ctx, &workspace.Run{ID: foreignRun, RunID: foreignRun, TaskID: foreignTask, ProjectID: projectID, AgentID: agentID, Status: "started"}))
+
+	// A running run of THIS conversation: the signal rides the existing
+	// kernel.user_note boundary with the stable workflow id, and the journal
+	// carries the conversation trace (§8.2).
+	result, err := launcher.AddRunInstruction(ctx, conversation, origin, liveRun, "  проверь также persistence  ")
+	require.NoError(t, err)
+	require.True(t, result.Accepted)
+	require.Equal(t, liveRun, result.RunID)
+	require.Equal(t, liveTask, result.TaskID)
+	require.Equal(t, "started", result.Status)
+	temporal.mu.Lock()
+	require.Len(t, temporal.signals, 1)
+	require.Equal(t, workflowIDFor("live-instruct", projectID, liveRun), temporal.signals[0].workflowID)
+	require.Equal(t, agent.UserNoteSignal, temporal.signals[0].signal)
+	require.Equal(t, agent.UserNote{MessageID: origin.ID, Text: "проверь также persistence", ActorID: owner}, temporal.notes[0])
+	temporal.mu.Unlock()
+	event, found := outbox.last(liveTask)
+	require.True(t, found, "the instruction is journaled as run.user_note")
+	require.Equal(t, "run.user_note", event.Type)
+	require.Equal(t, liveRun, event.Context.Run)
+	require.Equal(t, convID, event.Data["conversation_id"])
+	require.Equal(t, origin.ID, event.Data["message_id"])
+	require.Equal(t, liveTask, event.Data["task_id"])
+	require.Equal(t, "signalled", event.Data["delivery"])
+
+	// A finished run is the domain «stale» — no signal, the conversation agent offers a continuation.
+	_, err = launcher.AddRunInstruction(ctx, conversation, origin, doneRun, "ещё")
+	require.ErrorIs(t, err, ErrRunNotActive)
+
+	// A run of another conversation and an unknown run are not found — never
+	// a signal to somebody else's executor.
+	_, err = launcher.AddRunInstruction(ctx, conversation, origin, foreignRun, "ещё")
+	require.ErrorIs(t, err, workspace.ErrNotFound)
+	_, err = launcher.AddRunInstruction(ctx, conversation, origin, "instruct-run-unknown-"+suffix, "ещё")
+	require.ErrorIs(t, err, workspace.ErrNotFound)
+
+	// The owner's own message is the actor — a foreign or agent origin refuses.
+	_, err = launcher.AddRunInstruction(ctx, conversation,
+		workspace.ConversationMessage{ID: "x", ConversationID: convID, SenderType: "human", SenderID: "someone-else"}, liveRun, "ещё")
+	require.Error(t, err)
+	_, err = launcher.AddRunInstruction(ctx, conversation,
+		workspace.ConversationMessage{ID: origin.ID, ConversationID: foreignConvID, SenderType: "human", SenderID: owner}, liveRun, "ещё")
+	require.Error(t, err)
+
+	// A workflow that is gone (terminal and closed) is stale, not accepted —
+	// and the journal records the failed delivery (§8.2).
+	temporal.notFound = true
+	_, err = launcher.AddRunInstruction(ctx, conversation, origin, liveRun, "ещё")
+	require.ErrorIs(t, err, ErrRunNotActive)
+	event, found = outbox.last(liveTask)
+	require.True(t, found)
+	require.Equal(t, "failed", event.Data["delivery"])
+	require.NotEmpty(t, event.Data["delivery_error"])
+	temporal.mu.Lock()
+	require.Len(t, temporal.signals, 2, "refusals before the signal never reached Temporal")
+	temporal.mu.Unlock()
 }

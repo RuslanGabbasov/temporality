@@ -1745,16 +1745,6 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     }))
   }
 
-  /** Append one line to a running message's activity feed — the immediate
-   * confirmation for a mid-run note (the journaled run.user_note event lands
-   * only at the next turn boundary, minutes later). */
-  const appendStreamLine = (convId: string, runId: string, line: string) => {
-    setConversations((prev) => prev.map((c) => {
-      if (c.id !== convId) return c
-      return { ...c, messages: c.messages.map((m) => m.runId === runId ? { ...m, streamLines: [...(m.streamLines ?? []), { text: line }] } : m) }
-    }))
-  }
-
   const streamRun = (runId: string, convId: string, opts?: { tail?: boolean }) => {
     const token = localStorage.getItem('temporality_token') ?? ''
     // Общий контракт восстановления (@temporality/ui-core): курсор последней
@@ -2791,53 +2781,11 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
 
     const sendAttachments = sentAttachments.length ? sentAttachments : undefined
 
-    // A message sent while this conversation's run is still executing is an
-    // addendum to THAT run (kernel.user_note signal lands at the nearest turn
-    // boundary), not a new parallel run. It renders as a timestamped
-    // reply under the ORIGINAL task message — not as a dangling message at
-    // the bottom, below the model's answer.
-    const runningMsg = conv.messages.filter((m) => m.role === 'assistant' && m.status === 'running' && m.runId).pop()
-    if (runningMsg?.runId) {
-      const noteParts: string[] = []
-      if (content) noteParts.push(content)
-      // Files travel as sandbox paths only — same convention as the prompt.
-      if (sentAttachments.length) noteParts.push(sentAttachments.map((a) => `[Attached file: ${a.path}]`).join('\n'))
-      try {
-        await workspaceApi.appendRunNote(runningMsg.runId, noteParts.join('\n\n'), project)
-        // Attach the addendum to the last user message (the task source).
-        const lastUserIdx = conv.messages.map((m) => m.role).lastIndexOf('user')
-        if (lastUserIdx >= 0) {
-          setConversations((prev) => prev.map((c) => {
-            if (c.id !== conv.id) return c
-            const messages = c.messages.map((m, idx) => idx === lastUserIdx ? {
-              ...m,
-              addenda: [...(m.addenda ?? []), { text: content, at: new Date(), attachments: sendAttachments }],
-            } : m)
-            return { ...c, messages }
-          }))
-        } else {
-          // No user message to attach to (defensive) — keep the old marker.
-          appendStreamLine(conv.id, runningMsg.runId, t('chat.note.sent') ?? 'Sent to the current run')
-        }
-        setLoading(false)
-        return
-      } catch (noteErr) {
-        if (!(noteErr instanceof ApiError && noteErr.status === 409)) {
-          setError(message(noteErr))
-          // The note never left — put the text and files back into the
-          // composer instead of dropping them (messenger-style: a failed
-          // send keeps its content editable).
-          setInputValue(content)
-          if (sentAttachments.length) setAttachments(sentAttachments)
-          setLoading(false)
-          return
-        }
-        // 409: the run reached its terminal state between the UI update and
-        // the signal — fall through and start a fresh run over the full
-        // history, which already includes this message.
-      }
-    }
-
+    // Every message is its own conversation turn with its own answer (docs/
+    // conversation-runtime-improvement.md §4.1): a message sent while another
+    // turn or a background run is in flight is NEVER redirected to that run.
+    // Reaching a running executor is an explicit action (Run Instruction), not
+    // a side effect of sending a chat message.
     const userMsg: ChatMessage = { id: randomUUID(), role: 'user', content, timestamp: new Date(), attachments: sendAttachments }
     // Sending implies reading the reply: always follow it from the bottom,
     // even if the user was browsing history a moment ago.
@@ -2934,17 +2882,6 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         // server ID. Both SSE and parent_message_id use that returned ID.
         const directMessageID = result.message.id
         const directSequence = result.message.sequence
-        if (result.absorbed) {
-          // Реплика докинута в контекст летящего хода (как run.user_note):
-          // ответ придёт в его баллон, отдельная заглушка и наблюдение
-          // этому сообщению не нужны.
-          setConversations((prev) => prev.map((c) => c.id !== updatedConv.id ? c : ({
-            ...c, messages: c.messages.filter((m) => m.id !== directAssistantID),
-          })))
-          clearSendErrors(conv.id)
-          directAssistantID = null
-          return
-        }
         if (result.response?.id) {
           // Duplicate-recovery fast path: durable-ответ уже был — рендерим сразу.
           const responseBody = result.response.content

@@ -240,9 +240,12 @@ func TestAssistantLimitsFinishLookupThenWrite(t *testing.T) {
 func TestAssistantToolPromptLineCompletesInTurn(t *testing.T) {
 	tools := buildConversationAssistantTools(nil, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "", workspace.ConversationMessage{}, nil, nil)
 	line := assistantToolPromptLine(tools)
-	require.Contains(t, line, "create_task")
+	require.Contains(t, line, "start_background_task")
+	require.Contains(t, line, "add_run_instruction")
 	require.Contains(t, line, "IN THIS TURN", "the line must counter the halfway stop: «бронь — следующим ходом»")
-	require.NotContains(t, line, "read-only", "assistant tier carries real writes")
+	require.NotContains(t, line, "create_meeting", "no direct writes are announced to the model (§5.2)")
+	require.NotContains(t, line, "notify_human")
+	require.NotContains(t, line, "read-only", "the Task Runtime entries are real actions")
 }
 
 // Инцидент 2026-12-05: ход упирался в бюджет и финальный раунд честно

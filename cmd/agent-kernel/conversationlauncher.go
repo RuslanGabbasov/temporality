@@ -25,9 +25,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/kernel/cost"
 	"github.com/temporality-project/temporality/kernel/quota"
+	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/workspace"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
@@ -54,6 +56,11 @@ type StartBackgroundTaskRequest struct {
 	ContextRefs        []startBackgroundTaskRef `json:"context_refs"`
 	ParentTaskID       string                   `json:"parent_task_id"`
 	ExecutionMode      string                   `json:"execution_mode"`
+	// DelegationIntentID separates the independent assignments of ONE turn
+	// (docs/conversation-runtime-improvement.md §7.2): the tool layer derives
+	// it server-side from the invocation, never from the model's arguments.
+	// Empty keeps the legacy one-task-per-message identity.
+	DelegationIntentID string `json:"delegation_intent_id,omitempty"`
 }
 
 // StartBackgroundTaskResult reports the reserved work (§5.2): the user must
@@ -68,14 +75,33 @@ type StartBackgroundTaskResult struct {
 	Title     string `json:"title"`
 }
 
+// RunInstructionResult reports an explicit Run Instruction (§3.2/§8.1):
+// accepted by the system and handed to the workflow. "accepted" is NOT
+// "processed by the executor" — the note drains at the executor's nearest
+// turn boundary (kernel.user_note).
+type RunInstructionResult struct {
+	Accepted bool   `json:"accepted"`
+	RunID    string `json:"run_id"`
+	TaskID   string `json:"task_id"`
+	Status   string `json:"status"`
+}
+
+// ErrRunNotActive is the domain answer of a Run Instruction to a run that
+// already reached a terminal state (§8.1 «stale»): the conversation agent may then offer a
+// continuation of the task as a new run.
+var ErrRunNotActive = errors.New("the run is not active anymore")
+
 // backgroundTaskStarter is the surface the assistant task tools bind to
 // (docs/conversational-runtime-refactoring.md §9.2) — the launcher implements
-// it; tests stub it: the launch, the amendment (§7.4) and the cancellation of
-// background work, all with server-pinned conversation context. Amend scopes
-// the task to the conversation itself; cancel takes a resolved Task Reference.
+// it; tests stub it: the launch, the continuation, the explicit Run Instruction
+// and the cancellation of background work, all with server-pinned conversation
+// context. Continue scopes the task to the conversation itself; instruct takes
+// a run resolved inside the conversation; cancel takes a resolved Task
+// Reference.
 type backgroundTaskStarter interface {
 	StartBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, request StartBackgroundTaskRequest) (StartBackgroundTaskResult, error)
 	AmendBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, taskID, instruction string) (StartBackgroundTaskResult, error)
+	AddRunInstruction(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, runID, text string) (RunInstructionResult, error)
 	CancelBackgroundTask(ctx context.Context, conversation workspace.Conversation, link workspace.ConversationTask, task workspace.Task) ([]string, error)
 }
 
@@ -107,12 +133,33 @@ var conversationLaunchRegistry atomic.Pointer[conversationTaskLauncher]
 const conversationLaunchOp = "start_background_task"
 
 // conversationLaunchIDs derives the deterministic Task/Run identity from the
-// launch key (§6.3): a replayed call — a crashed retry, a duplicated tool
+// launch key (§7.2): conversation_id + turn (the origin message)
+// + delegation_intent_id. A replayed call — a crashed retry, a duplicated tool
 // invocation — converges on the SAME reservation instead of starting a second
-// task.
-func conversationLaunchIDs(conversationID, originMessageID string) (taskID, runID string) {
-	taskID = "bgtask-" + stableConversationKey(conversationID, originMessageID, conversationLaunchOp)
+// task; a different intent of the same turn gets its own task. An empty
+// intent keeps the legacy one-task-per-message key.
+func conversationLaunchIDs(conversationID, originMessageID, intentID string) (taskID, runID string) {
+	parts := []string{conversationID, originMessageID, conversationLaunchOp}
+	if intentID != "" {
+		parts = append(parts, intentID)
+	}
+	taskID = "bgtask-" + stableConversationKey(parts...)
 	return taskID, taskID + "-run"
+}
+
+// delegationIntentID is the server-side identity of ONE delegation intent
+// (§7.2 «Не полагаться исключительно на генерируемый моделью идентификатор»):
+// it is derived from what the intent IS, not from the provider's tool-call id
+// — a retry of the turn after a crash reproduces the same intent from the
+// same request and finds the same reservation, while three different
+// assignments in one message produce three different tasks.
+func delegationIntentID(request StartBackgroundTaskRequest) string {
+	return stableConversationKey(
+		strings.TrimSpace(request.Title),
+		strings.TrimSpace(request.Objective),
+		strings.TrimSpace(request.ProjectID),
+		strings.TrimSpace(request.ParentTaskID),
+	)
 }
 
 // matrixContinuationRunID derives the identity of an amendment follow-up
@@ -189,7 +236,7 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 	if !ok {
 		return StartBackgroundTaskResult{}, errors.New("cannot resolve the conversation owner's permissions")
 	}
-	taskID, runID := conversationLaunchIDs(conversation.ID, origin.ID)
+	taskID, runID := conversationLaunchIDs(conversation.ID, origin.ID, request.DelegationIntentID)
 	result := StartBackgroundTaskResult{TaskID: taskID, RunID: runID, ProjectID: project.ID, Title: title}
 
 	// Idempotency (§6.3): an existing reservation for this launch key is the
@@ -303,6 +350,9 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 	execContext["conversation_id"] = conversation.ID
 	execContext["origin_message_id"] = origin.ID
 	execContext["launch_op"] = conversationLaunchOp
+	if request.DelegationIntentID != "" {
+		execContext["delegation_intent_id"] = request.DelegationIntentID
+	}
 	if err := l.ws.CreateRun(ctx, &workspace.Run{
 		ID: runID, RunID: runID, TaskID: taskID, ProjectID: project.ID, AgentID: agentID,
 		AgentVersion: input.AgentVersion, Status: "started", Model: input.Model, ExecContext: execContext,
@@ -678,6 +728,141 @@ func (l *conversationTaskLauncher) CancelBackgroundTask(ctx context.Context, con
 	}
 	emitConversationRuntimeEvent(ctx, l.events, taskCancelled, conversation.ID, "", task.ID, link.RunID, map[string]any{"cancelled_runs": cancelled, "project_id": task.ProjectID})
 	return cancelled, nil
+}
+
+// AddRunInstruction is the explicit Run Instruction (docs/conversation-runtime-
+// improvement.md §3.2/§8): the ONLY way a conversation message reaches a
+// running executor. The run is addressed explicitly and resolved INSIDE this
+// conversation — a run of another conversation, or an unknown id, is
+// ErrNotFound; a run that already finished is ErrRunNotActive («stale»), so
+// the conversation agent can offer a continuation instead. Delivery rides the existing
+// kernel.user_note signal: the executor drains the note at its nearest turn
+// boundary under its own mandate, permissions and HITL — the instruction
+// never bypasses them (§8.3). The journal event (§8.2) records the accepted
+// note with its conversation/turn/message/actor/run/task context and the
+// delivery outcome; "accepted" means handed to the workflow, not processed.
+func (l *conversationTaskLauncher) AddRunInstruction(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, runID, text string) (RunInstructionResult, error) {
+	if l == nil || l.ws == nil || l.temporal == nil {
+		return RunInstructionResult{}, errors.New("task launcher is not configured")
+	}
+	text = strings.TrimSpace(text)
+	if runID == "" || text == "" {
+		return RunInstructionResult{}, errors.New("run_id and text are required")
+	}
+	// Server-side actor pinning (§5.2/§8.1 «Не доверять значениям, переданным
+	// моделью»): the instruction speaks for the conversation owner from their
+	// own message.
+	if conversation.OwnerID == "" || origin.ConversationID != conversation.ID ||
+		origin.SenderType != "human" || origin.SenderID != conversation.OwnerID {
+		return RunInstructionResult{}, errors.New("add_run_instruction requires a message from the conversation owner")
+	}
+	// Resolve the run inside THIS conversation by its task link — the link is
+	// the durable record that the task was requested from here.
+	links, err := l.ws.ListConversationTasks(ctx, conversation.ID)
+	if err != nil {
+		return RunInstructionResult{}, err
+	}
+	run, err := l.ws.GetRun(ctx, runID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return RunInstructionResult{}, workspace.ErrNotFound
+	}
+	if err != nil {
+		return RunInstructionResult{}, err
+	}
+	var link workspace.ConversationTask
+	for _, candidate := range links {
+		if candidate.TaskID == run.TaskID {
+			link = candidate
+			break
+		}
+	}
+	if link.TaskID == "" {
+		return RunInstructionResult{}, workspace.ErrNotFound
+	}
+	// The owner must still hold a writer role in the project (§8.3) — the
+	// same effective-role check a run launch goes through.
+	sender, err := senderUser(ctx, l.ws, conversation.OwnerID)
+	if err != nil {
+		return RunInstructionResult{}, err
+	}
+	principal, ok := l.ws.PrincipalForUser(ctx, l.log, sender.ID)
+	if !ok {
+		return RunInstructionResult{}, errors.New("cannot resolve the conversation owner's permissions")
+	}
+	effective, err := projectAccessRole(ctx, l.ws, &principal, run.ProjectID)
+	if err != nil {
+		return RunInstructionResult{}, err
+	}
+	if effective < controlplane.RoleWriter {
+		return RunInstructionResult{}, errors.New("the conversation owner may not act in this project")
+	}
+	// Live state (the same lazy materialization the task readers use): the
+	// stored row alone stays "started" forever, a finished run must read
+	// stale here instead of failing at the signal.
+	status := run.Status
+	if l.resolveRun != nil {
+		if live, lerr := l.resolveRun(ctx, run.ProjectID, runID); lerr == nil {
+			status = live.Status
+		}
+	}
+	if !liveRunStatus(status) {
+		return RunInstructionResult{}, ErrRunNotActive
+	}
+	note := agent.UserNote{MessageID: origin.ID, Text: text, ActorID: sender.ID}
+	rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
+	defer cancel()
+	// The workflow drains the note at the nearest turn boundary; a terminal
+	// or unknown workflow refuses here — reported as stale, never as success.
+	signalErr := l.temporal.SignalWorkflow(rpcCtx, workflowIDFor(l.sourceID, run.ProjectID, runID), "", agent.UserNoteSignal, note)
+	result := RunInstructionResult{RunID: runID, TaskID: run.TaskID, Status: status}
+	l.journalRunInstruction(ctx, conversation, origin, link, run, text, sender.ID, signalErr)
+	if signalErr != nil {
+		var notFound *serviceerror.NotFound
+		if errors.As(signalErr, &notFound) {
+			return RunInstructionResult{}, ErrRunNotActive
+		}
+		return RunInstructionResult{}, signalErr
+	}
+	result.Accepted = true
+	return result, nil
+}
+
+// journalRunInstruction records the Run Instruction in the run's journal
+// (§8.2 run.user_note) — the same event the executor's note boundary writes,
+// extended with the conversation trace: conversation, turn, message, actor,
+// run, task, the text and the delivery outcome. Best-effort like every
+// observation write: a failed enqueue never fails the instruction.
+func (l *conversationTaskLauncher) journalRunInstruction(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, link workspace.ConversationTask, run workspace.Run, text, actorID string, deliveryErr error) {
+	if l.events == nil {
+		return
+	}
+	now := time.Now().UTC()
+	data := map[string]any{
+		"turn": 0, "actor_id": actorID, "text": text, "source": "conversation",
+		"conversation_id": conversation.ID,
+		"turn_id":         stableConversationMessageID("turn", conversation.ID, origin.ID),
+		"message_id":      origin.ID,
+		"task_id":         link.TaskID,
+		"accepted_at":     now,
+	}
+	if deliveryErr != nil {
+		data["delivery"] = "failed"
+		data["delivery_error"] = deliveryErr.Error()
+	} else {
+		data["delivery"] = "signalled"
+	}
+	ev := observation.Event{
+		Schema:     observation.Schema,
+		EventID:    "conversation/run.user_note/" + run.ID + "/" + now.Format("20060102T150405.000000000"),
+		OccurredAt: now,
+		Source:     observation.Source{ID: "kernel", Integration: "temporality-conversation", Version: "1"},
+		Context:    observation.Context{Run: run.ID, Actor: observation.Actor{ID: actorID, Type: "user"}},
+		Type:       "run.user_note",
+		Data:       data,
+	}
+	if err := l.events.Enqueue(ctx, ev); err != nil {
+		l.log.Warn("conversation run instruction journal", "conversation", conversation.ID, "run", run.ID, "error", err)
+	}
 }
 
 // RedriveStarting recovers reservations whose Temporal start was lost between

@@ -86,7 +86,7 @@ const directToolBudgetNudge = "Tool budget is exhausted. Answer now using only w
 // never end «Инструментальный бюджет исчерпан — запустить не могу» (incident
 // 2026-12-05, repeated across turns): running out of rounds takes away the
 // lookups, never the power to launch.
-const assistantToolFinalNudge = "The tool budget is almost exhausted — this is your LAST chance to act, and start_background_task (or amend_background_task for an existing task) is still available in this round. If the request is a work assignment and you have not launched it yet, call it RIGHT NOW — never answer that you cannot launch. If the work is already launched or the request is not an assignment, answer from what the tool results above already contain; if that is not enough, say exactly what is missing — do not guess."
+const assistantToolFinalNudge = "The tool budget is almost exhausted — this is your LAST chance to act, and the Task Runtime tools (start_background_task for a new assignment, continue_background_task to continue a finished task, add_run_instruction for a running executor) are still available in this round. If the request is a work assignment and you have not launched it yet, call it RIGHT NOW — never answer that you cannot launch. If the work is already launched or the request is not an assignment, answer from what the tool results above already contain; if that is not enough, say exactly what is missing — do not guess."
 
 // assistantToolBudgetNudge closes an assistant turn AFTER the launch chance
 // was used (or the launch failed): report from the gathered data — including
@@ -253,6 +253,19 @@ func capDirectToolResult(result string) string {
 	return string(runes[:directToolResultCap]) + "\n…(result truncated)"
 }
 
+// isLaunchTool names the launch family that survives the spent budget: a
+// new assignment, a continuation of a finished task and an explicit
+// instruction to a running executor are the three ways to move work into the
+// Task Runtime (docs/conversation-runtime-improvement.md §6.1). The legacy
+// alias rides along until it is retired.
+func isLaunchTool(name string) bool {
+	switch name {
+	case "start_background_task", "continue_background_task", "amend_background_task", "add_run_instruction":
+		return true
+	}
+	return false
+}
+
 // resolveConversationTurnAnswerWithTools runs the direct-turn model loop with
 // the lightweight tier: model rounds may carry tool calls, the lookups
 // execute locally, and the phase budget converts into a demand to answer
@@ -273,27 +286,18 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 	messages := request.Messages
 	usedTools := false
 	round, consecutiveFailures := 0, 0
-	// Реплики, отправленные во время хода (run.user_note-контракт), встречают
-	// модель на границах шагов: messages остаётся append-only (префикс
-	// промпт-кэша стабилен), дополнение попадает в ближайший ещё не
-	// собранный раунд.
-	absorb := conversationAbsorbFrom(ctx)
 	// The launch family rides the FINAL round even when the budget is spent:
-	// an assignment must stay launchable to the very end (§4.2) — the calls
-	// are idempotent per origin (§6.3/§7.4), so a repeat converges.
+	// An assignment must stay launchable to the very end (§4.2) — the calls
+	// are idempotent per origin + delegation intent (§7.2), so a repeat
+	// converges.
 	var launchTools []llm.ToolDef
 	for _, tool := range tools {
-		if tool.def.Name == "start_background_task" || tool.def.Name == "amend_background_task" {
+		if isLaunchTool(tool.def.Name) {
 			launchTools = append(launchTools, tool.def)
 		}
 	}
 	finalLaunchSpent := false
 	for {
-		if absorb != nil {
-			if notes := absorb(); len(notes) > 0 {
-				messages = append(messages, notes...)
-			}
-		}
 		req := request
 		req.Messages = messages
 		last := round >= limits.rounds || !time.Now().Before(deadline)
@@ -416,7 +420,7 @@ func assistantToolPromptLine(tools []directTool) string {
 	for i := range tools {
 		names = append(names, tools[i].def.Name)
 	}
-	return "Assistant tools are available for this turn: " + strings.Join(names, ", ") + ". Lookups (my_day, find_slot, task_status, knowledge_search) and writes (create_task, create_task_block, create_meeting, notify_human) are real: report only actions you actually took. Complete the whole requested flow IN THIS TURN — look up what you need, then perform the requested action; never stop halfway and ask the user to repeat the request next turn. An assignment never needs confirmation — the launch call goes out in this same turn; a promise («приступаю») or a question («начать?») is a failed turn. Batch independent lookups into one round. Pack EVERY required argument of a write tool completely before calling it; if a tool answers with an error about its arguments, fix them and call it again immediately — one failed call is never the final answer."
+	return "Assistant tools are available for this turn: " + strings.Join(names, ", ") + ". Lookups (my_day, find_slot, task_status, get_task_details, knowledge_search, workspace_*) are real reads; the only writes are the Task Runtime entries (start_background_task, continue_background_task, add_run_instruction, cancel_background_task). Report only actions you actually took. Complete the whole requested flow IN THIS TURN — look up what you need, then perform the requested action; never stop halfway and ask the user to repeat the request next turn. An assignment never needs confirmation — the launch call goes out in this same turn; a promise («приступаю») or a question («начать?») is a failed turn. Batch independent lookups into one round. Pack EVERY required argument of a tool completely before calling it; if a tool answers with an error about its arguments, fix them and call it again immediately — one failed call is never the final answer."
 }
 
 // buildConversationDirectTools wires the tier for one conversation. No

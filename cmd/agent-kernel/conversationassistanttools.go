@@ -29,18 +29,17 @@ import (
 )
 
 // conversationAssistantDirective — контракт ассистентского хода (docs/
-// conversational-runtime-refactoring.md §4.3): Lead сам выбирает способ
-// исполнения — ответ, инструменты, уточнение или эскалация через
-// start_background_task (единственная штатная точка перехода в Task Runtime,
-// §5). Семантический роутинг упразднён: глаголы и активные задачи не
-// определяют маршрут; отдельное подтверждение запуска не требуется (§1.1).
-// Одна директива на все транспорты — различия веб/каналы упразднены
-// (§12.5: форматирование и ограничения длины остаются заботой адаптеров).
-// Правила 1–3 заострены после инцидента 2026-12-05: модель упорно не
-// стартовала работу с первого хода — приходилось «уговаривать» по 2–3
-// реплики. Поручение = заказ: запуск в этом же ходе, без подтверждений и
-// без «приступаю» вместо вызова.
-const conversationAssistantDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You decide how to execute each request. Tools: my_day (the user's day plan), find_slot (meeting slots across calendars — colleague data is busy intervals only), create_meeting (writes the owner's own connected calendar only, no invitations are sent to other people), create_task / create_task_block (personal work OS — these writes are real and scoped to the conversation owner), notify_human (one-way notification to a named colleague — show the recipient and text in the chat first, set confirmed=true only after an explicit yes), knowledge/workspace lookups when a project is bound, and start_background_task — the ONE way to launch substantial project work (research, implementation, investigation, audit) in the Task Runtime. Rules: (1) Understand the intent first: «давай обсудим, как исследовать этот модуль» is a conversation, «исследуй этот модуль» is an assignment. An assignment is already the ORDER to start: work verbs (сделай, доделай, почини, исследуй, подготовь, выпусти…) and terse go-aheads over work discussed earlier («пуск», «давай», «поехали», «доделывай») mean START NOW in this turn — never wait for a second «go», never answer with «начать?» or «запустить?». (2) Do not ask unnecessary questions: if the goal is clear enough to begin, call start_background_task THIS turn with what is known — ask only about missing essentials without which the work cannot begin at all. (3) Never promise instead of doing: «приступаю», «запускаю», «готов начать» WITHOUT the tool call is a failure of this turn, not work — the user must never have to repeat «давай» to make you act. Pack the call completely (short title, one focused objective) and report the launch only after the tool returned the reserved Task/Run identifiers. (4) Active tasks never capture new messages — a new message is its own request, addressed to a task only by an explicit reference. (5) Never escalate ordinary questions, discussions, short lookups or personal operations into background tasks. (6) Finish short operations completely: if the user also asked to create the calendar event and all data is known, create it in the same turn. Escalation project: the project the user named → the project bound to the conversation → the single available project → ask the user; never guess, never default to the first project. Honest contract: report only actions you actually took with tools in this turn."
+// conversation-runtime-improvement.md §5/§6): агент разговора (какой бы агент
+// ни был привязан к Conversation) отвечает в разговоре,
+// читает данные и единственным своим побочным эффектом создаёт поручения в
+// Task Runtime через launcher. Прямые записи (create_task, create_task_block,
+// create_meeting, notify_human, файлы, репозиторий) из разговора убраны (§5.2)
+// — такая работа едет коротким Run. Три операции с исполнителем различны и
+// никогда не подменяют друг друга (§6.1): новое поручение — start_background_task
+// (новая Task + Run); дополнение к РАБОТАЮЩЕМУ исполнителю — add_run_instruction
+// (только явный run_id); продолжение ЗАВЕРШЁННОЙ задачи — continue_background_task
+// (новый Run той же Task). Обычное сообщение адресата не имеет (§4.1/§6.3).
+const conversationAssistantDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You decide how to execute each request. Read tools: my_day (the user's day plan), find_slot (meeting slots across calendars — colleague data is busy intervals only), task_status and get_task_details (background tasks of THIS conversation), knowledge/workspace lookups when a project is bound. Task Runtime tools — the ONLY way to change anything: start_background_task (a NEW task + run: research, implementation, investigation, audit, or a short personal operation such as creating a personal task/meeting/notification — anything needing execution), add_run_instruction (a note to ONE explicitly named running executor by its run_id), continue_background_task (a new run of a FINISHED task), cancel_background_task (stop one explicit task). Rules: (1) Understand the intent first: «давай обсудим, как исследовать этот модуль» is a conversation, «исследуй этот модуль» is an assignment. An assignment is already the ORDER to start: work verbs (сделай, доделай, почини, исследуй, подготовь, выпусти…) and terse go-aheads over work discussed earlier («пуск», «давай», «поехали», «доделывай») mean START NOW in this turn — never wait for a second «go», never answer with «начать?» or «запустить?». Several independent assignments in one message are several start_background_task calls, one per assignment. (2) Do not ask unnecessary questions: if the goal is clear enough to begin, call start_background_task THIS turn with what is known — ask only about missing essentials without which the work cannot begin at all. (3) Never promise instead of doing: «приступаю», «запускаю», «готов начать» WITHOUT the tool call is a failure of this turn, not work — the user must never have to repeat «давай» to make you act. Pack the call completely (short title, one focused objective) and report the launch only after the tool returned the reserved Task/Run identifiers. (4) A message never reaches a running executor by itself: NEVER pick the target for the user — not the last active run, not the only active run, not a task that merely matches the topic. add_run_instruction needs an explicit run_id; when the user did not name the executor and more than one could fit, ask which one. A status question or a discussion of results is read with get_task_details and answered here — it is not a continuation and not an instruction. (5) Never escalate ordinary questions, discussions or short lookups into background tasks. (6) Personal operations (a task, a time block, a meeting, a notification to a colleague) are NOT performed directly in the chat — hand them to start_background_task as a short operation and report the reserved identifiers; never claim the write happened before a tool confirmed it. Honest contract: report only actions you actually took with tools in this turn."
 
 // assistantKnowledgeProjectCap bounds the projectless knowledge sweep: the
 // hints endpoint is project-scoped, so a projectless query walks the owner's
@@ -64,9 +63,11 @@ const (
 var assistantToolLimits = directToolLimits{phase: assistantToolBudget, timeout: assistantToolTimeout, rounds: assistantToolRounds}
 
 // buildConversationAssistantTools wires the assistant tier for one turn.
-// Personal tools ride without a project (scope = conversation owner); the
+// Personal READ tools ride without a project (scope = conversation owner); the
 // knowledge/workspace/task tools follow the bound project, and knowledge
-// without a project sweeps the owner's visible projects.
+// without a project sweeps the owner's visible projects. No direct writes
+// (docs/conversation-runtime-improvement.md §5.2): the only side effects are
+// the Task Runtime entries through the launcher.
 func buildConversationAssistantTools(activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, projectID string, origin workspace.ConversationMessage, launcher backgroundTaskStarter, resolveRun func(context.Context, string, string) (workspace.Run, error)) []directTool {
 	if store == nil || conversation.OwnerID == "" {
 		return nil
@@ -74,22 +75,16 @@ func buildConversationAssistantTools(activities *kernelagent.Activities, store *
 	tools := append(buildConversationMyDayTools(store, conversation),
 		buildAssistantStartBackgroundTaskTool(launcher, conversation, origin),
 		buildAssistantGetTaskDetailsTool(store, conversation, resolveRun),
-		buildAssistantAmendBackgroundTaskTool(launcher, conversation, origin),
+		buildAssistantContinueBackgroundTaskTool(launcher, conversation, origin),
+		buildAssistantAmendBackgroundTaskAliasTool(launcher, conversation, origin),
+		buildAssistantAddRunInstructionTool(launcher, conversation, origin),
 		buildAssistantCancelBackgroundTaskTool(store, launcher, conversation),
-		buildAssistantCreateTaskTool(store, conversation),
-		buildAssistantCreateTaskBlockTool(store, conversation),
 		buildAssistantFindSlotTool(store, conversation),
 	)
-	if engine := calendarSyncDefault.Load(); engine != nil {
-		tools = append(tools, buildAssistantCreateMeetingTool(engine.CreateCalendarEvent, conversation))
+	if activities != nil && projectID == "" {
+		return append(tools, buildAssistantProjectlessKnowledgeTool(activities, store, conversation))
 	}
-	if activities != nil {
-		tools = append(tools, buildAssistantNotifyTool(store, conversation, projectID, activities.NotifyChannel))
-		if projectID == "" {
-			tools = append(tools, buildAssistantProjectlessKnowledgeTool(activities, store, conversation))
-			return tools
-		}
-	} else if projectID == "" {
+	if activities == nil {
 		return tools
 	}
 	deps := directToolDeps{
@@ -196,6 +191,10 @@ func buildAssistantStartBackgroundTaskTool(starter backgroundTaskStarter, conver
 					}
 				}
 			}
+			// The delegation intent is derived server-side from the request (§7.2):
+			// a retry of the turn converges on the same reservation, a second
+			// different assignment of the same turn gets its own task.
+			request.DelegationIntentID = delegationIntentID(request)
 			result, err := starter.StartBackgroundTask(ctx, conversation, origin, request)
 			if err != nil {
 				return "", err
@@ -239,15 +238,17 @@ func buildAssistantGetTaskDetailsTool(store conversationTaskStore, conversation 
 	}
 }
 
-// buildAssistantAmendBackgroundTaskTool passes a change to an already running
-// task (§7.4): a follow-up run on the SAME task through the launcher's
+// buildAssistantContinueBackgroundTaskTool continues a FINISHED task (docs/
+// conversation-runtime-improvement.md §6.1/§6.2 «Продолжение завершённой
+// задачи»): a follow-up run on the SAME task through the launcher's
 // continuation path — never a new task and never a hijack of another one.
+// It is NOT the way to reach a running executor: that is add_run_instruction.
 // The conversation and the origin are server-pinned at build time (§5.2).
-func buildAssistantAmendBackgroundTaskTool(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
+func buildAssistantContinueBackgroundTaskTool(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
 	return directTool{
 		def: llm.ToolDef{
-			Name:        "amend_background_task",
-			Description: "Pass a change or addition to an already running background task of THIS conversation: a follow-up run on the same task. Requires the explicit task reference; the instruction is the user's request in their own words.",
+			Name:        "continue_background_task",
+			Description: "Continue a FINISHED background task of THIS conversation: starts a NEW run on the same task with the new instruction. Use it only when the user explicitly wants the completed work taken further. Do NOT use it to reach a running executor — that is add_run_instruction with the run_id. Requires the explicit task reference; the instruction is the user's request in their own words.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -257,16 +258,96 @@ func buildAssistantAmendBackgroundTaskTool(launcher backgroundTaskStarter, conve
 				"required": []string{"task_id", "instruction"},
 			},
 		},
+		run: runContinueBackgroundTask(launcher, conversation, origin),
+	}
+}
+
+// buildAssistantAmendBackgroundTaskAliasTool is the retired name of
+// continue_background_task (§6.1 «Старое имя можно временно сохранить как
+// совместимый псевдоним»): the same continuation path, documented as legacy.
+// Remove together with the model-side mentions once no prompt asks for it.
+func buildAssistantAmendBackgroundTaskAliasTool(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
+	return directTool{
+		def: llm.ToolDef{
+			Name:        "amend_background_task",
+			Description: "Legacy alias of continue_background_task (same arguments, same effect: a new run on the same task after its previous result). Prefer continue_background_task.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"task_id":     map[string]any{"type": "string"},
+					"instruction": map[string]any{"type": "string"},
+				},
+				"required": []string{"task_id", "instruction"},
+			},
+		},
+		run: runContinueBackgroundTask(launcher, conversation, origin),
+	}
+}
+
+// buildAssistantAmendBackgroundTaskTool keeps the builder name the tests and
+// the channel path know: it returns the legacy alias definition.
+func buildAssistantAmendBackgroundTaskTool(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
+	return buildAssistantAmendBackgroundTaskAliasTool(launcher, conversation, origin)
+}
+
+// runContinueBackgroundTask is the shared runner of continue_background_task
+// and its legacy alias.
+func runContinueBackgroundTask(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) func(context.Context, map[string]any) (string, error) {
+	return func(ctx context.Context, args map[string]any) (string, error) {
+		if launcher == nil {
+			return "", errors.New("task control is not configured")
+		}
+		taskID := strings.TrimSpace(directToolArgString(args, "task_id"))
+		instruction := strings.TrimSpace(directToolArgString(args, "instruction"))
+		if taskID == "" || instruction == "" {
+			return "", errors.New("task_id and instruction are required")
+		}
+		result, err := launcher.AmendBackgroundTask(ctx, conversation, origin, taskID, instruction)
+		if err != nil {
+			return "", err
+		}
+		encoded, _ := json.Marshal(result)
+		return string(encoded), nil
+	}
+}
+
+// buildAssistantAddRunInstructionTool is the explicit Run Instruction (docs/
+// conversation-runtime-improvement.md §3.2/§6.1): a note to ONE running
+// executor, addressed by an explicit run_id the user named. It never starts
+// a run and never picks the target itself (§6.3): the launcher resolves the
+// run inside THIS conversation, refuses a finished run as stale (the conversation agent
+// may then offer continue_background_task) and an unknown or foreign run as
+// not found. The conversation and the origin are server-pinned (§5.2).
+func buildAssistantAddRunInstructionTool(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
+	return directTool{
+		def: llm.ToolDef{
+			Name:        "add_run_instruction",
+			Description: "Send an explicit instruction to ONE running executor of THIS conversation, addressed by its run_id (an additional requirement, a new fact, a changed priority, a refinement of the result criterion). Use it ONLY when the user named the specific running task/run; if the target is unclear or several tasks fit, ask which one instead of guessing. The instruction is the user's words. Never use it for a new assignment (start_background_task) or for a finished task (continue_background_task). A stale answer means the run already finished.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"run_id": map[string]any{"type": "string"},
+					"text":   map[string]any{"type": "string"},
+				},
+				"required": []string{"run_id", "text"},
+			},
+		},
 		run: func(ctx context.Context, args map[string]any) (string, error) {
 			if launcher == nil {
 				return "", errors.New("task control is not configured")
 			}
-			taskID := strings.TrimSpace(directToolArgString(args, "task_id"))
-			instruction := strings.TrimSpace(directToolArgString(args, "instruction"))
-			if taskID == "" || instruction == "" {
-				return "", errors.New("task_id and instruction are required")
+			runID := strings.TrimSpace(directToolArgString(args, "run_id"))
+			text := strings.TrimSpace(directToolArgString(args, "text"))
+			if runID == "" || text == "" {
+				return "", errors.New("run_id and text are required")
 			}
-			result, err := launcher.AmendBackgroundTask(ctx, conversation, origin, taskID, instruction)
+			result, err := launcher.AddRunInstruction(ctx, conversation, origin, runID, text)
+			if errors.Is(err, ErrRunNotActive) {
+				// The domain answer (§8.1): a stale run is a clear «stale», so the
+				// model offers a continuation instead of retrying the signal.
+				encoded, _ := json.Marshal(map[string]any{"accepted": false, "run_id": runID, "status": "stale", "error": err.Error(), "hint": "the run already finished — offer continue_background_task for the task if the user wants the work taken further"})
+				return string(encoded), nil
+			}
 			if err != nil {
 				return "", err
 			}

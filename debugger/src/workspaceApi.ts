@@ -1749,7 +1749,7 @@ export const workspaceApi = {
   updateConversation: (id: string, data: { external_execution: boolean }) =>
     request<{ id: string; metadata?: Record<string, unknown> }>(`/v1/conversations/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
   postConversationMessage: (conversationId: string, data: { id: string; content: { text: string }; attachments?: UploadedFile[] }) =>
-    request<{ message: { id: string; sequence: number }; response?: { id: string; content: { text?: string } | string; metadata?: { dispatch_task?: string } }; duplicate: boolean; absorbed?: boolean }>(
+    request<{ message: { id: string; sequence: number }; response?: { id: string; content: { text?: string } | string; metadata?: { dispatch_task?: string } }; duplicate: boolean }>(
       `/v1/conversations/${encodeURIComponent(conversationId)}/messages`, { method: 'POST', body: JSON.stringify(data) }),
   // Остановка conversational-хода (§13.1): обрывает вызов модели в полёте —
   // «зациклившуюся» генерацию можно остановить кнопкой, не дожидаясь
@@ -1789,10 +1789,11 @@ export const workspaceApi = {
   // journals the terminal run.cancelled itself.
   terminateRun: (runId: string, project: string, sourceId?: string) =>
     request<{ run_id: string; status: string }>(`/v1/agent/runs/${encodeURIComponent(runId)}/terminate?project=${encodeURIComponent(project)}${sourceId ? `&source_id=${encodeURIComponent(sourceId)}` : ''}`, { method: 'POST' }),
-  // Mid-run user note (kernel.user_note signal): the message is appended to
-  // the RUNNING run's conversation at the nearest turn boundary instead of
-  // starting a parallel run. A 409 means the run is already terminal — the
-  // caller falls back to the normal new-run flow.
+  // Explicit Run Instruction (docs/conversation-runtime-improvement.md §3.2,
+  // §12.2): the text goes to ONE running run by its id (kernel.user_note
+  // signal, drained at the executor's nearest turn boundary). This is a
+  // deliberate action on a specific run — never a fallback for sending a chat
+  // message. A 409 means the run is already terminal.
   appendRunNote: (runId: string, text: string, project: string) =>
     request<{ accepted: boolean }>(`/v1/agent/runs/${encodeURIComponent(runId)}/note?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify({ text }) }),
   getTrajectory: (runId: string) => request<any>(`/v1/workspace/runs/${runId}/trajectory`),

@@ -192,25 +192,35 @@ func TestNotifyToolReportsDeliveryFailureAndAmbiguity(t *testing.T) {
 }
 
 func TestAssistantPeopleToolsRideTheAssistantTier(t *testing.T) {
-	// Ассистентский тир без активити: find_slot есть, notify_human нет (некуда
-	// доставлять), без проекта — projectless knowledge_search добавляется
-	// только с activities.
+	// docs/conversation-runtime-improvement.md §5.2: the conversation carries
+	// READ tools and the Task Runtime entries only. Direct writes (create_task,
+	// create_task_block, create_meeting, notify_human) left the conversation
+	// tier — they ride a short run; the builders stay for the run-level tools.
 	tools := buildConversationAssistantTools(nil, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "", workspace.ConversationMessage{}, nil, nil)
 	var names []string
 	for _, tool := range tools {
 		names = append(names, tool.def.Name)
 	}
 	require.Contains(t, names, "my_day")
-	require.Contains(t, names, "create_task")
-	require.Contains(t, names, "create_task_block")
 	require.Contains(t, names, "find_slot")
 	require.NotContains(t, names, "notify_human")
+	for _, forbidden := range []string{"create_task", "create_task_block", "create_meeting", "notify_human"} {
+		require.NotContains(t, names, forbidden, "no direct writes in the conversation")
+	}
+	for _, expected := range []string{"start_background_task", "continue_background_task", "add_run_instruction", "cancel_background_task", "get_task_details"} {
+		require.Contains(t, names, expected, "the §6.1 task runtime contract")
+	}
+	require.NotContains(t, names, "task_status", "task_status needs a project scope")
 
-	// С activities — notify_human доставляет через Activities.NotifyChannel.
+	// With activities and no project: the projectless knowledge sweep is
+	// added — and still no direct write comes back.
 	tools = buildConversationAssistantTools(&kernelagent.Activities{}, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "", workspace.ConversationMessage{}, nil, nil)
 	names = names[:0]
 	for _, tool := range tools {
 		names = append(names, tool.def.Name)
 	}
-	require.Contains(t, names, "notify_human")
+	require.Contains(t, names, "knowledge_search")
+	require.NotContains(t, names, "notify_human")
+	require.NotContains(t, names, "create_task")
+	require.NotContains(t, names, "create_meeting")
 }
