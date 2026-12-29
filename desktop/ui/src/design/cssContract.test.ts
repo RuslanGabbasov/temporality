@@ -181,4 +181,27 @@ describe("css рабочего места", () => {
     const workspace = cssFiles.get("features/workspace/workspace.css") ?? "";
     expect(workspace, "строка про горячие клавиши убрана — она только занимала место").not.toContain(".term__hint");
   });
+
+  it("diff забирает высоту и прокручивается, а не распирает вкладку изменений", () => {
+    // «Слиплось и не скроллится»: правило прокрутки висело на .changes__diff,
+    // которого в разметке нет — diff рисуется как .gitdiff. Без своего
+    // ограничения он рос по содержимому, схлопывал список файлов в полоску и
+    // уходил за нижнюю границу блока.
+    const diff = ruleBody(".gitdiff");
+    expect(diff, ".gitdiff должен быть объявлен").not.toBe("");
+    expect(diff, "diff занимает оставшуюся высоту").toMatch(/flex\s*:\s*1/);
+    expect(diff, "и не растягивается содержимым").toMatch(/min-height\s*:\s*0/);
+    expect(diff, "длинный diff прокручивается").toMatch(/overflow\s*:\s*auto/);
+
+    const files = ruleBody(".changes__files");
+    expect(files, ".changes__files должен быть объявлен").not.toBe("");
+    expect(files, "список файлов не сжимается в полоску").toMatch(/flex\s*:\s*0\s*0\s*auto/);
+  });
+
+  it("заголовок потоков и список потоков не слипаются", () => {
+    const head = ruleBody(".changes__streams-head");
+    expect(head, ".changes__streams-head должен быть объявлен").not.toBe("");
+    expect(head, "между заголовком и счётчиком есть воздух").toMatch(/gap\s*:\s*[4-9]px/);
+    expect(head, "до списка потоков есть отступ").toMatch(/margin-bottom\s*:\s*[1-9]/);
+  });
 });

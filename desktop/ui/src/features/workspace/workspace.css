@@ -928,6 +928,10 @@
 }
 
 .changes__files {
+  /* Список файлов не сжимается: без запрета flex-элемент схлопывался до
+     своих отступов, строка файла вылезала за него, и вместо списка была
+     пустая полоска между заголовком и diff. */
+  flex: 0 0 auto;
   margin: 0;
   padding: 8px;
   list-style: none;
@@ -973,7 +977,16 @@
 }
 
 /* Diff: номера строк и подсветка изменений, как в редакторе. */
+/* Diff забирает оставшуюся высоту и прокручивается сам.
+
+   Раньше это правило висело на .changes__diff, которого в разметке нет:
+   diff рисуется как .gitdiff. Без своего ограничения он рос по содержимому,
+   распирал всё вокруг — список файлов схлопывался в полоску, а сам diff
+   уходил за нижнюю границу блока вместо прокрутки. */
 .gitdiff {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.6;
@@ -1532,11 +1545,14 @@
 
 .changes__streams-head {
   /* Счётчик файлов живёт под заголовком, а не справа от него: в узкой колонке
-     «ПОТОКИ ИЗМЕНЕНИЙ» и «файлов в работе: N» наезжали друг на друга. */
+     «ПОТОКИ ИЗМЕНЕНИЙ» и «файлов в работе: N» наезжали друг на друга.
+     Между ними и до списка потоков — воздух, иначе всё слипается в один
+     ком. */
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 4px;
+  margin-bottom: 6px;
 }
 
 .changes__streams-head h3 {
@@ -1565,15 +1581,15 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
 }
 
 .changes__stream {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
+  gap: 6px;
+  padding: 10px 12px;
   border: 1px solid transparent;
   border-radius: 10px;
   background: none;

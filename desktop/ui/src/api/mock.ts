@@ -1516,10 +1516,25 @@ export class MockDesktopClient implements DesktopClient {
         if (path === "" || path.includes("missing")) {
           return { path, staged, file, diff: "", truncated: false, files: [], error: "не git-репозиторий" } as T;
         }
-        const changedFiles = ["auth/session.ts", "auth/session.test.ts", "src/sync.rs"];
+        const changedFiles = ["auth/session.ts", "auth/session.test.ts", "src/sync.rs", "документация.md"];
         const selected = file ?? changedFiles[0]!;
         const body =
-          selected === "auth/session.ts"
+          selected === "документация.md"
+            ? [
+                // Длинный неотслеживаемый файл — так же, как новый документ в
+                // настоящем репозитории. Короткий diff в фикстуре скрывал
+                // ошибки прокрутки: в dev-режиме всё выглядело исправным,
+                // пока в приложении не ломалось.
+                "diff --git a/документация.md b/документация.md",
+                "--- /dev/null",
+                "+++ b/документация.md",
+                "@@ -0,0 +1,400 @@",
+                ...Array.from(
+                  { length: 400 },
+                  (_, index) => `+строка ${index + 1} документации персонального организатора работы`,
+                ),
+              ].join("\n")
+            : selected === "auth/session.ts"
             ? [
                 "diff --git a/auth/session.ts b/auth/session.ts",
                 "--- a/auth/session.ts",
@@ -1607,7 +1622,11 @@ export class MockDesktopClient implements DesktopClient {
         // Рабочая копия с реальной работой: dev-режим показывает изменения,
         // конфликт и отставание от удалённой ветки так же, как настоящий git.
         const unstaged = ["auth/session.ts", "src/sync.rs"];
-        const untracked = ["auth/session.test.ts"];
+        // Новый документ — неотслеживаемый файл, и diff у него длинный, как у
+        // настоящего файла на сотни строк. Короткие фикстуры скрывали ошибки
+        // прокрутки: в dev-режиме всё выглядело исправным, пока в приложении
+        // не ломалось.
+        const untracked = ["auth/session.test.ts", "документация.md"];
         return {
           path,
           branch: "main",
@@ -2068,58 +2087,6 @@ export class MockDesktopClient implements DesktopClient {
             prunable: false,
           },
         ] as T;
-      }
-      case "checkout_diff": {
-        const path = String(args.path ?? "").trim();
-        const staged = args.staged === true;
-        const file = args.file === null || args.file === undefined ? undefined : String(args.file);
-        if (path === "" || path.includes("missing")) {
-          return { path, staged, file, diff: "", truncated: false, files: [], error: "не git-репозиторий" } as T;
-        }
-        const changedFiles = ["auth/session.ts", "auth/session.test.ts", "src/sync.rs"];
-        const selected = file ?? changedFiles[0]!;
-        const body =
-          selected === "auth/session.ts"
-            ? [
-                "diff --git a/auth/session.ts b/auth/session.ts",
-                "--- a/auth/session.ts",
-                "+++ b/auth/session.ts",
-                "@@ -42,10 +42,13 @@ export async function refreshSession(token: string) {",
-                "   const payload = await decodeToken(token);",
-                "-  if (payload.exp < Date.now() / 1000) {",
-                "-    return null;",
-                "-  }",
-                "+  const isExpired = payload.exp < Date.now() / 1000;",
-                "+  if (isExpired) {",
-                "+    throw new SessionExpiredError(payload.sub);",
-                "+  }",
-                "   return {",
-                "     userId: payload.sub,",
-                "-    expiresAt: payload.exp,",
-                "+    expiresAt: payload.exp * 1000,",
-                "   };",
-                " }",
-              ].join("\n")
-            : [
-                `diff --git a/${selected} b/${selected}`,
-                `--- a/${selected}`,
-                `+++ b/${selected}`,
-                "@@ -1,3 +1,5 @@",
-                " use crate::queue::Queue;",
-                "+",
-                "+/// Разбирает очередь до конца, включая хвост после отмены.",
-                "+pub fn drain_queue(queue: &mut Queue) -> usize {",
-                "+    queue.drain_all()",
-                "+}",
-              ].join("\n");
-        return {
-          path,
-          staged,
-          file: selected,
-          diff: body,
-          truncated: false,
-          files: changedFiles,
-        } as T;
       }
       case "inspect_checkout": {
         // Мок повторяет Rust: git-состояние читается, ничего не меняется.
