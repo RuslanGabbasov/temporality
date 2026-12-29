@@ -38,6 +38,8 @@ export interface AgentChatProps {
   dialogs: AgentTask[];
   agents: Agent[];
   runs: AgentRun[];
+  /** Какому диалогу принадлежит каждый запуск сессии: run_id → dialog_id. */
+  runOwners?: Record<string, string>;
   activeDialogId?: string;
   loading: boolean;
   /** Каталоги сессии: подсказываются в композере и пополняются из чата. */
@@ -57,6 +59,7 @@ export function AgentChat({
   dialogs,
   agents,
   runs,
+  runOwners,
   activeDialogId,
   loading,
   folders,
@@ -71,6 +74,11 @@ export function AgentChat({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  // Ход агента, ответа которого ждём: пока он идёт, чат говорит об этом, а не
+  // молчит. Раньше после отправки не было ничего — сообщение уходило в
+  // пустоту, и через минуту просто появлялся готовый ответ.
+  const [awaitingSince, setAwaitingSince] = useState<number | undefined>();
+  const [elapsed, setElapsed] = useState(0);
   // Правка отправленного сообщения: id исправляемого и набираемый текст.
   // Правка перезапускает разговор с этого шага, поэтому состояние живёт рядом
   // с отправкой, а не в отдельном диалоге.
@@ -93,6 +101,7 @@ export function AgentChat({
   const draftKey = dialog?.id ?? `session:${session.id}`;
   const stream = useAgentStream(dialog?.id);
   const agentName = agents.find((agent) => agent.id === dialog?.agent_id)?.name;
+  const awaiting = awaitingSince !== undefined;
 
   // Ответ агента приходит асинхронно: лента узнаёт о нём сама — по событиям
   // журнала и страховочному догону. Без этого сообщение уходило, а ответ не
@@ -106,6 +115,47 @@ export function AgentChat({
     },
     onAgentReply: () => undefined,
   });
+
+  // Ответ пришёл — ждать больше нечего. Смотрим на последнюю реплику агента
+  // после отправки: пока её нет, чат показывает, что работа идёт.
+  const lastAgentMessageAt = useMemo(() => {
+    const agentMessages = messages.filter((message) => message.role === "agent");
+    const last = agentMessages[agentMessages.length - 1];
+    if (last === undefined) return undefined;
+    const parsed = Date.parse(last.created_at);
+    return Number.isNaN(parsed) ? undefined : parsed;
+  }, [messages]);
+
+  useEffect(() => {
+    if (awaitingSince === undefined) return;
+    if (lastAgentMessageAt !== undefined && lastAgentMessageAt >= awaitingSince - 1000) {
+      setAwaitingSince(undefined);
+    }
+  }, [awaitingSince, lastAgentMessageAt]);
+
+  // Живой поток закончился — ответ уже показан.
+  useEffect(() => {
+    if (stream !== undefined && (stream.phase === "done" || stream.phase === "error")) {
+      setAwaitingSince(undefined);
+    }
+  }, [stream?.phase]);
+
+  // Секунды ожидания: без счётчика непонятно, идёт работа или всё встало.
+  useEffect(() => {
+    if (awaitingSince === undefined) {
+      setElapsed(0);
+      return;
+    }
+    const tick = (): void => setElapsed(Math.max(0, Math.round((Date.now() - awaitingSince) / 1000)));
+    tick();
+    const timer = globalThis.setInterval(tick, 1000);
+    return () => globalThis.clearInterval(timer);
+  }, [awaitingSince]);
+
+  // Другой диалог — ожидание прошлого к нему не относится.
+  useEffect(() => {
+    setAwaitingSince(undefined);
+  }, [dialog?.id]);
 
   // Черновик переживает переключение сессий и перезапуск.
   useEffect(() => {
@@ -214,8 +264,12 @@ export function AgentChat({
       // истории, — и гонка между двумя путями давала человеку один и тот же
       // ответ дважды.
       if (reply !== null) setMessages((prev) => appendUnique(prev, reply));
+      // Ответ пришёл сразу — ждать нечего. Иначе чат говорит, что агент
+      // работает: сообщение не должно уходить в пустоту.
+      if (reply === null || reply.role !== "agent") setAwaitingSince(Date.now());
       onChanged();
     } catch (err) {
+      setAwaitingSince(undefined);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSending(false);
@@ -311,8 +365,16 @@ export function AgentChat({
     );
   }
 
-  const running = dialog !== undefined && (dialog.status === "running" || dialog.status === "waiting");
-  const dialogRuns = runs.filter((run) => run.task_id === dialog?.id);
+  const running = awaiting || (dialog !== undefined && (dialog.status === "running" || dialog.status === "waiting"));
+  // Запуски этого диалога: по связи из переписки и по task_id самого запуска.
+  // Раньше сравнивался только task_id с id диалога, а в живых данных это
+  // «bgtask-…» против «dialog-…» — не совпадало никогда, и блок прогресса
+  // оставался без единого шага.
+  const dialogRuns = runs.filter((run) =>
+    dialog === undefined
+      ? false
+      : run.task_id === dialog.id || runOwners?.[run.run_id] === dialog.id,
+  );
 
   return (
     <aside className="chat" aria-label={t("chat.label")}>
@@ -338,9 +400,9 @@ export function AgentChat({
         <div className="chat__head-meta">
           {agentName !== undefined && <span className="muted">{agentName}</span>}
           {dialog !== undefined && (
-            <span className={cx("chat__status", `chat__status--${dialog.status}`)}>
+            <span className={cx("chat__status", `chat__status--${running ? "running" : dialog.status}`)}>
               <span className="chat__status-dot" aria-hidden="true" />
-              {t(`agentStatus.${dialog.status}` as never)}
+              {running ? t("chat.workingNow") : t(`agentStatus.${dialog.status}` as never)}
             </span>
           )}
         </div>
@@ -432,8 +494,23 @@ export function AgentChat({
             )}
           </article>
         ))}
-        {dialog !== undefined && (running || stream !== undefined) && (
+        {/* Подробный блок прогресса показывается, когда есть что показать:
+            живой поток или шаги запуска. Пустой заголовок «Работает» без
+            единого шага только занимал место. */}
+        {dialog !== undefined && (stream !== undefined || dialogRuns.length > 0) && (
           <ProgressSteps stream={stream} runs={dialogRuns} status={dialog.status} />
+        )}
+        {/* Пока агент работает, чат говорит об этом прямо в ленте: без этого
+            сообщение уходило в пустоту, а готовый ответ появлялся через
+            минуту без единого признака работы. */}
+        {awaiting && (
+          <div className="chat__working" role="status" aria-live="polite">
+            <span className="chat__working-spinner" aria-hidden="true" />
+            <span className="chat__working-text">
+              {agentName === undefined ? t("chat.working") : t("chat.workingNamed", { name: agentName })}
+            </span>
+            <span className="chat__working-time">{t("chat.workingSeconds", { count: elapsed })}</span>
+          </div>
         )}
       </div>
 

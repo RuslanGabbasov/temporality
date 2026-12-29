@@ -30,6 +30,7 @@ type desktopTestConv struct {
 	sources       map[string]string
 	links         map[string][]workspace.ConversationTask
 	turns         map[string]*workspace.ConversationTurn
+	activeTurns   map[string]bool
 	seq           int
 }
 
@@ -44,6 +45,7 @@ func newDesktopTestConv() *desktopTestConv {
 		sources:       map[string]string{},
 		links:         map[string][]workspace.ConversationTask{},
 		turns:         map[string]*workspace.ConversationTurn{},
+		activeTurns:   map[string]bool{},
 	}
 }
 
@@ -381,6 +383,15 @@ func (c *desktopTestConv) ListConversationsByOwner(_ context.Context, ownerID st
 	return out, nil
 }
 
+// activeTurns — разговоры, по которым сейчас идёт ход. Нужен, чтобы
+// проверить, что список диалогов показывает фактический статус, а не всегда
+// «ожидает».
+func (c *desktopTestConv) ActiveConversationTurn(_ context.Context, conversationID string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.activeTurns[conversationID], nil
+}
+
 // DeleteConversation — удаление разговора с каскадом дочерних строк
 // (сообщения, ходы, привязки — как ON DELETE CASCADE в схеме).
 func (c *desktopTestConv) DeleteConversation(_ context.Context, id string) error {
@@ -649,6 +660,49 @@ func TestDesktopAgentTasksKeepDialogWithLinkedRun(t *testing.T) {
 		"диалог десктопа остаётся в списке, даже когда породил запуск: на его id ссылается сессия")
 	require.Equal(t, "Разберись с требованиями", byID["dialog-run-1"].Title)
 	require.NotContains(t, byID, "conv-web-run", "прямой чат веба показывается своим раном, как и прежде")
+}
+
+// Диалог, в котором идёт ход, показывается «в работе», а не «ожидает».
+//
+// «В чате совсем непонятен прогресс: ты пишешь и как в пустоту, а через
+// минуту появляется готовый ответ.» Список диалогов всегда отдавал idle,
+// даже когда агент отвечал, и рабочему месту нечего было показать.
+func TestDesktopAgentTasksReportDialogRunningWhileTurnIsActive(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	base := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+
+	running := conv.addConversation(workspace.Conversation{
+		ID: "conv-running", OwnerID: "alice", Title: "Идёт ответ",
+		Metadata: desktopThreadMetadata("task:dialog-running"), CreatedAt: base, UpdatedAt: base,
+	})
+	conv.addMessage(desktopTestConvMessage("cm-1", running.ID, "human", "сделай разбор", base))
+	conv.activeTurns["conv-running"] = true
+
+	quiet := conv.addConversation(workspace.Conversation{
+		ID: "conv-quiet", OwnerID: "alice", Title: "Тихий диалог",
+		Metadata: desktopThreadMetadata("task:dialog-quiet"), CreatedAt: base, UpdatedAt: base,
+	})
+	conv.addMessage(desktopTestConvMessage("cm-2", quiet.ID, "human", "привет", base))
+
+	server := newDesktopConvTestServer(t, store, conv, "")
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-tasks")
+	require.Equal(t, 200, status, body)
+
+	var payload struct {
+		AgentTasks []desktopAgentTask `json:"agent_tasks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	byID := map[string]desktopAgentTask{}
+	for _, task := range payload.AgentTasks {
+		byID[task.ID] = task
+	}
+
+	require.Equal(t, "running", byID["dialog-running"].Status,
+		"пока идёт ход, диалог в работе, а не «ожидает»")
+	require.Equal(t, "idle", byID["dialog-quiet"].Status,
+		"диалог без активного хода остаётся ожидающим")
 }
 
 // ---- удаление потоков диалогов (§3.2 редизайна UX) ----

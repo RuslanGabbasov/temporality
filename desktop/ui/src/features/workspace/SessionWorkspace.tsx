@@ -583,6 +583,7 @@ export function SessionWorkspace({
               dialogs={dialogs}
               agents={agents}
               runs={sessionRuns}
+              runOwners={runOwner}
               folders={folders}
               activeDialogId={activeDialog?.id}
               loading={loading}

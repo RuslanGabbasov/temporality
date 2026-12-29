@@ -1048,6 +1048,11 @@ export class MockDesktopClient implements DesktopClient {
           linked_task_ids: [],
         } as DialogMessage;
         list.push(question);
+        // Ответ агента приходит не всегда сразу: в жизни ход занимает
+        // секунды и минуты. Чтобы состояние «агент работает» можно было
+        // увидеть в dev-режиме, сообщение со словами «без ответа» принимается,
+        // но ответа не даёт — как настоящее, которое ещё выполняется.
+        if (text.includes("без ответа")) return null as T;
         const answer: DialogMessage = {
           id: mockMessageId(),
           role: "agent",

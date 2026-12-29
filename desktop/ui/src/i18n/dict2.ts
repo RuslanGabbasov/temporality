@@ -86,6 +86,10 @@ export const ru2 = {
   "chat.editLabel": "Исправленное сообщение",
   "chat.editHint": "Разговор пойдёт заново с этого шага: всё, что было после этого сообщения, уйдёт из активной ветки.",
   "chat.editSave": "Сохранить и перезапустить",
+  "chat.working": "Агент работает…",
+  "chat.workingNamed": "{name} работает…",
+  "chat.workingNow": "В работе",
+  "chat.workingSeconds": "{count} с",
 
   // Ход работы
   "progress.working": "Работает",
@@ -386,6 +390,10 @@ export const en2 = {
   "chat.dialogFailed": "Could not create the dialog",
   "chat.folderHint": "Working folder @folder:path · surface @env:name",
   "chat.edit": "Edit message",
+  "chat.working": "The agent is working…",
+  "chat.workingNamed": "{name} is working…",
+  "chat.workingNow": "Working",
+  "chat.workingSeconds": "{count} s",
   "chat.editMessage": "Edit this message and restart the conversation",
   "chat.editLabel": "Corrected message",
   "chat.editHint": "The conversation restarts from this step: everything after this message leaves the active branch.",

@@ -710,6 +710,46 @@
   border-radius: 10px;
 }
 
+/* Агент работает: видно, что сообщение принято и ответ идёт. Без этого чат
+   молчал между отправкой и готовым ответом — человек писал в пустоту. */
+.chat__working {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface-2);
+  font-size: 13px;
+}
+
+.chat__working-spinner {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: chat-working-spin 0.8s linear infinite;
+}
+
+@keyframes chat-working-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.chat__working-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat__working-time {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 /* --- Ход работы агента --------------------------------------------------- */
 
 .ws-progress {

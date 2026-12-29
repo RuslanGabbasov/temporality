@@ -258,6 +258,30 @@ func (s *Store) FailConversationTurn(ctx context.Context, turnID, status, lastEr
 	return nil
 }
 
+// ActiveConversationTurn сообщает, идёт ли сейчас ход этого разговора
+// (queued или processing). Нужен рабочему месту: пока агент работает, диалог
+// обязан показывать это, а не числиться «ожидает» — иначе человек пишет в
+// пустоту и через минуту получает готовый ответ без единого признака работы.
+//
+// Запрос лёгкий (одна проверка существования), поэтому его можно звать на
+// каждый диалог списка.
+func (s *Store) ActiveConversationTurn(ctx context.Context, conversationID string) (bool, error) {
+	if conversationID == "" {
+		return false, nil
+	}
+	var exists bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM conversation_turn
+		   WHERE conversation_id = $1 AND status IN ($2, $3)
+		 )`,
+		conversationID, TurnQueued, TurnProcessing).Scan(&exists)
+	if err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
 // ListStaleTurns is the recovery set (§13.1): queued/retryable turns nobody
 // picked up and processing turns whose lease expired (a worker died
 // mid-call). The grace window keeps live turns (a model call legitimately

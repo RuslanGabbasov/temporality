@@ -360,6 +360,13 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 	return out, nil
 }
 
+// desktopDialogActivity — идёт ли сейчас ход разговора. Отдельный
+// необязательный интерфейс, а не метод в conversationStore: его реализует
+// настоящее хранилище, а тестовые подделки разговоров остаются как есть.
+type desktopDialogActivity interface {
+	ActiveConversationTurn(ctx context.Context, conversationID string) (bool, error)
+}
+
 // appendConversationThreads дописывает в список разговоры пользователя,
 // не представленные ранами/делегациями (см. collectAgentTasks).
 func (d *desktopAPI) appendConversationThreads(ctx context.Context, userID string, out *[]desktopAgentTask, seen map[string]bool, hidden map[string]bool) {
@@ -404,11 +411,21 @@ func (d *desktopAPI) appendConversationThreads(ctx context.Context, userID strin
 		if title == "" {
 			title = "Диалог"
 		}
+		// Статус — фактический: если по разговору идёт ход, диалог «в работе».
+		// Раньше здесь всегда стояло «idle», и рабочее место никогда не
+		// показывало, что агент отвечает: человек писал в пустоту и через
+		// минуту получал готовый ответ.
+		status := "idle"
+		if activity, ok := d.conv.(desktopDialogActivity); ok {
+			if running, err := activity.ActiveConversationTurn(ctx, conversation.ID); err == nil && running {
+				status = "running"
+			}
+		}
 		*out = append(*out, desktopAgentTask{
 			ID:          threadID,
 			AgentID:     conversation.AgentID,
 			Title:       title,
-			Status:      "idle",
+			Status:      status,
 			ArtifactIDs: []string{},
 			CreatedAt:   conversation.CreatedAt,
 			UpdatedAt:   conversation.UpdatedAt,
