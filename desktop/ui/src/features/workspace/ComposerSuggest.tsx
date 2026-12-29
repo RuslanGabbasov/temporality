@@ -5,126 +5,67 @@
  * `@folder:` с дополнением от машины. Список уже известных каталогов сессии
  * идёт первым: чаще всего человек называет то, что уже привязано.
  *
- * Дополнение делает машина (`complete_folder`), поэтому подсказки показывают
- * настоящее содержимое диска, а не догадки интерфейса.
+ * Здесь только показ списка. Варианты собирает useComposerSuggestions, а выбор
+ * и клавиатуру держит композер: стрелки ходят по списку, Enter вставляет
+ * выбранное, Escape закрывает подсказку.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 
-import type { FolderCompletion } from "../../api/types";
 import { cx } from "../../design";
 import { useLocale } from "../../i18n";
-import { completeFolder } from "../agent/folderComplete";
-import { folderOptionsFromCompletion, folderQueryOf } from "../agent/folderSuggest";
 import type { MentionOption } from "../agent/mentions";
-import { loadSurfaces, type SurfaceOption } from "./surfaces";
 
 export interface ComposerSuggestProps {
-  /** Текст после `@`: что именно набирают. */
-  query: string;
-  /** Каталоги, уже привязанные к сессии. */
-  folders: string[];
+  /** Что показано в списке. Пустой список не рисуется. */
+  options: MentionOption[];
+  /** Номер варианта, выбранного стрелками. */
+  activeIndex: number;
+  /** Подсказка закрыта человеком по Escape. */
   onPick: (option: MentionOption) => void;
+  /** Наведение мышью тоже выбирает вариант — как в любом списке. */
+  onHover: (index: number) => void;
+  /** id списка для aria-activedescendant поля ввода. */
+  listId: string;
 }
 
-export function ComposerSuggest({ query, folders, onPick }: ComposerSuggestProps) {
+export function ComposerSuggest({ options, activeIndex, onPick, onHover, listId }: ComposerSuggestProps) {
   const { t } = useLocale();
-  const [completion, setCompletion] = useState<FolderCompletion | null>(null);
-  const [surfaces, setSurfaces] = useState<SurfaceOption[]>([]);
+  const listRef = useRef<HTMLUListElement | null>(null);
 
-  const folderQuery = folderQueryOf(query);
-  // `@env` открывает выбор среды исполнения: своя машина, серверная песочница
-  // или цель из реестра.
-  const envQuery = /^(env)/i.test(query.trim()) ? query.trim().replace(/^env:?/i, "") : null;
-
+  // Выбранный стрелками пункт остаётся на виду: список прокручивается за ним.
   useEffect(() => {
-    if (envQuery === null) return;
-    let cancelled = false;
-    void loadSurfaces({
-      local: t("composer.envLocal"),
-      localHint: t("composer.envLocalHint"),
-      sandbox: t("composer.envSandbox"),
-      sandboxHint: t("composer.envSandboxHint"),
-    }).then((list) => {
-      if (!cancelled) setSurfaces(list);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [envQuery, t]);
+    const list = listRef.current;
+    if (list === null) return;
+    const active = list.querySelector<HTMLElement>('[aria-selected="true"]');
+    active?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex]);
 
-  useEffect(() => {
-    if (folderQuery === null) {
-      setCompletion(null);
-      return;
-    }
-    let cancelled = false;
-    const timer = globalThis.setTimeout(() => {
-      void completeFolder(folderQuery)
-        .then((next) => {
-          if (!cancelled) setCompletion(next);
-        })
-        .catch(() => {
-          if (!cancelled) setCompletion(null);
-        });
-    }, 120);
-    return () => {
-      cancelled = true;
-      globalThis.clearTimeout(timer);
-    };
-  }, [folderQuery]);
-
-  // Каталоги сессии — первыми: человек чаще называет то, что уже выбрал.
-  const sessionOptions: MentionOption[] = folders.map((path, index) => ({
-    value: path,
-    label: path,
-    sub: t("composer.sessionFolder"),
-    kind: "folder",
-    insert: `@folder:${path} `,
-    rank: index,
-  }));
-
-  const machineOptions =
-    completion === null
-      ? []
-      : folderOptionsFromCompletion(completion, {
-          choose: (display) => t("composer.chooseFolder", { name: display }),
-          hint: t("composer.folderHint"),
-        });
-
-  const surfaceOptions: MentionOption[] =
-    envQuery === null
-      ? []
-      : surfaces
-          .filter((surface) =>
-            envQuery === ""
-              ? true
-              : [surface.label, surface.value].some((field) => field.toLowerCase().includes(envQuery.toLowerCase())),
-          )
-          .map((surface) => ({
-            value: surface.value,
-            label: surface.label,
-            sub: surface.sub,
-            kind: "env",
-            insert: `@env:${surface.value} `,
-            rank: surface.kind === "local" ? 0 : surface.kind === "sandbox" ? 1 : 2,
-          }));
-
-  const options = (envQuery === null ? [...sessionOptions, ...machineOptions] : surfaceOptions).slice(0, 8);
   if (options.length === 0) return null;
 
   return (
-    <ul className="composer-suggest" role="listbox" aria-label={t("composer.suggestLabel")}>
-      {options.map((option) => (
-        <li key={`${option.kind}:${option.value}`}>
+    <ul
+      className="composer-suggest"
+      role="listbox"
+      id={listId}
+      ref={listRef}
+      aria-label={t("composer.suggestLabel")}
+    >
+      {options.map((option, index) => (
+        <li key={`${option.kind ?? ""}:${option.value}`}>
           <button
             type="button"
             role="option"
-            aria-selected={false}
-            className={cx("composer-suggest__item", option.rank === 0 && "composer-suggest__item--first")}
+            id={`${listId}-${index}`}
+            aria-selected={index === activeIndex}
+            className={cx(
+              "composer-suggest__item",
+              index === activeIndex && "composer-suggest__item--active",
+            )}
             // Мышь не должна уводить фокус из поля ввода: человек продолжает
             // набирать сообщение.
             onMouseDown={(event) => event.preventDefault()}
+            onMouseEnter={() => onHover(index)}
             onClick={() => onPick(option)}
           >
             <span className="composer-suggest__label">{option.label}</span>

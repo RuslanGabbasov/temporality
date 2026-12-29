@@ -2075,6 +2075,17 @@
   background: var(--color-surface-2);
 }
 
+/* Выбранный стрелками пункт: видно, что вставит Enter. Раньше активного
+   пункта не было вовсе, и выбор стрелками не работал. */
+.composer-suggest__item--active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.composer-suggest__item--active .composer-suggest__sub {
+  color: var(--color-accent);
+}
+
 .composer-suggest__item--first {
   background: var(--color-accent-soft);
 }

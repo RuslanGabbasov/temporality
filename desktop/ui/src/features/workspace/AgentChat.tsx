@@ -25,6 +25,8 @@ import { useLocale } from "../../i18n";
 import { loadDialog, sendMessage, editMessage } from "../agent/api";
 import { loadDraft, saveDraft } from "../agent/drafts";
 import { mentionTokenAt, insertMention, type MentionOption } from "../agent/mentions";
+import { suggestKeyAction } from "../agent/suggestKeys";
+import { useComposerSuggestions } from "./useComposerSuggestions";
 import { useAgentStream } from "./useAgentStream";
 import { useDialogFeed } from "./useDialogFeed";
 import { ComposerSuggest } from "./ComposerSuggest";
@@ -76,6 +78,11 @@ export function AgentChat({
   const [editingText, setEditingText] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [caret, setCaret] = useState(0);
+  // Выбранный стрелками вариант подсказки и закрыт ли список человеком по
+  // Escape. Список и поле ввода живут в одном состоянии: без этого стрелки
+  // ничего не выбирали, а Enter отправлял сообщение вместо вставки подсказки.
+  const [activeSuggestion, setActiveSuggestion] = useState(0);
+  const [suggestDismissed, setSuggestDismissed] = useState(false);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // Диалог, созданный прямо этим сообщением. Его нельзя ни сбрасывать, ни
@@ -137,6 +144,13 @@ export function AgentChat({
 
   // Подсказка упоминаний в конце текста: `@folder:` открывает каталоги.
   const mention = useMemo(() => mentionTokenAt(text.slice(0, caret)), [text, caret]);
+  const suggestions = useComposerSuggestions(mention === null ? null : mention.query, folders);
+  const suggestOpen = mention !== null && !suggestDismissed && suggestions.length > 0;
+
+  // Новый набор вариантов — выбор начинается заново, с первого.
+  useEffect(() => {
+    setActiveSuggestion(0);
+  }, [mention?.query, suggestDismissed, suggestions.length]);
 
   const pickMention = useCallback(
     (option: MentionOption) => {
@@ -144,6 +158,8 @@ export function AgentChat({
       const next = insertMention(text, mention, option);
       setText(next.text);
       setCaret(next.caret);
+      setActiveSuggestion(0);
+      setSuggestDismissed(false);
       inputRef.current?.focus();
     },
     [mention, text],
@@ -205,6 +221,45 @@ export function AgentChat({
       setSending(false);
     }
   }, [text, sending, dialog, session, draftKey, onCreateDialog, onFolderMentioned, onChanged, t]);
+
+  /**
+   * Клавиши в поле ввода. Открытая подсказка забирает их себе: стрелки ходят
+   * по вариантам, Enter и Tab вставляют выбранное, Escape закрывает список.
+   * Отправка сообщения — только когда подсказки нет.
+   */
+  const onComposerKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (suggestOpen) {
+        const action = suggestKeyAction(event.key, {
+          count: suggestions.length,
+          active: activeSuggestion,
+          shift: event.shiftKey,
+        });
+        if (action.type === "move") {
+          event.preventDefault();
+          setActiveSuggestion(action.index);
+          return;
+        }
+        if (action.type === "pick") {
+          event.preventDefault();
+          const option = suggestions[action.index];
+          if (option !== undefined) pickMention(option);
+          return;
+        }
+        if (action.type === "dismiss") {
+          event.preventDefault();
+          setSuggestDismissed(true);
+          return;
+        }
+      }
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        void send();
+      }
+    },
+    [suggestOpen, suggestions, activeSuggestion, pickMention, send],
+  );
+
 
   // Правка сообщения и перезапуск разговора с этого шага.
   //
@@ -385,8 +440,14 @@ export function AgentChat({
       {error !== undefined && <div className="error-banner">{error}</div>}
 
       <div className="chat__composer">
-        {mention !== null && (
-          <ComposerSuggest query={mention.query} folders={folders} onPick={pickMention} />
+        {suggestOpen && (
+          <ComposerSuggest
+            options={suggestions}
+            activeIndex={activeSuggestion}
+            listId="composer-suggest-list"
+            onPick={pickMention}
+            onHover={setActiveSuggestion}
+          />
         )}
         <textarea
           ref={inputRef}
@@ -398,16 +459,25 @@ export function AgentChat({
           onChange={(event) => {
             setText(event.target.value);
             setCaret(event.target.selectionStart ?? event.target.value.length);
+            // Набор заново открывает подсказку, закрытую по Escape.
+            setSuggestDismissed(false);
             saveDraft(draftKey, event.target.value);
           }}
           onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
           onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              void send();
-            }
-          }}
+          onKeyDown={onComposerKeyDown}
+          // Поле ввода знает, что открыт список и какой пункт выбран: так его
+          // читают и скринридеры, и автодополнение браузера не подменяет
+          // подсказку своей.
+          role="combobox"
+          aria-expanded={suggestOpen}
+          aria-controls="composer-suggest-list"
+          aria-autocomplete="list"
+          aria-activedescendant={
+            suggestOpen && suggestions[activeSuggestion] !== undefined
+              ? `composer-suggest-list-${activeSuggestion}`
+              : undefined
+          }
         />
         <div className="chat__composer-row">
           {/* Подсказка про папку: её можно назвать прямо здесь. */}
