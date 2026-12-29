@@ -8,7 +8,7 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MockDesktopClient } from "../../api/mock";
 import { setDesktopClient } from "../../api/client";
@@ -58,6 +58,7 @@ function wireClient(): void {
       return { results: [{ path: "summary.md", area: "workspace", bytes: 42, mod_at: "2026-12-28T10:00:00Z", dir: false }], truncated: false, elapsed_ms: 3 } as T;
     }
     if (cmd === "storage_save_file") return "/Downloads/summary.md" as T;
+    if (cmd === "storage_upload_file") return { path: args?.path } as T;
     return original<T>(cmd, args);
   }) as typeof client.invoke;
 }
@@ -157,5 +158,58 @@ describe("браузер хранилища (§7)", () => {
     await settle();
     expect(text()).toContain("Найдено: 1");
     expect(text()).toContain("summary.md");
+  });
+
+  it("загрузка льёт base64 выбранного файла в текущую папку", async () => {
+    await render();
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    // jsdom: список файлов присваивается только через defineProperty.
+    Object.defineProperty(input, "files", { value: [new File(["привет"], "note.txt", { type: "text/plain" })], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+    const uploaded = calls.find((call) => call.cmd === "storage_upload_file");
+    expect(uploaded?.args).toMatchObject({
+      project_id: "omni",
+      area: "workspace",
+      path: "note.txt",
+      overwrite: false,
+    });
+    // Тело — чистый base64 без data:-префикса, ровно то, что ждёт ядро.
+    expect(uploaded?.args.base64_body).toBe(toBase64("привет"));
+    expect(text()).toContain("Загружено: note.txt");
+  });
+
+  it("конфликт перезаписи переспрашивает и повторяет с overwrite", async () => {
+    const invoke = client.invoke.bind(client);
+    let uploads = 0;
+    client.invoke = (async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+      if (cmd === "storage_upload_file") {
+        calls.push({ cmd, args: args ?? {} });
+        uploads += 1;
+        if (uploads === 1) throw new Error("HTTP 409: file already exists");
+        return { path: args?.path } as T;
+      }
+      return invoke<T>(cmd, args);
+    }) as typeof client.invoke;
+    const confirmMock = vi.fn(() => true);
+    const originalConfirm = globalThis.confirm;
+    (globalThis as unknown as { confirm: unknown }).confirm = confirmMock;
+    try {
+      await render();
+      const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, "files", { value: [new File(["x"], "note.txt")], configurable: true });
+      await act(async () => {
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await settle();
+      expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("уже существует"));
+      expect(uploads).toBe(2);
+      expect(calls.filter((call) => call.cmd === "storage_upload_file")[1]?.args).toMatchObject({ overwrite: true });
+      expect(text()).toContain("Загружено: note.txt");
+    } finally {
+      (globalThis as unknown as { confirm: unknown }).confirm = originalConfirm;
+    }
   });
 });

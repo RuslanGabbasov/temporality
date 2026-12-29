@@ -105,14 +105,37 @@ export async function storageDeleteFile(project: string, area: "workspace" | "ca
 }
 
 /**
+ * Заливает файл в хранилище (§7.4): base64-тело уходит в ядро, которое само
+ * создаёт недостающие родительские папки. Существующий файл без overwrite
+ * даёт 409 — UI переспрашивает и повторяет с флагом.
+ */
+export async function storageUploadFile(
+  project: string,
+  area: "workspace" | "cache",
+  path: string,
+  base64Body: string,
+  overwrite = false,
+): Promise<{ path: string }> {
+  return getDesktopClient().invoke<{ path: string }>("storage_upload_file", {
+    project_id: project,
+    area,
+    path,
+    base64_body: base64Body,
+    overwrite,
+  });
+}
+
+/**
  * Открывает браузер хранилища в отдельном окне на указанном месте. Ссылки
  * агента (`storage://…`) приходят сюда: пользователь видит папку/файл, о
- * которых идёт речь, не ища их в дереве.
+ * которых идёт речь, не ища их в дереве. `fallbackProject` подставляется,
+ * когда в ссылке нет проекта (двухсегментная форма `storage://workspace/…`)
+ * — без него окно падало бы на первый проект сводки, неверно в мультипроекте.
  */
-export async function openStorageWindow(ref?: Partial<StorageRef>): Promise<void> {
+export async function openStorageWindow(ref?: Partial<StorageRef>, fallbackProject?: string): Promise<void> {
   try {
     await getDesktopClient().invoke("open_storage_window", {
-      projectId: ref?.project ?? null,
+      projectId: ref?.project ?? fallbackProject ?? null,
       area: ref?.area ?? null,
       path: ref?.path ?? null,
     });

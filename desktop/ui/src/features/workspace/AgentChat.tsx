@@ -477,7 +477,7 @@ export function AgentChat({
                       content={linkFragmentsInMarkdown(message.content)}
                       className="msg__markdown"
                       onFragmentRef={onOpenFragment}
-                      onStorageRef={(ref) => void openStorageWindow(ref)}
+                      onStorageRef={(ref) => void openStorageWindow(ref, session.project_id)}
                     />
                   )}
                 </div>

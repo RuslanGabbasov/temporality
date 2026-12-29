@@ -9,7 +9,7 @@
  * (событие `desktop://window-route` из Rust).
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, EmptyState, Icon, Input, Markdown, Select, cx } from "../../design";
 import type { StorageRef } from "../../design/storageRef";
@@ -23,6 +23,7 @@ import {
   storageReadFile,
   storageSaveFile,
   storageSearch,
+  storageUploadFile,
   type StorageFileContent,
   type StorageFileEntry,
   type StorageOverview,
@@ -63,6 +64,10 @@ export function formatBytes(bytes: number): string {
 
 const TEXT_LIMIT = 120_000;
 
+/// Зеркало MAX_FILE_BYTES ядра/десктопа: гигантский выбор отсекаем до чтения
+/// файла в память — base64 строка в JS втрое больше самого файла.
+const MAX_UPLOAD_BYTES = 64 << 20;
+
 export function StorageWindow({ initial }: StorageWindowProps) {
   const { t } = useLocale();
   const [overview, setOverview] = useState<StorageOverview | null>(null);
@@ -76,6 +81,7 @@ export function StorageWindow({ initial }: StorageWindowProps) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<StorageSearchResponse | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   // Открытие ссылки, когда окно уже висит: Rust переоткрывает его событием,
   // а не вторым окном — два браузера хранилища только путают.
@@ -210,6 +216,43 @@ export function StorageWindow({ initial }: StorageWindowProps) {
     }
   };
 
+  const upload = async (file: File): Promise<void> => {
+    if (project === "") return;
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError(t("storage.uploadTooLarge", { limit: formatBytes(MAX_UPLOAD_BYTES) }));
+      return;
+    }
+    const target = path === "" ? file.name : `${path}/${file.name}`;
+    let body: string;
+    try {
+      body = await readAsBase64(file);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    try {
+      await storageUploadFile(project, area, target, body, false);
+      setNotice(t("storage.uploaded", { path: target }));
+      void loadDir(path);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // 409 — файл уже есть: переспрашиваем и повторяем с перезаписью;
+      // прочие ошибки просто показываем.
+      if (!message.includes("409")) {
+        setError(message);
+        return;
+      }
+      if (!globalThis.confirm?.(t("storage.uploadConflict", { name: file.name }))) return;
+      try {
+        await storageUploadFile(project, area, target, body, true);
+        setNotice(t("storage.uploaded", { path: target }));
+        void loadDir(path);
+      } catch (retryErr) {
+        setError(retryErr instanceof Error ? retryErr.message : String(retryErr));
+      }
+    }
+  };
+
   const runSearch = async (): Promise<void> => {
     if (query.trim() === "" || project === "") return;
     setLoading(true);
@@ -334,6 +377,22 @@ export function StorageWindow({ initial }: StorageWindowProps) {
             {t("storage.downloadArchive")}
           </Button>
         )}
+        <input
+          ref={uploadInputRef}
+          type="file"
+          hidden
+          aria-hidden="true"
+          tabIndex={-1}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            // Сброс значения: повторный выбор того же файла тоже даёт change.
+            event.target.value = "";
+            if (file !== undefined) void upload(file);
+          }}
+        />
+        <Button size="sm" variant="secondary" onClick={() => uploadInputRef.current?.click()}>
+          {t("storage.upload")}
+        </Button>
       </nav>
 
       {notice !== undefined && <p className="storage__notice" role="status">{notice}</p>}
@@ -443,5 +502,19 @@ function base64ToUtf8(base64: string): string {
   } catch {
     return "";
   }
+}
+
+/** Читает файл как чистый base64 (без data:-префикса readAsDataURL). */
+function readAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const comma = result.indexOf(",");
+      resolve(comma === -1 ? result : result.slice(comma + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("file read failed"));
+    reader.readAsDataURL(file);
+  });
 }
 

@@ -182,6 +182,39 @@ pub async fn storage_delete_file(
         .map_err(|error| api_failure(&state, error))
 }
 
+/// Загрузка файла в хранилище: тело приходит из UI как base64 (выбор файла
+/// через <input type="file">), ядро само создаёт недостающие родительские
+/// папки. Существующий файл без overwrite даёт 409 — UI переспрашивает
+/// и повторяет с флагом.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn storage_upload_file(
+    state: State<'_, AppState>,
+    project_id: String,
+    area: String,
+    path: String,
+    base64_body: String,
+    overwrite: Option<bool>,
+) -> Result<Value, String> {
+    let api = server::api(&state).ok_or("server connection is required for storage")?;
+    if path.trim() == "" {
+        return Err("path is required".into());
+    }
+    let bytes = decode_upload(&base64_body, MAX_FILE_BYTES)?;
+    let route = upload_route(&project_id, &area, &path, overwrite.unwrap_or(false));
+    let (status, body) = api
+        .call_bytes(
+            "POST",
+            &route,
+            Some((&bytes, "application/octet-stream")),
+        )
+        .await
+        .map_err(|error| api_failure(&state, error))?;
+    if !(200..300).contains(&status) {
+        return Err(http_failure(status, &body));
+    }
+    serde_json::from_slice::<Value>(&body).map_err(|error| error.to_string())
+}
+
 // -- команды окон ------------------------------------------------------------
 
 /// Читает бинарное тело файлового маршрута, проверяя предел размера.
@@ -213,6 +246,30 @@ async fn storage_get(
             "file is too large (limit is {} bytes)",
             limit
         ));
+    }
+    Ok(bytes)
+}
+
+/// Маршрут загрузки файла: ядро создаёт родительские папки; overwrite=1
+/// разрешает перезапись существующего (иначе ядро отвечает 409).
+fn upload_route(project_id: &str, area: &str, path: &str, overwrite: bool) -> String {
+    format!(
+        "/v1/workspace/storage/projects/{}/files?area={}&path={}&overwrite={}",
+        encode(project_id),
+        encode(area),
+        encode(path),
+        if overwrite { 1 } else { 0 },
+    )
+}
+
+/// Декодирование base64-тела из UI с проверкой предела размера: гигантский
+/// выбор файла отсекаем до похода в сеть и до чтения самого файла в UI.
+fn decode_upload(base64_body: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_body.trim())
+        .map_err(|error| format!("invalid base64 body: {error}"))?;
+    if bytes.len() > limit {
+        return Err(format!("file is too large (limit is {limit} bytes)"));
     }
     Ok(bytes)
 }
@@ -323,5 +380,25 @@ mod tests {
         assert_eq!(http_failure(404, body), "HTTP 404: no such file");
         assert_eq!(http_failure(500, b"boom"), "HTTP 500: boom");
         assert_eq!(http_failure(503, b""), "HTTP 503");
+    }
+
+    #[test]
+    fn upload_route_encodes_query_and_sets_overwrite() {
+        assert_eq!(
+            upload_route("hh", "workspace", "a/b c.md", false),
+            "/v1/workspace/storage/projects/hh/files?area=workspace&path=a%2Fb%20c.md&overwrite=0"
+        );
+        assert_eq!(
+            upload_route("p1", "workspace", "x/y.md", true),
+            "/v1/workspace/storage/projects/p1/files?area=workspace&path=x%2Fy.md&overwrite=1"
+        );
+    }
+
+    #[test]
+    fn decode_upload_checks_format_and_limit() {
+        assert_eq!(decode_upload("aGk=", 8).unwrap(), b"hi");
+        assert_eq!(decode_upload(" aGk= ", 8).unwrap(), b"hi");
+        assert!(decode_upload("not-base64!!", 8).is_err());
+        assert!(decode_upload("aGk=", 1).is_err());
     }
 }

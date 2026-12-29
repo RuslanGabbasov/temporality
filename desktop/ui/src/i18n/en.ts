@@ -301,6 +301,10 @@ const base = {
   "storage.noPreview": "No preview available — download the file",
   "storage.tooLargeForPreview": "File is too large for preview — download it instead",
   "storage.previewTruncated": "Showing the beginning of the file",
+  "storage.upload": "Upload",
+  "storage.uploaded": "Uploaded: {path}",
+  "storage.uploadTooLarge": "File is too large (limit {limit})",
+  "storage.uploadConflict": "“{name}” already exists. Overwrite?",
   "storage.close": "Close",
 
   // --- Dedicated artifact review window ------------------------------------

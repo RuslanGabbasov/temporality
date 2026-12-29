@@ -155,6 +155,7 @@ pub fn run() {
             commands::storage::storage_save_file,
             commands::storage::storage_download_archive,
             commands::storage::storage_delete_file,
+            commands::storage::storage_upload_file,
             // отдельные окна: согласование артефакта, браузер хранилища
             commands::windows::open_artifact_review,
             commands::windows::open_storage_window,
