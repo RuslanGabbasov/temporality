@@ -11,9 +11,10 @@
 import { useEffect, useState } from "react";
 
 import type { Artifact } from "../../api/types";
-import { Badge, Markdown } from "../../design";
+import { Badge, Button, Markdown } from "../../design";
 import { useLocale } from "../../i18n";
 import { loadArtifact } from "../agent/api";
+import { openReviewWindow } from "./api";
 import type { WaitingItem } from "./aggregate";
 
 export interface ArtifactReviewCardProps {
@@ -63,6 +64,16 @@ export function ArtifactReviewCard({ item }: ArtifactReviewCardProps) {
         {artifact.created_by !== undefined && (
           <span className="muted">{t("attention.artifactBy", { name: artifact.created_by })}</span>
         )}
+        {/* Многооконность: согласовать большой документ удобнее в отдельном
+            окне — без навигации очереди, с тулбаром решения и примечаниями. */}
+        <Button
+          size="sm"
+          variant="secondary"
+          className="attention__artifact-open"
+          onClick={() => void openReviewWindow(artifact.id, artifact.title)}
+        >
+          {t("review.openInWindow")}
+        </Button>
       </div>
 
       {versions.length > 1 && (

@@ -21,6 +21,8 @@ pub mod settings;
 pub mod targets;
 pub mod tasks;
 pub mod teamos;
+pub mod storage;
+pub mod windows;
 pub mod worksessions;
 pub mod terminal;
 

@@ -165,6 +165,43 @@ impl HttpClient {
         parse_response(&raw)
     }
 
+    /// Запрос с бинарным ответом и бинарным телом (файлы хранилища песочниц,
+    /// архивы): заголовки те же, что у [`HttpClient::request_status`], но тело
+    /// не нормализуется в JSON — возвращается как есть, уже без chunked-обёртки.
+    pub async fn request_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<(&[u8], &str)>,
+    ) -> Result<(u16, Vec<u8>), ConnectionError> {
+        let full_path = format!("{}{}", self.base.prefix, path);
+        let mut request = format!(
+            "{method} {full_path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: temporality-desktop\r\n\
+             Accept: */*\r\nX-Temporality-Protocol: {}\r\nConnection: close\r\n",
+            self.base.host,
+            protocol::PROTOCOL_VERSION
+        );
+        if let Some(token) = &self.token {
+            request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+        }
+        if let Some((payload, content_type)) = body {
+            if !payload.is_empty() {
+                request.push_str(&format!("Content-Type: {content_type}\r\n"));
+                request.push_str(&format!("Content-Length: {}\r\n", payload.len()));
+            }
+        }
+        request.push_str("\r\n");
+
+        let mut stream = self.connect().await?;
+        let raw = exchange(
+            &mut stream,
+            request.as_bytes(),
+            body.map(|(payload, _)| payload).unwrap_or(&[]),
+        )
+        .await?;
+        parse_bytes_response(&raw)
+    }
+
     /// TCP (+ TLS для `https://`) соединение с сервером.
     async fn connect(&self) -> Result<HttpStream, ConnectionError> {
         let tcp = TcpStream::connect((self.base.host.as_str(), self.base.port))
@@ -340,6 +377,28 @@ fn parse_response(raw: &[u8]) -> Result<(u16, Value), ConnectionError> {
         }
     };
     Ok((status, value))
+}
+
+/// Разбор ответа с бинарным телом: только статус и тело без chunked-обёртки.
+/// Код ответа не проверяется — ошибку (например, JSON-тело при 4xx) классифицирует
+/// вызывающий, которому виден контекст запроса.
+fn parse_bytes_response(raw: &[u8]) -> Result<(u16, Vec<u8>), ConnectionError> {
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| ConnectionError::Transport("malformed http response".into()))?;
+    let head = String::from_utf8_lossy(&raw[..split]);
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| ConnectionError::Transport("malformed http status line".into()))?;
+
+    let chunked = lines.any(|line| line.to_ascii_lowercase().starts_with("transfer-encoding: chunked"));
+    let body_bytes = &raw[split + 4..];
+    let body = if chunked { dechunk(body_bytes) } else { body_bytes.to_vec() };
+    Ok((status, body))
 }
 
 fn dechunk(body: &[u8]) -> Vec<u8> {
@@ -597,6 +656,74 @@ mod tests {
         let client = HttpClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
         let value = client.request("GET", "/ping", None).await.unwrap();
         assert_eq!(value["value"], 7);
+    }
+
+    #[tokio::test]
+    async fn client_reads_raw_bytes_and_sends_binary_body() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            // Тело запроса может приехать отдельным пакетом — читаем до конца
+            // полезной нагрузки, а не первый кусок.
+            let mut raw = Vec::new();
+            loop {
+                let read = socket.read(&mut buf).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..read]);
+                if raw.ends_with(b"\r\n\r\nBINARY\x00\xFF") {
+                    break;
+                }
+            }
+            let request = String::from_utf8_lossy(&raw).to_string();
+            // Бинарное тело запроса (загрузка файла) ушло целиком и с тем
+            // content-type, что назвал вызывающий.
+            assert!(request.contains("Content-Type: application/octet-stream"));
+            // Ответ — chunked с бинарными (не-UTF8) байтами: собираем байтами,
+            // строковые \u{..} ушли бы в сеть как UTF-8 и сломали чанк.
+            let mut response = b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\n".to_vec();
+            response.extend_from_slice(&[0x89, b'P', b'N', b'G']);
+            response.extend_from_slice(b"\r\n3\r\n");
+            response.extend_from_slice(&[0xFF, 0x00, 0xF0]);
+            response.extend_from_slice(b"\r\n0\r\n\r\n");
+            socket.write_all(&response).await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+
+        let client = HttpClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        let (status, bytes) = client
+            .request_bytes("POST", "/v1/workspace/storage/projects/p/files?path=x", Some((b"BINARY\x00\xFF".as_slice(), "application/octet-stream")))
+            .await
+            .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(bytes, b"\x89PNG\xFF\x00\xF0");
+    }
+
+    #[tokio::test]
+    async fn raw_bytes_response_keeps_error_status_and_body() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = socket.read(&mut buf).await.unwrap();
+            let body = br#"{"message":"no such file"}"#;
+            let response = format!(
+                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                String::from_utf8_lossy(body)
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+
+        let client = HttpClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        let (status, bytes) = client.request_bytes("GET", "/file", None).await.unwrap();
+        assert_eq!(status, 404);
+        assert_eq!(bytes, br#"{"message":"no such file"}"#);
     }
 
     #[test]

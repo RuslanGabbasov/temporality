@@ -25,6 +25,8 @@ export { EmptyState } from "./EmptyState";
 export type { EmptyStateProps } from "./EmptyState";
 export { Markdown } from "./Markdown";
 export type { MarkdownProps } from "./Markdown";
+export { parseStorageRef, formatStorageRef } from "./storageRef";
+export type { StorageRef } from "./storageRef";
 export { Avatar, initials } from "./Avatar";
 export type { AvatarProps } from "./Avatar";
 export { Icon, ICON_NAMES } from "./icons";

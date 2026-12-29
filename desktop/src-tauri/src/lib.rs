@@ -9,6 +9,7 @@ mod settings;
 mod state;
 mod tray;
 
+use commands::windows::WindowPayloads;
 use state::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -16,6 +17,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::new())
+        .manage(WindowPayloads::default())
         // Крестик закрывает окно в трей, а не приложение: процесс продолжает
         // работать (события, уведомления, локальные операции). Полный выход —
         // пункт «Выход» в меню трея или ⌘Q.
@@ -145,6 +147,19 @@ pub fn run() {
             commands::agents::update_artifact,
             commands::agents::upload_chat_attachment,
             commands::agents::save_artifact_file,
+            // хранилище песочниц проекта (§7 sandbox-storage): браузер файлов
+            commands::storage::storage_overview,
+            commands::storage::storage_list_dir,
+            commands::storage::storage_search,
+            commands::storage::storage_read_file,
+            commands::storage::storage_save_file,
+            commands::storage::storage_download_archive,
+            commands::storage::storage_delete_file,
+            // отдельные окна: согласование артефакта, браузер хранилища
+            commands::windows::open_artifact_review,
+            commands::windows::open_storage_window,
+            commands::windows::close_window,
+            commands::windows::get_window_payload,
             // hitl (S4)
             commands::hitl::list_hitl_requests,
             commands::hitl::decide_hitl,

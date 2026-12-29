@@ -100,6 +100,20 @@ export async function reviewArtifactQuick(
   }
 }
 
+/**
+ * Отдельное окно согласования (многооконность): артефакт открывается не в
+ * «куцем» блоке очереди, а в собственном окне без навигационных панелей —
+ * с тулбаром «прочитать — расставить примечания — согласовать — закрыть».
+ * Окно одно на артефакт: повторный клик лишь фокусирует существующее.
+ */
+export async function openReviewWindow(artifactId: string, title?: string): Promise<void> {
+  try {
+    await getDesktopClient().invoke("open_artifact_review", { artifact_id: artifactId, title: title ?? null });
+  } catch {
+    // команда недоступна (mock-режим) — очередь продолжает работать как была
+  }
+}
+
 /** Завершить обязательство прямо из Waiting for Me. */
 export async function completeTask(taskId: string): Promise<void> {
   try {

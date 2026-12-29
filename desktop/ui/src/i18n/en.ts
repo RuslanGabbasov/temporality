@@ -279,6 +279,46 @@ const base = {
   // Deleting a revoked target (§3.5).
   "settings.workstationReinstate": "Connect this machine",
   "settings.workstationReinstateHint": "The machine is revoked: enabling it brings it back to the target registry (task permissions are granted separately).",
+
+  // --- Sandbox storage in a dedicated window (§7 sandbox-storage) -----------
+  "storage.title": "Storage",
+  "storage.subtitle": "Project sandbox files — view or download",
+  "storage.project": "Project",
+  "storage.area.workspace": "Workspace files",
+  "storage.area.cache": "Cache",
+  "storage.search": "Search file names",
+  "storage.searchAction": "Search",
+  "storage.searchResults": "Found: {count}",
+  "storage.searchTruncated": "Showing the first {count} — refine the query",
+  "storage.refresh": "Refresh",
+  "storage.empty": "Folder is empty",
+  "storage.download": "Download",
+  "storage.downloadArchive": "As archive (.tar.gz)",
+  "storage.delete": "Delete",
+  "storage.deleteConfirm": "Delete “{name}”? This cannot be undone.",
+  "storage.savedTo": "Saved: {path}",
+  "storage.deleted": "Deleted: {path}",
+  "storage.noPreview": "No preview available — download the file",
+  "storage.tooLargeForPreview": "File is too large for preview — download it instead",
+  "storage.previewTruncated": "Showing the beginning of the file",
+  "storage.close": "Close",
+
+  // --- Dedicated artifact review window ------------------------------------
+  "review.openInWindow": "Open in window",
+  "review.close": "Close",
+  "review.decided": "Decision sent",
+  "review.decideFailed": "Failed to send the decision: {error}",
+  "review.notes": "Notes ({count})",
+  "review.notePlaceholder": "Comment on the fragment…",
+  "review.replacementPlaceholder": "Proposed change…",
+  "review.saveNote": "Save",
+  "review.discardNote": "Cancel",
+  "review.deleteNote": "Delete note",
+  "review.loadFailed": "Failed to load the artifact: {error}",
+  "artifacts.annotationApprove": "Approve fragment",
+  "artifacts.annotationChange": "Suggest a change",
+  "artifacts.annotationComment": "Note",
+  "artifacts.annotationReject": "Reject fragment",
 } as const;
 
 /** Словарь приложения: общие ключи + ключи рабочего места. */

@@ -15,6 +15,7 @@ import { cx } from "./cx";
 import { highlightCode, languageFromClassName } from "./highlight";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { parseFragmentRef, type FragmentRef } from "./fragmentRef";
+import { parseStorageRef, type StorageRef } from "./storageRef";
 import "./markdown.css";
 
 export interface MarkdownProps {
@@ -27,6 +28,11 @@ export interface MarkdownProps {
    * изменений сразу на нужном месте. Так ответ агента ведёт от разговора к коду.
    */
   onFragmentRef?: (ref: FragmentRef) => void;
+  /**
+   * Ссылка на файл/папку серверного хранилища (`storage://<проект>/<область>/<путь>`)
+   * — открыть браузер хранилища на этом месте: посмотреть или скачать.
+   */
+  onStorageRef?: (ref: StorageRef) => void;
 }
 
 // Окружение сегментов: общий MarkdownBody вызывает слоты Text/Mermaid без
@@ -36,6 +42,7 @@ interface MarkdownEnv {
   rootRef: React.RefObject<HTMLDivElement | null>;
   onArtifactRef?: (artifactId: string) => void;
   onFragmentRef?: (ref: FragmentRef) => void;
+  onStorageRef?: (ref: StorageRef) => void;
 }
 
 const MarkdownEnvContext = createContext<MarkdownEnv>({ rootRef: { current: null } });
@@ -49,9 +56,12 @@ const MarkdownEnvContext = createContext<MarkdownEnv>({ rootRef: { current: null
  * прокручивают к разделу. Внешние ссылки открываются в браузере; javascript:
  * URL отбрасываются встроенной защитой react-markdown.
  */
-export const Markdown = memo(function Markdown({ content, className, onArtifactRef, onFragmentRef }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ content, className, onArtifactRef, onFragmentRef, onStorageRef }: MarkdownProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const env = useMemo<MarkdownEnv>(() => ({ rootRef, onArtifactRef, onFragmentRef }), [onArtifactRef, onFragmentRef]);
+  const env = useMemo<MarkdownEnv>(
+    () => ({ rootRef, onArtifactRef, onFragmentRef, onStorageRef }),
+    [onArtifactRef, onFragmentRef, onStorageRef],
+  );
   return (
     <MarkdownEnvContext.Provider value={env}>
       <MarkdownBody content={content} slots={MARKDOWN_SLOTS} className={cx("markdown", className)} rootRef={rootRef} />
@@ -62,16 +72,18 @@ export const Markdown = memo(function Markdown({ content, className, onArtifactR
 const MARKDOWN_SLOTS: MarkdownBodySlots = { Text: MarkdownSegment, Mermaid: MermaidDiagram };
 
 function MarkdownSegment({ content }: MarkdownTextProps) {
-  const { rootRef, onArtifactRef, onFragmentRef } = useContext(MarkdownEnvContext);
+  const { rootRef, onArtifactRef, onFragmentRef, onStorageRef } = useContext(MarkdownEnvContext);
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkBreaks]}
       // Свои схемы ссылок react-markdown по умолчанию вырезает: он пропускает
-      // только http, https, mailto и подобные. artifact: и fragment: — наши,
-      // и их нужно вернуть как есть, иначе ссылка на фрагмент кода исчезает
-      // ещё до отрисовки.
+      // только http, https, mailto и подобные. artifact:, fragment: и storage:
+      // — наши, и их нужно вернуть как есть, иначе ссылка на фрагмент кода
+      // исчезает ещё до отрисовки.
       urlTransform={(url) =>
-        parseArtifactRef(url) !== null || parseFragmentRef(url) !== null ? url : defaultUrlTransform(url)
+        parseArtifactRef(url) !== null || parseFragmentRef(url) !== null || parseStorageRef(url) !== null
+          ? url
+          : defaultUrlTransform(url)
       }
       components={{
         a: (props) => {
@@ -106,6 +118,24 @@ function MarkdownSegment({ content }: MarkdownTextProps) {
                 onClick={(event) => {
                   event.preventDefault();
                   onFragmentRef?.(fragment);
+                }}
+              >
+                {children}
+              </a>
+            );
+          }
+          const storage = parseStorageRef(href);
+          if (storage !== null) {
+            // Файл или папка в хранилище песочницы: по клику открывается
+            // браузер хранилища на этом месте — посмотреть или скачать.
+            return (
+              <a
+                href={href}
+                {...rest}
+                className={cx("storage-link", (rest as { className?: string }).className)}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onStorageRef?.(storage);
                 }}
               >
                 {children}

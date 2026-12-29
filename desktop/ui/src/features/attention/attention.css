@@ -165,6 +165,11 @@
   font-size: 13px;
 }
 
+/* Кнопка «открыть в окне» — в правом краю шапки карточки. */
+.attention__artifact-open {
+  margin-left: auto;
+}
+
 .attention__versions {
   display: flex;
   flex-wrap: wrap;

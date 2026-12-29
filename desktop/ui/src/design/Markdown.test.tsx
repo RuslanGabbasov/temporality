@@ -1,7 +1,12 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 
 import { Markdown } from "./Markdown";
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function render(content: string): string {
   return renderToStaticMarkup(<Markdown content={content} />);
@@ -43,6 +48,43 @@ describe("Markdown", () => {
     expect(html).toContain('href="https://example.com/docs"');
     expect(html).toContain('target="_blank"');
     expect(html).toContain("документацию");
+  });
+
+  it("keeps storage links and marks them as storage chips", () => {
+    const html = render("Забрал [отчёт](storage://omni/workspace/reports/report.md).");
+    // react-markdown вырезает неизвестные схемы: ссылка обязана дожить до DOM
+    // со своим href и чип-классом, иначе агент не сможет показать файл.
+    expect(html).toContain('href="storage://omni/workspace/reports/report.md"');
+    expect(html).toContain('class="storage-link"');
+    expect(html).toContain("отчёт");
+  });
+
+  it("passes storage links to the callback instead of navigating", () => {
+    let received: { project?: string; area: string; path: string } | null = null;
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(
+          <Markdown
+            content={"Готов [архив](storage://omni/cache/superapp)."}
+            onStorageRef={(ref) => {
+              received = ref;
+            }}
+          />,
+        );
+      });
+      const link = container.querySelector("a.storage-link");
+      expect(link).not.toBeNull();
+      act(() => {
+        link!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+      expect(received).toEqual({ project: "omni", area: "cache", path: "superapp" });
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
   });
 
   it("renders streamed partial markdown without crashing", () => {

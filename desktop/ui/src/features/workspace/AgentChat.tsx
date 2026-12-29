@@ -23,6 +23,7 @@ import { Button, Icon, Markdown, cx } from "../../design";
 import { linkFragmentsInMarkdown, type FragmentRef } from "./fragments";
 import { useLocale } from "../../i18n";
 import { loadDialog, sendMessage, editMessage } from "../agent/api";
+import { openStorageWindow } from "../storage/api";
 import { loadDraft, saveDraft } from "../agent/drafts";
 import { mentionTokenAt, insertMention, type MentionOption } from "../agent/mentions";
 import { suggestKeyAction } from "../agent/suggestKeys";
@@ -476,6 +477,7 @@ export function AgentChat({
                       content={linkFragmentsInMarkdown(message.content)}
                       className="msg__markdown"
                       onFragmentRef={onOpenFragment}
+                      onStorageRef={(ref) => void openStorageWindow(ref)}
                     />
                   )}
                 </div>

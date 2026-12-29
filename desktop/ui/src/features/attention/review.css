@@ -1,0 +1,338 @@
+/*
+ * Отдельное окно согласования артефакта: документ на всю высоту, сверху
+ * тулбар решения, справа индекс примечаний. «Кожа» попапов замечаний
+ * (artifact-selection-menu / artifact-annotation-editor / artifact-note-
+ * popover / artifact-review-note) живёт здесь: ui-core даёт разметку и
+ * поведение, платформа — стиль (эталон — веб-дебаггер, токены — десктоп).
+ */
+
+.review {
+  /* Попапы ui-core красят служебный текст веб-токеном --tm-text-3;
+     в десктопе его нет — подставляем свой приглушённый цвет. */
+  --tm-text-3: var(--color-text-muted);
+
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.review__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+  flex: none;
+}
+
+.review__bar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.review__bar-title strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.review__bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.review__versions {
+  display: flex;
+  gap: 2px;
+  margin-right: 6px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 6px);
+}
+
+.review__version {
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-muted);
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.review__version:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.review__version--active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.review__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.review__content {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px 26px 48px;
+}
+
+.review__rail {
+  width: 300px;
+  flex: none;
+  overflow: auto;
+  padding: 12px;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+}
+
+/* Рамку рейла даёт сам aside — внутренний отступ ui-core не нужен. */
+.review__rail .artifact-review-rail {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.review__rail .artifact-review-rail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.artifact-review-note {
+  display: inline-block;
+  width: calc(100% - 2rem);
+  vertical-align: top;
+  text-align: left;
+  border: 0;
+  border-left: 3px solid;
+  border-radius: 0 6px 6px 0;
+  padding: 6px 9px;
+  margin: 6px 0;
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+.artifact-review-note:hover {
+  background: var(--color-surface-2);
+}
+
+.artifact-review-note-active {
+  outline: 1px solid var(--color-accent);
+}
+
+.review__note-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  vertical-align: top;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.review__note-delete:hover {
+  background: var(--color-surface-2);
+  color: var(--color-danger);
+}
+
+.review__note-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.review .error-banner {
+  margin: 10px 14px;
+  flex: none;
+}
+
+/* ── Меню вердиктов у выделения и черновик примечания ─────────────────── */
+
+.artifact-selection-menu,
+.artifact-annotation-editor {
+  position: fixed;
+  z-index: 1000;
+  transform: translate(-50%, -100%);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+}
+
+.artifact-selection-menu {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  white-space: nowrap;
+}
+
+.artifact-selection-menu button.artifact-ann-pick {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.artifact-selection-menu button.artifact-ann-pick:hover {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.artifact-ann-pick-divider {
+  width: 1px;
+  height: 24px;
+  margin: 0 2px;
+  background: var(--color-border);
+}
+
+.artifact-annotation-editor {
+  width: min(360px, calc(100vw - 24px));
+  padding: 12px;
+  transform: translate(-50%, calc(-100% - 8px));
+}
+
+.artifact-annotation-editor-title {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.artifact-annotation-editor blockquote {
+  max-height: 5rem;
+  overflow: auto;
+  margin: 0 0 8px;
+  padding-left: 8px;
+  border-left: 3px solid var(--tm-amber);
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.artifact-annotation-field {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.artifact-annotation-field:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+/* Недостаточно места сверху: правило .below — последним, чтобы победить
+   базовый transform (попапы висят под выделением, а не наезжают на текст). */
+.artifact-selection-menu.below {
+  transform: translate(-50%, 0);
+}
+
+.artifact-annotation-editor.below {
+  transform: translate(-50%, 8px);
+}
+
+/* ── Попап активного примечания ───────────────────────────────────────── */
+
+.artifact-note-popover {
+  position: fixed;
+  z-index: 1000;
+  width: min(360px, calc(100vw - 24px));
+  padding: 10px 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+}
+
+.artifact-note-popover.above {
+  transform: translateY(-100%);
+}
+
+.artifact-note-popover-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.artifact-note-popover-quote {
+  max-height: 4.5rem;
+  overflow: auto;
+  margin: 0 0 6px;
+  padding-left: 8px;
+  border-left: 3px solid var(--tm-amber);
+  font-size: 12px;
+}
+
+.artifact-note-popover-line {
+  margin: 2px 0;
+  font-size: 12px;
+}
+
+/* ── Пометки фрагментов в теле документа ──────────────────────────────── */
+
+mark.artifact-ann {
+  background: transparent;
+  color: inherit;
+  padding: 0 1px;
+  border-radius: 3px;
+  cursor: pointer;
+  box-shadow: inset 0 -0.45em 0 var(--ann-tint, rgba(224, 175, 104, 0.28));
+}
+
+mark.artifact-ann[data-kind="approve"] {
+  --ann-tint: rgba(158, 206, 106, 0.26);
+}
+
+mark.artifact-ann[data-kind="reject"] {
+  --ann-tint: rgba(247, 118, 142, 0.26);
+}
+
+mark.artifact-ann[data-kind="comment"],
+mark.artifact-ann[data-kind="change"] {
+  --ann-tint: rgba(224, 175, 104, 0.28);
+}
+
+mark.artifact-ann.artifact-ann-active {
+  background: var(--ann-tint);
+  outline: 1px solid var(--color-accent);
+}

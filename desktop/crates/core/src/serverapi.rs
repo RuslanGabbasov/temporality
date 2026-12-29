@@ -393,6 +393,31 @@ impl ServerApiClient {
         Err(status_error(status, &value))
     }
 
+    /// Сырой бинарный вызов (файлы хранилища песочниц, архивы): тело ответа
+    /// не разбирается; не-2xx возвращает статус и тело на классификацию
+    /// вызывающему. Успех фиксируется хуком живости, как у [`Self::call`].
+    pub async fn call_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<(&[u8], &str)>,
+    ) -> Result<(u16, Vec<u8>), ServerApiError> {
+        let (status, bytes) = self
+            .http
+            .request_bytes(method, path, body)
+            .await
+            .map_err(|error| match error {
+                ConnectionError::Transport(message) => ServerApiError::Unavailable(message),
+                other => ServerApiError::Protocol(other.to_string()),
+            })?;
+        if (200..300).contains(&status) {
+            if let Some(hook) = &self.on_success {
+                hook();
+            }
+        }
+        Ok((status, bytes))
+    }
+
     /// Идемпотентный GET с повторами при недоступности и 5xx.
     async fn call_retry(&self, method: &str, path: &str) -> Result<Value, ServerApiError> {
         let mut attempt = 0u32;

@@ -278,6 +278,46 @@ const base = {
   // Удаление отозванной среды (§3.5).
   "settings.workstationReinstate": "Подключить эту машину",
   "settings.workstationReinstateHint": "Машина отозвана: включение вернёт её в реестр сред (полномочия задач выдаются отдельно).",
+
+  // --- Хранилище песочниц в отдельном окне (§7 sandbox-storage) -------------
+  "storage.title": "Хранилище",
+  "storage.subtitle": "Файлы песочниц проекта — посмотреть или скачать",
+  "storage.project": "Проект",
+  "storage.area.workspace": "Рабочие файлы",
+  "storage.area.cache": "Кеш",
+  "storage.search": "Поиск по именам файлов",
+  "storage.searchAction": "Найти",
+  "storage.searchResults": "Найдено: {count}",
+  "storage.searchTruncated": "Показаны первые {count} — уточните запрос",
+  "storage.refresh": "Обновить",
+  "storage.empty": "Папка пуста",
+  "storage.download": "Скачать",
+  "storage.downloadArchive": "Архивом (.tar.gz)",
+  "storage.delete": "Удалить",
+  "storage.deleteConfirm": "Удалить «{name}»? Действие необратимо.",
+  "storage.savedTo": "Сохранено: {path}",
+  "storage.deleted": "Удалено: {path}",
+  "storage.noPreview": "Превью недоступно — скачайте файл",
+  "storage.tooLargeForPreview": "Файл слишком большой для превью — скачайте его",
+  "storage.previewTruncated": "Показано начало файла",
+  "storage.close": "Закрыть",
+
+  // --- Отдельное окно согласования артефакта -------------------------------
+  "review.openInWindow": "Открыть в окне",
+  "review.close": "Закрыть",
+  "review.decided": "Решение отправлено",
+  "review.decideFailed": "Не удалось отправить решение: {error}",
+  "review.notes": "Примечания ({count})",
+  "review.notePlaceholder": "Комментарий к фрагменту…",
+  "review.replacementPlaceholder": "Предложенная правка…",
+  "review.saveNote": "Сохранить",
+  "review.discardNote": "Отменить",
+  "review.deleteNote": "Удалить примечание",
+  "review.loadFailed": "Артефакт не загрузился: {error}",
+  "artifacts.annotationApprove": "Одобрить фрагмент",
+  "artifacts.annotationChange": "Предложить правку",
+  "artifacts.annotationComment": "Заметка",
+  "artifacts.annotationReject": "Отклонить фрагмент",
 } as const;
 
 /** Словарь приложения: общие ключи + ключи рабочего места. */

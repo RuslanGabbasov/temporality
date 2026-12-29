@@ -27,7 +27,7 @@ use protocol::ids::{AgentId, ArtifactId, ArtifactVersionId, MessageId};
 #[cfg(test)]
 use protocol::ids::AgentTaskId;
 use protocol::{AgentTask, Artifact};
-use tauri::{Manager, State};
+use tauri::State;
 
 use crate::commands::server;
 use crate::state::AppState;
@@ -992,7 +992,7 @@ pub async fn upload_chat_attachment(
     })
 }
 
-fn guess_mime(name: &str) -> &'static str {
+pub(crate) fn guess_mime(name: &str) -> &'static str {
     let lower = name.to_ascii_lowercase();
     match lower.rsplit('.').next().unwrap_or("") {
         "md" => "text/markdown",
@@ -1008,7 +1008,6 @@ fn guess_mime(name: &str) -> &'static str {
 
 /// Сохранение файла артефакта в «Загрузки» (P1 просмотрщик: «скачать»).
 /// Данные приходят base64: текст — utf-8, бинарные вложения — как есть.
-/// Возвращает путь сохранённого файла.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_artifact_file(
     app: tauri::AppHandle,
@@ -1019,26 +1018,5 @@ pub async fn save_artifact_file(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data_base64.as_bytes())
         .map_err(|error| format!("file could not be decoded: {error}"))?;
-    let safe_name = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
-    if safe_name.is_empty() || safe_name == "." || safe_name == ".." {
-        return Err("invalid file name".into());
-    }
-    let dir = app.path().download_dir().map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    // Имя занято — следующий свободный суффикс: файл-1.md, файл-2.md, …
-    let (stem, ext) = match safe_name.rsplit_once('.') {
-        Some((stem, ext)) if stem != "" => (stem, Some(ext)),
-        _ => (safe_name, None),
-    };
-    let mut path = dir.join(safe_name);
-    let mut counter = 1;
-    while path.exists() {
-        path = match ext {
-            Some(ext) => dir.join(format!("{stem}-{counter}.{ext}")),
-            None => dir.join(format!("{stem}-{counter}")),
-        };
-        counter += 1;
-    }
-    std::fs::write(&path, &bytes).map_err(|error| error.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    super::storage::write_download_unique(&app, &name, &bytes)
 }
