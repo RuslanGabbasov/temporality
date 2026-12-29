@@ -80,6 +80,9 @@
 <a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
 <a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
 <a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="next-ux-audit.html">Аудит UI/UX Desktop-клиента Temporality</a>
+<a class="docs-nav-row" href="next-ux-refactoring.html">Техническое задание: капитальная переработка UI/UX Temporality Desktop</a>
+<a class="docs-nav-row" href="next-ux-refactoring2.html">Задача: капитальная переработка Temporality Desktop в рабочее место разработчика</a>
 <a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
 <a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
 <a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
@@ -338,12 +341,22 @@ docs/system-dashboard.md §1).</li>
 mtimes до глубины N, топ файлов по размеру. Reader.</p>
 <h3 id="53-уборка-и-политики-реализовано"><a class="anchor" href="#53-уборка-и-политики-реализовано" aria-label="Section link">#</a>5.3. Уборка и политики (реализовано)</h3><p><code>POST /v1/workspace/storage/projects/{id}/sweep</code> (operator):
 <code>{ &quot;dry_run&quot;: true, &quot;areas&quot;: [&quot;cache&quot;, &quot;workspace&quot;, &quot;scratch&quot;, &quot;artifacts&quot;],    &quot;older_than_hours&quot;: 168, &quot;paths&quot;: [&quot;...&quot;] }</code>.
-Возвращает план (<code>dry_run</code>) или факт: что удалено, сколько байт
-освобождено. <code>paths</code> — выборочное удаление (multi-select UI), без
-проверки возраста; для <code>artifacts</code> выборочные пути запрещены (400) — эта
-область существует именно для того, чтобы уборку можно было запускать не
-перечисляя каталоги сборки вручную. Аудит + события <code>storage.evicted</code> (cap 100 на
-запуск) и <code>storage.swept</code> (сводка).</p>
+Возвращает план (<code>dry_run</code>) или итог. <code>paths</code> — выборочное удаление
+(multi-select UI), без проверки возраста; для <code>artifacts</code> выборочные пути
+запрещены (400) — эта область существует именно для того, чтобы уборку
+можно было запускать не перечисляя каталоги сборки вручную. Аудит +
+события <code>storage.evicted</code> (cap 100 на запуск) и <code>storage.swept</code> (сводка).</p>
+<p>Ответ не держит HTTP-запрос дольше proxy-таймаута (в live-инсталляции
+nginx перед ядром рвал соединение по ~60 с — клиент видел 502, пока ядро
+продолжало удалять «в никуда»). Обход дерева при планировании ограничен
+бюджетом ~30 с: не успел — план честно помечен <code>&quot;truncated&quot;: true</code>
+(частичный, уборка идемпотентна — повторный запуск продолжит). Реальный
+запрос (<code>dry_run: false</code>) после планирования отвечает сразу:
+<code>{removed, freed_bytes}</code> — это итоги плана («к удалению»), плюс
+<code>&quot;async&quot;: true</code> — удаление продолжается в фоне уже после ответа, на
+<code>context.Background()</code> (клиент и nginx могут отключиться, журнал, сводка
+и аудит всё равно записываются; фактические итоги — в <code>storage.swept</code>).
+Пустой план отвечает синхронно без <code>async</code>.</p>
 <p><code>GET</code>/<code>PUT /v1/workspace/storage/policies</code> — политики retention в
 <code>workspace_setting[&quot;storage.policy&quot;]</code>: <code>{enabled, cache_ttl_hours, workspace_stale_hours, scratch_ttl_hours, workspace_artifact_ttl_hours, quota_bytes}</code>. Дефолт: автоудаление ВЫКЛ, кэш 7 дней, скрайтч 72 ч,
 сборочный мусор 0 (выкл). При <code>enabled</code> часовой sweeper чистит кэш,

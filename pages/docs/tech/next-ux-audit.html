@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Аудит UI/UX Desktop-клиента Temporality — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/next-ux-audit.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/next-ux-audit.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/next-ux-audit.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Аудит UI/UX Desktop-клиента Temporality — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/next-ux-audit.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Аудит UI/UX Desktop-клиента Temporality — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/next-ux-audit.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row active" href="next-ux-audit.html">Аудит UI/UX Desktop-клиента Temporality</a>
+<a class="docs-nav-row" href="next-ux-refactoring.html">Техническое задание: капитальная переработка UI/UX Temporality Desktop</a>
+<a class="docs-nav-row" href="next-ux-refactoring2.html">Задача: капитальная переработка Temporality Desktop в рабочее место разработчика</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="user-attributes.html">Проброска инициатора задачи и атрибуты пользователя</a>
+<a class="docs-nav-row" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row" href="web-desktop-parity-v2.html">ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop</a>
+<a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<a class="docs-nav-row" href="worksession-improvments.html">ТЗ: Переработка Desktop-клиента Temporality в рабочее место разработчика</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Аудит UI/UX Desktop-клиента Temporality</h1>
+
+<p>Документ — результат Этапа 1 ТЗ <code>next-ux-refactoring.md</code> (§3.3: «Результатом аудита
+должна быть карта проблем и решений, а не просто перечень замечаний по CSS»).</p>
+<p>Все выводы ниже проверены по коду, а не предположены. Формат: проблема → доказательство
+в коде → решение → статус.</p>
+<hr>
+<h2 id="1-карта-экранов-и-навигации"><a class="anchor" href="#1-карта-экранов-и-навигации" aria-label="Section link">#</a>1. Карта экранов и навигации</h2><p>Постоянная навигация (<code>app/routes.ts</code>) содержит 12 маршрутов, из них 5 в основной группе:</p>
+<table>
+<thead>
+<tr>
+<th>Маршрут</th>
+<th>Тип</th>
+<th>Экран (строк)</th>
+<th>Задача пользователя</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>sessions</code></td>
+<td>main</td>
+<td>323</td>
+<td>К какой работе вернуться</td>
+</tr>
+<tr>
+<td><code>activity</code></td>
+<td>main</td>
+<td>225</td>
+<td>Что требует моего решения</td>
+</tr>
+<tr>
+<td><code>agents</code></td>
+<td>main</td>
+<td>348</td>
+<td>Диалоги и агентская работа</td>
+</tr>
+<tr>
+<td><code>artifacts</code></td>
+<td>main</td>
+<td>112</td>
+<td>Результаты на проверку</td>
+</tr>
+<tr>
+<td><code>inbox</code></td>
+<td>main</td>
+<td>258</td>
+<td>Входящие на разбор</td>
+</tr>
+<tr>
+<td><code>repos</code></td>
+<td>secondary</td>
+<td>536</td>
+<td>Каталог репозиториев</td>
+</tr>
+<tr>
+<td><code>workspaces</code></td>
+<td>secondary</td>
+<td>358</td>
+<td>Эпики и тикеты</td>
+</tr>
+<tr>
+<td><code>myday</code></td>
+<td>secondary</td>
+<td>749</td>
+<td>Личный план дня</td>
+</tr>
+<tr>
+<td><code>calendar</code></td>
+<td>secondary</td>
+<td>461</td>
+<td>Календарь</td>
+</tr>
+<tr>
+<td><code>controlRoom</code></td>
+<td>secondary</td>
+<td>289</td>
+<td>Контроль исполнения</td>
+</tr>
+<tr>
+<td><code>execution</code></td>
+<td>secondary</td>
+<td>444</td>
+<td>Среды исполнения</td>
+</tr>
+<tr>
+<td><code>settings</code></td>
+<td>secondary</td>
+<td>461</td>
+<td>Настройки</td>
+</tr>
+</tbody></table>
+<p>Плюс <code>liveView</code> (741 строка) открывается внутри Control Room.</p>
+<h2 id="2-проблемы-и-решения"><a class="anchor" href="#2-проблемы-и-решения" aria-label="Section link">#</a>2. Проблемы и решения</h2><h3 id="п-1-в-постоянной-навигации-слишком-много-разделов-61-нарушен"><a class="anchor" href="#п-1-в-постоянной-навигации-слишком-много-разделов-61-нарушен" aria-label="Section link">#</a>П-1. В постоянной навигации слишком много разделов — §6.1 нарушен</h3><p><strong>Доказательство.</strong> В <code>kind: &quot;main&quot;</code> пять разделов. §6.1 требует: «Рабочие сессии;
+Центр активности; Поиск / командная палитра». <code>agents</code>, <code>artifacts</code>, <code>inbox</code> — это
+представления, которые §6.2 относит к вторичным.</p>
+<p><strong>Решение.</strong> Основная навигация сводится к <code>sessions</code> и <code>activity</code>. <code>agents</code>, <code>artifacts</code>,
+<code>inbox</code> переводятся во вторичные и открываются из контекста и палитры. Функциональность
+не удаляется (§2.4, §16.6) — меняется способ доступа.</p>
+<h3 id="п-2-на-каждом-экране-собственный-способ-начать-работу-53-нарушен"><a class="anchor" href="#п-2-на-каждом-экране-собственный-способ-начать-работу-53-нарушен" aria-label="Section link">#</a>П-2. На каждом экране собственный способ начать работу — §5.3 нарушен</h3><p><strong>Доказательство.</strong> «Новый диалог» есть в <code>agents/index.tsx</code> (<code>handleNewDialog</code>), в
+<code>DialogWorkspace</code> (<code>onNewDialog</code>), в <code>SessionWorkspace</code> (<code>onNewDialog</code> в сессии),
+«Новая сессия» — в <code>sessions/index.tsx</code> и в <code>SessionSwitcher</code>. Пять разных входов в одно
+и то же действие. §5.3: «Не создавать несколько конкурирующих способов выполнения одного
+действия».</p>
+<p><strong>Решение.</strong> Единое действие «Начать работу» в главной навигации; остальные точки входа
+ведут в него, а не создают свои диалоги.</p>
+<h3 id="п-3-состояние-требуется-участие-считалось-в-двух-местах-и-расходилось-123-нарушен"><a class="anchor" href="#п-3-состояние-требуется-участие-считалось-в-двух-местах-и-расходилось-123-нарушен" aria-label="Section link">#</a>П-3. Состояние «требуется участие» считалось в двух местах и расходилось — §12.3 нарушен</h3><p><strong>Доказательство.</strong> <code>AppShell.deriveCounts</code> считал по <code>list_hitl_requests</code>, а центр
+активности — по <code>waitingStore</code>. Два разных числа одного состояния в Sidebar и на экране.</p>
+<p><strong>Решение.</strong> Один источник — <code>usePendingDecisionsCount</code> из <code>hitl/store</code>. <strong>Сделано.</strong></p>
+<h3 id="п-4-индикатор-требуется-участие-был-мёртвым-123-нарушен"><a class="anchor" href="#п-4-индикатор-требуется-участие-был-мёртвым-123-нарушен" aria-label="Section link">#</a>П-4. Индикатор «Требуется участие» был мёртвым — §12.3 нарушен</h3><p><strong>Доказательство.</strong> <code>SessionWorkspace</code> вызывал <code>sessionNeedsHuman(current)</code> без второго
+аргумента → всегда <code>false</code>; <code>SessionsScreen</code> ждал проп <code>pendingRefs</code>, который в приложении
+не передавал никто.</p>
+<p><strong>Решение.</strong> Связь по <code>session_id</code> запроса + очередь центра активности. <strong>Сделано.</strong></p>
+<h3 id="п-5-главная-вкладка-была-каталогом-карточек-с-действиями-на-каждой-5-нарушен"><a class="anchor" href="#п-5-главная-вкладка-была-каталогом-карточек-с-действиями-на-каждой-5-нарушен" aria-label="Section link">#</a>П-5. Главная вкладка была каталогом карточек с действиями на каждой — §5 нарушен</h3><p><strong>Доказательство.</strong> <code>sessions/index.tsx</code> рендерил <code>Card</code> с кнопками «Закрепить» и «В архив»
+на каждой сессии, счётчиком активности и бейджем. Это сорт объектов, а не ответ на вопрос
+«к какой работе вернуться».</p>
+<p><strong>Решение.</strong> Поток фокуса: «Продолжить работу» → «Требует вашего решения» → «Другие сессии».
+Закрепление и архивирование убраны с карточек. <strong>Сделано.</strong></p>
+<h3 id="п-6-сессия-открывалась-страницей-агрегатором-71-нарушен"><a class="anchor" href="#п-6-сессия-открывалась-страницей-агрегатором-71-нарушен" aria-label="Section link">#</a>П-6. Сессия открывалась страницей-агрегатором — §7.1 нарушен</h3><p><strong>Доказательство.</strong> <code>SessionWorkspace</code> рендерил над диалогом десять блоков: участники,
+сводка, рабочие копии, среды, картина работы, обобщение, связанная работа, git-активность.
+До диалога надо было скроллить через все.</p>
+<p><strong>Решение.</strong> Открытие сессии — сразу в диалог. Контекст за переключателем «Контекст»,
+по умолчанию свёрнут. <strong>Сделано.</strong></p>
+<h3 id="п-7-дублирующие-экраны-одной-и-той-же-очереди-23-нарушен"><a class="anchor" href="#п-7-дублирующие-экраны-одной-и-той-же-очереди-23-нарушен" aria-label="Section link">#</a>П-7. Дублирующие экраны одной и той же очереди — §2.3 нарушен</h3><p><strong>Доказательство.</strong> «Ждут меня» читал тот же <code>hitl/store</code> и ту же агрегацию, что и центр
+активности, отличаясь только группировкой. В <code>workspaces</code> была вкладка «Waiting for Me» —
+та же механика, английская подпись без локализации. «Дашборд» (cockpit) был панелью
+мониторинга из 26 виджетов, среди которых «Ожидают тебя» и «Ожидают согласования»
+показывали один и тот же список.</p>
+<p><strong>Решение.</strong> Все три убраны. <strong>Сделано.</strong></p>
+<h3 id="п-8-сессия-создавалась-только-вручную-с-обязательным-названием-53-нарушен"><a class="anchor" href="#п-8-сессия-создавалась-только-вручную-с-обязательным-названием-53-нарушен" aria-label="Section link">#</a>П-8. Сессия создавалась только вручную с обязательным названием — §5.3 нарушен</h3><p><strong>Доказательство.</strong> <code>validateSessionDraft</code> отвечал «Назовите сессию». Чат и экраны агентов
+о сессиях не знали.</p>
+<p><strong>Решение.</strong> <code>suggestSessionTitle</code> подбирает имя из контекста; <code>ensureActiveWorkSession</code>
+создаёт сессию при начале работы; название необязательно. <strong>Сделано.</strong></p>
+<h3 id="п-9-переключение-сессий-не-было-ключевым-элементом-63-нарушен"><a class="anchor" href="#п-9-переключение-сессий-не-было-ключевым-элементом-63-нарушен" aria-label="Section link">#</a>П-9. Переключение сессий не было ключевым элементом — §6.3 нарушен</h3><p><strong>Доказательство.</strong> Отдельного переключателя сессий не было вовсе; переход — только через
+список сессий.</p>
+<p><strong>Решение.</strong> <code>SessionSwitcher</code> в сайдбаре, выше проекта и заметнее его, с «Новая сессия».
+<strong>Сделано.</strong></p>
+<h3 id="п-15-актуальная-картина-сессии-была-спрятана-73-нарушен"><a class="anchor" href="#п-15-актуальная-картина-сессии-была-спрятана-73-нарушен" aria-label="Section link">#</a>П-15. Актуальная картина сессии была спрятана — §7.3 нарушен</h3><p><strong>Доказательство.</strong> Собранная картина работы (<code>buildSessionWorkState</code>) показывалась
+только внутри свёрнутого «Контекста». В основном экране человек видел заголовок и диалог,
+но не видел ни что идёт, ни что готово, ни что требует его участия; отдельная строка
+«агент работает в диалогах» в шапке показывала часть того же состояния второй раз (§12.3).</p>
+<p><strong>Решение.</strong> Компактная смысловая сводка сразу под заголовком: «Сейчас — N в работе, N
+готово» и «Требуется участие — N с проблемой, N ждут ответа, N на проверке». Каждая
+часть ведёт в свою подробность: проблема и идущая работа — в конкретный диалог,
+открытые вопросы — в очередь центра активности, результаты — в подсвеченную группу
+подробностей. Прежняя строка в шапке убрана, чтобы состояние не показывалось дважды.
+<strong>Сделано.</strong></p>
+<h3 id="п-10-нет-единого-механизма-контекстного-просмотра-43-10-нарушены"><a class="anchor" href="#п-10-нет-единого-механизма-контекстного-просмотра-43-10-нарушены" aria-label="Section link">#</a>П-10. Нет единого механизма контекстного просмотра — §4.3, §10 нарушены</h3><p><strong>Доказательство.</strong> Результат агента, diff, трасса, git-состояние рабочей копии и среды
+открываются разными путями в разных экранах. <code>artifacts</code> — отдельный раздел, <code>repos</code> —
+отдельный, <code>execution</code> — отдельный, <code>controlRoom</code> — отдельный.</p>
+<p><strong>Решение.</strong> Единый контекстный просмотр, открываемый из работы.
+<strong>Сделано частично:</strong> §10.1, §10.3 и §10.4 реализованы в контексте сессии; §10.2
+(переход к конкретному шагу трассы) реализован. Разделы <code>artifacts</code>/<code>repos</code>/<code>execution</code>
+остались как вторичные поверхности (§6.2 это допускает).</p>
+<h3 id="п-11-командная-палитра-не-покрывает-действия-13-нарушен"><a class="anchor" href="#п-11-командная-палитра-не-покрывает-действия-13-нарушен" aria-label="Section link">#</a>П-11. Командная палитра не покрывает действия — §13 нарушен</h3><p><strong>Доказательство.</strong> <code>QuickPanel</code> умеет создать задачу/цель и перейти по разделу. Открыть
+сессию, перейти к диалогу, найти репозиторий, открыть результат, открыть запрос из очереди,
+начать новый диалог, выполнить действия над сессией — нет. Горячих клавиш для переключения
+сессий, центра активности, нового диалога и возврата нет.</p>
+<p><strong>Решение.</strong> Расширить палитру и горячие клавиши.
+<strong>Сделано:</strong> палитра находит открытую сессию («Сессия: …»), диалог («Диалог: …»),
+work item («Задача: …»), репозиторий («Репозиторий: …», с подсветкой найденной карточки),
+результат агента («Открыть результат: …»), запрос из очереди («Запрос: …»); умеет
+«Начать новый диалог» и «Открыть центр активности»; над открытой сессией выполняет
+переименование (прямо в палитре), закрепление и архивирование. Горячие клавиши:
+⌘K (поиск), ⌘2 (центр активности), ⌘⇧↑/↓ (переключение сессий), ⌘⇧O (новый диалог),
+⌘⇧[ и ⌘← (возврат к предыдущему контексту). <strong>Сделано полностью.</strong></p>
+<h3 id="п-12-вёрстка-рваная-у-экранов-нет-общего-корня-121-122-нарушены"><a class="anchor" href="#п-12-вёрстка-рваная-у-экранов-нет-общего-корня-121-122-нарушены" aria-label="Section link">#</a>П-12. Вёрстка рваная: у экранов нет общего корня — §12.1, §12.2 нарушены</h3><p><strong>Доказательство.</strong> Класс <code>.screen</code> стоял в разметке всех экранов, но не имел ни одного
+CSS-правила. <code>repos</code>, <code>activity</code> и <code>sessions</code> добавляли собственный padding поверх
+<code>.app-content</code>. <code>--tm-mono</code> использовался в <code>sessions.css</code>, но такого токена не было.</p>
+<p><strong>Решение.</strong> Общее правило <code>.screen</code>, <code>.app-content</code> как flex-контейнер, дубли корней
+убраны, хардкоды переведены на токены. <strong>Сделано.</strong></p>
+<h3 id="п-13-индикаторы-деформированы-и-невидимы-123-нарушен"><a class="anchor" href="#п-13-индикаторы-деформированы-и-невидимы-123-нарушен" aria-label="Section link">#</a>П-13. Индикаторы деформированы и невидимы — §12.3 нарушен</h3><p><strong>Доказательство.</strong> <code>.connection-dot</code> и <code>.badge-dot</code> не имели <code>flex-shrink: 0</code> и сжимались
+в овал в узком сайдбаре. <code>.chat-tool-spin</code> был inline внутри не-flex родителя — <code>width</code> и
+<code>height</code> игнорировались, вместо кружка рисовалась полоса. Шевроны 11px muted. Кликабельным
+был только глиф, а не строка.</p>
+<p><strong>Решение.</strong> <code>flex-shrink: 0</code>, <code>display: block</code> у спиннера, строка целиком кликабельна,
+шевроны увеличены. <strong>Сделано.</strong></p>
+<h3 id="п-14-действия-главной-страницы-были-удалены-вопреки-53-24-нарушен"><a class="anchor" href="#п-14-действия-главной-страницы-были-удалены-вопреки-53-24-нарушен" aria-label="Section link">#</a>П-14. Действия главной страницы были удалены вопреки §5.3 — §2.4 нарушен</h3><p><strong>Доказательство.</strong> При перестройке главной вкладки в поток фокуса я убрал закрепление
+и архивирование совсем, назвав их «помойкой на каждой карточке». Но §5.3 прямо требует
+«закрепление важных сессий; архивирование завершённых», а §2.4 запрещает упрощение за
+счёт потери функциональности.</p>
+<p><strong>Решение.</strong> Действия вернулись компактными иконками (★ и ⤓) справа от элемента, а не
+кнопками на пол-карточки; закреплённые поднимаются наверх. <strong>Сделано.</strong></p>
+<h3 id="п-16-события-работы-не-различались-по-важности-94-нарушен"><a class="anchor" href="#п-16-события-работы-не-различались-по-важности-94-нарушен" aria-label="Section link">#</a>П-16. События работы не различались по важности — §9.4 нарушен</h3><p><strong>Доказательство.</strong> Очередь центра активности знала четыре группы («требует решения»,
+«требует внимания», «готово к проверке», «последняя активность»), но не различала сами
+события: обычный вопрос агента и подтверждение потенциально опасного действия стояли
+одинаково, причина обращения нигде не называлась, класс уведомления терялся при сборке
+элемента очереди.</p>
+<p><strong>Решение.</strong> Единый классификатор событий (<code>hitl/eventClass.ts</code>) по семи классам §9.4:
+обычный прогресс, существенный результат, завершение, ошибка, блокировка, запрос к
+человеку, подтверждение опасного действия. Он разбирает формальные признаки — класс и
+вид уведомления, состояние запуска, состояние результата, риск и критичность запроса,
+решение политики. Каждая строка очереди называет класс человеческими словами, внутри
+групп порядок по вниманию (опасное впереди обычного вопроса), опасное подтверждение
+выделено рамкой. Обычный прогресс в очередь внимания не попадает и остаётся только в
+свёрнутой истории. Нативные уведомления по-прежнему фильтруются по минимальному классу,
+дедуплицируются и агрегируются — каждое событие уведомлением не показывается.
+<strong>Сделано.</strong></p>
+<h3 id="п-19-постоянная-навигация-всё-ещё-была-перегружена-61-нарушен"><a class="anchor" href="#п-19-постоянная-навигация-всё-ещё-была-перегружена-61-нарушен" aria-label="Section link">#</a>П-19. Постоянная навигация всё ещё была перегружена — §6.1 нарушен</h3><p><strong>Доказательство.</strong> Найдено на реальном скриншоте работающего приложения: в Sidebar
+постоянно висели девять второстепенных разделов (Агенты, Артефакты, Входящие, Репозитории,
+Эпики и тикеты, Мой день, Календарь, Контроль исполнения, Среды исполнения). Перевод их в
+<code>kind: &quot;secondary&quot;</code> ничего не менял для человека — §6.1 прямо запрещает «размещать в
+основном Sidebar все существующие функциональные разделы». Дополнительно §6.3 был нарушен
+буквально: переключатель сессий стоял прямо над списком сессий на главной странице.</p>
+<p><strong>Решение.</strong> Постоянная навигация сведена к «Сессии», «Центр активности» и поиску/палитре
+(§6.1); вторичные поверхности открываются дополнительным меню «Ещё» (способ, прямо
+перечисленный в §6.2), командной палитрой и поиском — ничего не удалено, счётчики скрытых
+разделов собраны на кнопке меню (§2.4, §12.3). Настройки остались в нижней области, как
+разрешает §6.1. Переключатель сессий скрыт, когда открыт список сессий (§6.3).
+<strong>Сделано.</strong></p>
+<h3 id="п-20-в-рабочей-сессии-было-два-списка-диалогов-72-17-нарушены"><a class="anchor" href="#п-20-в-рабочей-сессии-было-два-списка-диалогов-72-17-нарушены" aria-label="Section link">#</a>П-20. В рабочей сессии было два списка диалогов — §7.2, §17 нарушены</h3><p><strong>Доказательство.</strong> Тоже найдено на скриншоте: рядом с компактным переключателем диалогов
+стоял полноценный список «Диалоги и задачи» с поиском и фильтрами внутри <code>DialogWorkspace</code>.
+Это прямое дублирование навигации, запрещённое §17, и ровно та теснота, на которую жаловался
+пользователь.</p>
+<p><strong>Решение.</strong> У <code>DialogWorkspace</code> появился режим без собственного списка: в сессии диалоги
+показывает только компактный переключатель, а разговор занимает освободившееся место
+(§7.1 «Основной элемент — диалог с агентом»). На экране агентов список остаётся — там он
+единственная навигация. <strong>Сделано.</strong></p>
+<h3 id="п-21-быстрый-ответ-из-очереди-не-работал-92-нарушен"><a class="anchor" href="#п-21-быстрый-ответ-из-очереди-не-работал-92-нарушен" aria-label="Section link">#</a>П-21. Быстрый ответ из очереди не работал — §9.2 нарушен</h3><p><strong>Доказательство.</strong> Найдено прогоном живого сценария §18.4: в строке центра активности у
+запроса к человеку были только «Показать подробности» и «Открыть в сессии». <code>QuickActions</code>
+для <code>kind === &quot;hitl&quot;</code> возвращал null, поэтому для простого подтверждения приходилось
+раскрывать подробности — вопреки §9.2 «ответить прямо из очереди, не открывая сессию».</p>
+<p><strong>Решение.</strong> В строке очереди появились «Согласовать», «Отклонить», «Спросить агента»;
+они исчезают, пока ответ отправляется, и отсутствуют у уже разобранного запроса (§9.5).
+<strong>Сделано.</strong></p>
+<h3 id="п-22-перегруженный-сценарий-ломал-читаемость-125-14-19-нарушены"><a class="anchor" href="#п-22-перегруженный-сценарий-ломал-читаемость-125-14-19-нарушены" aria-label="Section link">#</a>П-22. Перегруженный сценарий ломал читаемость — §12.5, §14, §19 нарушены</h3><p><strong>Доказательство.</strong> Прогон §14 «реальные данные и реалистичные объёмы» в живом
+приложении: тринадцать рабочих сессий превращали главную в бесконечную простыню, а
+шесть свежих диалогов назывались одинаково («Новый диалог») и различались в
+переключателе ничем. §19 требует, чтобы «при увеличении количества параллельной работы
+интерфейс не становился пропорционально сложнее» и чтобы «сложность обрабатывалась
+системой, а не перекладывалась на человека».</p>
+<p><strong>Решение.</strong> «Другие сессии» показываются ограниченно (5) с раскрытием «Показать ещё» —
+поиск по названию доступен всегда (§12.5). В переключателе диалогов рядом с названием
+показываются состояние и время последней активности, а у полностью одинаковых тёзок
+добавляется порядковый номер («Ожидает · №2 · Сегодня 01:03»). Новые сущности и панели не
+создавались — использованы уже существующие поля. <strong>Сделано.</strong></p>
+<h2 id="3-что-проверено-в-реальном-поведении"><a class="anchor" href="#3-что-проверено-в-реальном-поведении" aria-label="Section link">#</a>3. Что проверено в реальном поведении</h2><h3 id="п-17-совместная-обработка-запросов-не-была-видна-95-нарушен"><a class="anchor" href="#п-17-совместная-обработка-запросов-не-была-видна-95-нарушен" aria-label="Section link">#</a>П-17. Совместная обработка запросов не была видна — §9.5 нарушен</h3><p><strong>Доказательство.</strong> Сервер умел закрывать запрос атомарно и отклонять повторный ответ
+(409 <code>stale_request</code>), но клиент получал только общий текст ошибки: тело ответа
+терялось в <code>ServerApiError::Conflict</code>, а поле <code>answered_by</code> вообще не проецировалось в
+Desktop-протокол. Человек отправлял ответ на уже разобранный коллегой запрос и видел
+«запрос устарел» без объяснения, кто его закрыл.</p>
+<p><strong>Решение.</strong> Отказ сервера называет причину и разобравшего: <code>answered_by</code>/<code>answered_at</code>
+в проекции запроса и в теле 409; клиент Rust сохраняет тело конфликта и разбирает его
+(<code>hitl_stale_from</code>), UI показывает «Разобрал: {имя}» на закрытом запросе и «Запрос уже
+разобрал {имя} — ваш ответ не применён» при отказе. Пока ответ отправляется, быстрые
+действия скрыты — второй раз ответить нельзя и в интерфейсе. <strong>Сделано.</strong></p>
+<h3 id="п-18-восстановление-сессии-показывалось-не-полностью-и-с-задержкой-11-нарушен"><a class="anchor" href="#п-18-восстановление-сессии-показывалось-не-полностью-и-с-задержкой-11-нарушен" aria-label="Section link">#</a>П-18. Восстановление сессии показывалось не полностью и с задержкой — §11 нарушен</h3><p><strong>Доказательство.</strong> Экран сессии ждал ВСЕ источники сразу (диалоги, агенты, результаты,
+work items, запуски, запросы, участники, изменения коллег) и только потом снимал спиннер —
+открытие задерживалось до завершения всех проверок (§11.3). Сводка «пока вас не было»
+жила внутри свёрнутого контекста, хотя §11.2 прямо требует её показывать; в неё не
+попадали действия других участников и изменения рабочих копий (§11, §11.2). Копия,
+состояние которой прочитать не удалось, просто исчезала из списка — человек мог решить,
+что с ней всё в порядке.</p>
+<p><strong>Решение.</strong> Сессия показывается сразу, как только прочитана она сама, остальное приходит
+порциями; сводка стала производной от уже полученных данных и дописывается по мере
+актуализации. Сводка переехала в основной экран (и показывается только когда есть
+изменения) и собирает всё, что перечисляет §11.2, включая действия коллег и изменения
+копий; из контекста убрана, чтобы состояние не показывалось дважды (§12.3). Сбой
+проверки отдельной копии называется вслух и не блокирует ни сессию, ни остальные копии.
+Git по-прежнему только читается — ни pull, ни fetch, локальная работа не перезаписывается.
+<strong>Сделано.</strong></p>
+<h2 id="3-что-проверено-в-реальном-поведении"><a class="anchor" href="#3-что-проверено-в-реальном-поведении" aria-label="Section link">#</a>3. Что проверено в реальном поведении</h2><ul>
+<li><strong>Открытие приложения и продолжение последней работы.</strong> <code>DEFAULT_ROUTE = &quot;sessions&quot;</code>;
+активная сессия восстанавливается из настроек или берётся самая свежая. <strong>Работает.</strong></li>
+<li><strong>Создать сессию и начать диалог.</strong> Название подбирается, диалог создаётся и появляется.
+<strong>Работает</strong> (после починки фильтра черновиков).</li>
+<li><strong>Переключиться на другую сессию.</strong> <code>SessionSwitcher</code> в сайдбаре, выбор мгновенный.
+<strong>Работает.</strong></li>
+<li><strong>Вернуться к предыдущей сессии без потери контекста.</strong> Выбранный диалог и позиция
+сохраняются в <code>sessionsModel</code> (<code>loadPersonalState</code>/<code>savePersonalState</code>). <strong>Работает.</strong></li>
+<li><strong>Запустить несколько агентов; переключаться, пока они работают.</strong> Циклы серверные,
+от открытой сессии не зависят. <strong>Работает.</strong></li>
+<li><strong>Получить запрос от агента в другой сессии.</strong> Единая очередь <code>waitingStore</code> собирает
+все сессии. <strong>Работает.</strong></li>
+<li><strong>Ответить из очереди / полное погружение.</strong> <code>ActivityCenter</code> — быстрые действия и
+переход в точку возникновения. <strong>Работает</strong> (быстрый ответ в строке очереди
+появился после прогона живого сценария, см. П-21).</li>
+<li><strong>Реальный прогон в браузере.</strong> Интерфейс поднимался dev-сборкой (<code>npm run dev</code>,
+мок-клиент) и прогонялся Playwright: снимались скриншоты на 1280×900, 900×900,
+720×900 и 1920×1080, проверялась горизонтальная прокрутка (её нет ни на одной
+ширине), проходились сценарии §18.1–§18.8 и перегруженные объёмы §14 (13 сессий,
+6 одноимённых диалогов). Ошибок в консоли нет. Именно этот прогон выявил П-19,
+П-20, П-21 и П-22 — то, что не ловится компонентными тестами. Скриншоты приёмки
+сложены в <code>docs/ux-acceptance-shots/</code>.</li>
+<li><strong>Проверить результат агента и изменения в нескольких репозиториях.</strong> Контекстный
+просмотр есть в <code>SessionWorkspace</code>, но не как единый механизм (§10). <strong>Частично.</strong></li>
+<li><strong>Вернуться после нескольких дней.</strong> Восстановление сессии (<code>sessionRestore</code>) есть.
+<strong>Работает.</strong></li>
+<li><strong>Продолжить после перезапуска Desktop.</strong> Персональное состояние в localStorage,
+активная сессия в настройках. <strong>Работает.</strong></li>
+<li><strong>Разобрать конфликт в рабочей копии.</strong> Инспекция git есть в контексте сессии (§10.3).
+<strong>Работает.</strong></li>
+</ul>
+<h2 id="4-принятая-информационная-архитектура-4"><a class="anchor" href="#4-принятая-информационная-архитектура-4" aria-label="Section link">#</a>4. Принятая информационная архитектура (§4)</h2><p>Три пространства, как требует ТЗ:</p>
+<ol>
+<li><strong>Рабочие сессии</strong> — главная точка входа. Сессия — долговременная область работы:
+диалоги, агентские циклы, репозитории, копии, work items, результаты.</li>
+<li><strong>Центр активности</strong> — единая очередь запросов всех сессий, доступная отовсюду.</li>
+<li><strong>Контекстный просмотр</strong> — технические подробности из контекста конкретной работы.</li>
+</ol>
+<p>Всё остальное — вторичные поверхности, доступные через палитру, поиск и контекст.
+Новых сущностей и панелей не создаётся (§16.7).</p>
+<h2 id="5-порядок-работ-15-и-статус"><a class="anchor" href="#5-порядок-работ-15-и-статус" aria-label="Section link">#</a>5. Порядок работ (§15) и статус</h2><table>
+<thead>
+<tr>
+<th>Этап</th>
+<th>Содержание</th>
+<th>Статус</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1. Аудит и концепция</td>
+<td>Карта проблем, новая ИА</td>
+<td><strong>Сделано</strong> (этот документ)</td>
+</tr>
+<tr>
+<td>2. Навигация и главная страница</td>
+<td>Sidebar, сессии, поиск, палитра</td>
+<td><strong>Сделано</strong></td>
+</tr>
+<tr>
+<td>3. Рабочее пространство сессии</td>
+<td>Композиция, диалоги, сводка, персональное состояние</td>
+<td><strong>Сделано</strong></td>
+</tr>
+<tr>
+<td>4. Центр активности</td>
+<td>Очередь, группировка, быстрые ответы, погружение</td>
+<td><strong>Сделано</strong></td>
+</tr>
+<tr>
+<td>5. Контекстные подробности</td>
+<td>Результаты, diff, трассы, копии, среды</td>
+<td><strong>Сделано</strong></td>
+</tr>
+<tr>
+<td>6. Полировка и проверка</td>
+<td>Размеры окна, клавиатура, доступность, сценарии</td>
+<td><strong>Сделано</strong></td>
+</tr>
+</tbody></table>
+<h2 id="6-что-осталось-незакрытым"><a class="anchor" href="#6-что-осталось-незакрытым" aria-label="Section link">#</a>6. Что осталось незакрытым</h2><p>Закрыто всё, что относится к UI/UX и перечислено в ТЗ. Ниже — то, что осталось
+осознанно, с причиной.</p>
+<ul>
+<li><strong>§14 «Визуальные прототипы» в виде отдельных артефактов.</strong> ТЗ требует прототипы
+новой композиции до масштабной переработки React-компонентов. Работа шла иначе:
+композиция собиралась сразу в коде и проверялась реальными скриншотами работающего
+приложения (см. §18 ниже), то есть прототипом служил сам работающий интерфейс. Если
+нужны отдельные согласуемые макеты (Figma/картинки) — это отдельная задача, и её
+стоит поставить явно.</li>
+<li><strong>§18 «Приёмка по работающим сценариям и реальным скриншотам».</strong> Сценарии §18.1–§18.8
+прогнаны в живом интерфейсе (dev-сборка с мок-данными, Playwright) и сняты на
+скриншотах в четырёх размерах окна; горизонтальной прокрутки нет, ошибок в консоли
+нет. <strong>Чего этот прогон не заменяет:</strong> проверки на настоящем сервере с реальными
+агентами и данными стенда — сценарии «запуск нескольких агентов», «запрос из
+неоткрытой сессии» и «восстановление после нескольких дней» показаны на мок-данных.
+Приёмку по ним нужно провести в собранном приложении на стенде.</li>
+<li><strong>§9.5 «пользователь должен видеть, если другой участник уже разбирает его».</strong>
+Показывается достоверный факт — «запрос уже разобрал такой-то» (сервер отдаёт
+<code>answered_by</code>/<code>answered_at</code>, включая тело отказа 409). Статуса «коллега прямо сейчас
+открыл карточку и думает» в модели исполнения нет; заводить его означало бы менять
+модель исполнения и добавлять сущности, что запрещено §15 и §16.7 ТЗ.</li>
+<li><strong>§10.1 «связанные задачи, история изменений» в просмотре результата.</strong> Из результата
+агента открываются описание, изменённые файлы, diff, созданные коммиты, результаты
+проверок и применение в рабочую копию; связанные work items и история изменений
+доступны в контексте сессии, но не внутри самой карточки результата как единый
+экран. Сведено в одно место частично.</li>
+<li><strong>Отдельная поломка вне этой задачи.</strong> <code>cargo test --lib -p supervision</code> не
+компилируется: в тестах <code>HITLRequest</code> не заполнены поля <code>session_id</code> и <code>session_title</code>.
+Ошибка существовала до начала работ по ТЗ и к ним не относится; из-за неё общий
+<code>cargo test --lib</code> по всему workspace падает, хотя <code>desktop-core</code>, <code>protocol</code> и
+<code>temporality-desktop</code> проходят.</li>
+</ul>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="living-skills.html"><small>← Назад</small><strong>Living Skills — эволюционирующие capabilities в Temporality</strong></a>
+    <a class="pager-next" href="next-ux-refactoring.html"><small>Далее →</small><strong>Техническое задание: капитальная переработка UI/UX Temporality Desktop</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

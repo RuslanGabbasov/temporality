@@ -1,0 +1,865 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Задача: капитальная переработка Temporality Desktop в рабочее место разработчика — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/next-ux-refactoring2.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/next-ux-refactoring2.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/next-ux-refactoring2.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Задача: капитальная переработка Temporality Desktop в рабочее место разработчика — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/next-ux-refactoring2.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Задача: капитальная переработка Temporality Desktop в рабочее место разработчика — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/next-ux-refactoring2.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="next-ux-audit.html">Аудит UI/UX Desktop-клиента Temporality</a>
+<a class="docs-nav-row" href="next-ux-refactoring.html">Техническое задание: капитальная переработка UI/UX Temporality Desktop</a>
+<a class="docs-nav-row active" href="next-ux-refactoring2.html">Задача: капитальная переработка Temporality Desktop в рабочее место разработчика</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="user-attributes.html">Проброска инициатора задачи и атрибуты пользователя</a>
+<a class="docs-nav-row" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row" href="web-desktop-parity-v2.html">ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop</a>
+<a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<a class="docs-nav-row" href="worksession-improvments.html">ТЗ: Переработка Desktop-клиента Temporality в рабочее место разработчика</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Задача: капитальная переработка Temporality Desktop в рабочее место разработчика</h1>
+
+<h2 id="0-режим-выполнения-и-ожидаемый-результат"><a class="anchor" href="#0-режим-выполнения-и-ожидаемый-результат" aria-label="Section link">#</a>0. Режим выполнения и ожидаемый результат</h2><p>Это самостоятельная инженерно-продуктовая задача на полный рабочий день.</p>
+<p>Работай автономно. Не ожидай дополнительных указаний от пользователя, не задавай промежуточных вопросов и не останавливайся после исследования или подготовки плана. Самостоятельно изучи существующую реализацию, выбери разумную архитектуру, реализуй изменения, проверь их и исправь обнаруженные проблемы.</p>
+<p>У тебя есть доступ к исходному коду проекта. Используй его как основной источник информации. Не полагайся исключительно на предыдущие технические задания, комментарии в коде или собственные предположения.</p>
+<p><strong>Главный результат дня — работающий и проверенный прототип нового Desktop UX, а не документ с рекомендациями и не набор несвязанных UI-улучшений.</strong></p>
+<p>Если объём изменений окажется слишком большим для полного завершения за день, приоритет отдавай цельному основному пользовательскому сценарию, а не количеству переработанных экранов.</p>
+<p>В конце работы обязательно:</p>
+<ul>
+<li>реализуй изменения в коде;</li>
+<li>запусти доступные проверки и сборку;</li>
+<li>проверь интерфейс в работающем приложении;</li>
+<li>сделай скриншоты основных состояний;</li>
+<li>исправь выявленные визуальные и функциональные дефекты;</li>
+<li>подготовь краткий отчёт о результате, ограничениях и оставшейся работе.</li>
+</ul>
+<p>Не маскируй незавершённую функциональность декоративными элементами и фиктивными данными.</p>
+<hr>
+<h1 id="1-продуктовая-задача"><a class="anchor" href="#1-продуктовая-задача" aria-label="Section link">#</a>1. Продуктовая задача</h1><p>Temporality Desktop должен стать полноценным настольным рабочим местом разработчика для параллельной работы с несколькими задачами при помощи AI-агентов.</p>
+<p>Это не копия веб-приложения, не чат-клиент и не административная панель управления агентами.</p>
+<p>Основной пользовательский сценарий:</p>
+<p>Разработчик работает над определённой задачей (например, тикетом). У него открыты нужные репозитории, рабочие копии и ветки, запущены локальные сервисы, доступны терминалы, диалоги с агентами и изменения кода.</p>
+<p>Он ставит агентам несколько задач. Часть агентов работает непосредственно на локальной машине, потому что им необходим доступ к локальным файлам, сервисам, браузеру или отладочному окружению. Другие задачи выполняются в серверных песочницах.</p>
+<p>Разработчик не обязан наблюдать за выполнением каждой задачи.</p>
+<p>Он переключается на другой рабочий контекст — например, на следующий тикет. Перед ним появляется другое рабочее место: другие репозитории, рабочие копии, локальные сервисы, диалоги и изменения. Предыдущая работа продолжает выполняться в фоне.</p>
+<p>Когда предыдущему агенту требуется решение человека или результат готов к проверке, разработчик получает уведомление и может одним действием вернуться в соответствующий контекст, увидеть конкретный вопрос или результат и продолжить работу.</p>
+<p>Таким образом, Desktop должен решать две взаимосвязанные задачи:</p>
+<ol>
+<li>Обеспечивать максимально привычный, быстрый и удобный локальный агентский цикл на компьютере разработчика.</li>
+<li>Обеспечивать практически мгновенное переключение между контекстами человеческой работы без остановки фонового исполнения.</li>
+</ol>
+<p><strong>Центральная сущность интерфейса — рабочая сессия как восстанавливаемое рабочее место разработчика. Диалог, запуск агента, репозиторий и песочница — элементы этого рабочего места, но не его замена.</strong></p>
+<h1 id="2-обязательные-принципы"><a class="anchor" href="#2-обязательные-принципы" aria-label="Section link">#</a>2. Обязательные принципы</h1><h2 id="21-не-продолжать-развитие-неудачного-интерфейса"><a class="anchor" href="#21-не-продолжать-развитие-неудачного-интерфейса" aria-label="Section link">#</a>2.1. Не продолжать развитие неудачного интерфейса</h2><p>Текущая реализация Desktop UX в её нынешнем виде не является образцом, который нужно постепенно улучшать.</p>
+<p>Не пытайся сохранить текущую композицию экранов только потому, что она уже реализована.</p>
+<p>Разрешается существенно переработать или заменить:</p>
+<ul>
+<li><code>AppShell</code>;</li>
+<li><code>Sidebar</code>;</li>
+<li>главный экран;</li>
+<li>навигацию;</li>
+<li><code>SessionWorkspace</code>;</li>
+<li>композицию рабочего пространства;</li>
+<li>способы представления локального окружения;</li>
+<li>взаимодействие между сессиями, диалогами и агентскими запусками.</li>
+</ul>
+<p>Но не переписывай работающую серверную и исполнительную архитектуру без необходимости.</p>
+<h2 id="22-использовать-удачные-решения-существующего-продукта"><a class="anchor" href="#22-использовать-удачные-решения-существующего-продукта" aria-label="Section link">#</a>2.2. Использовать удачные решения существующего продукта</h2><p>Веб-клиент уже имеет достаточно зрелый пользовательский опыт.</p>
+<p>Изучи его и переиспользуй:</p>
+<ul>
+<li>визуальные правила;</li>
+<li>компоненты;</li>
+<li>типографику;</li>
+<li>элементы управления;</li>
+<li>диалоги и их состояния;</li>
+<li>представление сообщений;</li>
+<li>трассы исполнения;</li>
+<li>diff и другие средства просмотра результатов.</li>
+</ul>
+<p>Не нужно механически копировать веб-клиент. Нужно сохранить его удачные визуальные и поведенческие решения, но построить Desktop вокруг специфического сценария настольной работы.</p>
+<p>Проверь возможности повторного использования <code>packages/ui-core</code> и других общих компонентов.</p>
+<p>Не создавай вторую реализацию уже существующего функционального компонента без веской причины.</p>
+<h2 id="23-не-усложнять-интерфейс-ради-демонстрации-возможностей"><a class="anchor" href="#23-не-усложнять-интерфейс-ради-демонстрации-возможностей" aria-label="Section link">#</a>2.3. Не усложнять интерфейс ради демонстрации возможностей</h2><p>Не добавляй:</p>
+<ul>
+<li>новые постоянные боковые панели;</li>
+<li>карточки для каждого объекта системы;</li>
+<li>десятки счётчиков и индикаторов;</li>
+<li>отдельные экраны для каждой разновидности сущности;</li>
+<li>дублирующие навигационные механизмы;</li>
+<li>декоративные блоки с технической информацией;</li>
+<li>пустые секции, отображаемые только потому, что для них предусмотрена сущность в модели данных.</li>
+</ul>
+<p>Сложность должна раскрываться по мере необходимости.</p>
+<p>Пользователь должен видеть прежде всего свою работу, а не внутреннее устройство Temporality.</p>
+<hr>
+<h1 id="3-сначала-исследуй-существующий-код"><a class="anchor" href="#3-сначала-исследуй-существующий-код" aria-label="Section link">#</a>3. Сначала исследуй существующий код</h1><p>Не начинай с написания новых компонентов.</p>
+<p>Проведи целевой аудит и зафиксируй для себя реальное состояние следующих частей.</p>
+<h2 id="31-desktop-ui"><a class="anchor" href="#31-desktop-ui" aria-label="Section link">#</a>3.1. Desktop UI</h2><p>Изучи:</p>
+<ul>
+<li><code>AppShell</code>;</li>
+<li><code>Sidebar</code>;</li>
+<li>главный экран;</li>
+<li>список рабочих сессий;</li>
+<li><code>SessionWorkspace</code>;</li>
+<li><code>DialogWorkspace</code>;</li>
+<li>центр активности;</li>
+<li>переключение проектов и сессий;</li>
+<li>открытие диалогов;</li>
+<li>отображение агентских запусков;</li>
+<li>трассы;</li>
+<li>diff;</li>
+<li>управление репозиториями и рабочими копиями.</li>
+</ul>
+<p>Найди:</p>
+<ul>
+<li>дублирующие механизмы;</li>
+<li>избыточные экраны;</li>
+<li>неудачные композиционные решения;</li>
+<li>компоненты, которые уже хорошо работают;</li>
+<li>компоненты, которые необходимо заменить;</li>
+<li>места, где состояние одного и того же процесса представлено в нескольких местах.</li>
+</ul>
+<h2 id="32-исполнение-на-локальной-машине"><a class="anchor" href="#32-исполнение-на-локальной-машине" aria-label="Section link">#</a>3.2. Исполнение на локальной машине</h2><p>Изучи фактическую реализацию:</p>
+<ul>
+<li><code>desktop/crates/localruntime</code>;</li>
+<li>Desktop Connector;</li>
+<li>регистрацию и состояние локальной машины;</li>
+<li>доставку локальных Tool Request;</li>
+<li>обработку и подтверждение операций;</li>
+<li>выполнение команд;</li>
+<li>работу с файлами;</li>
+<li>доступ к локальным репозиториям;</li>
+<li>локальные среды разработки;</li>
+<li>управление процессами.</li>
+</ul>
+<p>Не делай предположений по названиям модулей. Проследи реальный путь запроса от агентского ядра до локального исполнения и обратно.</p>
+<h2 id="33-серверное-исполнение"><a class="anchor" href="#33-серверное-исполнение" aria-label="Section link">#</a>3.3. Серверное исполнение</h2><p>Изучи:</p>
+<ul>
+<li>серверные песочницы;</li>
+<li>маршрутизацию инструментов;</li>
+<li>выбор среды исполнения;</li>
+<li>запуск и продолжение агентских циклов;</li>
+<li>отмену и повторные попытки;</li>
+<li>доставку событий;</li>
+<li>запросы к человеку.</li>
+</ul>
+<p>Установи, как сейчас выбирается локальное или серверное исполнение и насколько этот механизм соответствует целевой модели.</p>
+<h2 id="34-модель-рабочих-сессий"><a class="anchor" href="#34-модель-рабочих-сессий" aria-label="Section link">#</a>3.4. Модель рабочих сессий</h2><p>Изучи <code>WorkSession</code> и связанные сущности.</p>
+<p>Определи, что уже сохраняется и восстанавливается:</p>
+<ul>
+<li>связь с диалогами;</li>
+<li>репозитории;</li>
+<li>рабочие копии;</li>
+<li>ветки;</li>
+<li>локальные среды;</li>
+<li>серверные песочницы;</li>
+<li>терминалы;</li>
+<li>процессы;</li>
+<li>персональное состояние интерфейса;</li>
+<li>незавершённая работа;</li>
+<li>события и изменения за время отсутствия пользователя.</li>
+</ul>
+<p>Отдельно различай:</p>
+<ol>
+<li>Серверное состояние рабочей сессии.</li>
+<li>Локальное состояние рабочего окружения.</li>
+<li>Персональное состояние интерфейса конкретного пользователя.</li>
+<li>Состояние независимых агентских циклов.</li>
+</ol>
+<p>Это разные области ответственности. Не смешивай их в одной сущности или одном механизме восстановления.</p>
+<h2 id="35-результат-аудита"><a class="anchor" href="#35-результат-аудита" aria-label="Section link">#</a>3.5. Результат аудита</h2><p>Не трать половину рабочего дня на документацию.</p>
+<p>Подготовь короткую внутреннюю карту:</p>
+<ul>
+<li>что уже можно использовать;</li>
+<li>что нужно переиспользовать с изменениями;</li>
+<li>что необходимо реализовать;</li>
+<li>какие ограничения существующей архитектуры влияют на решение.</li>
+</ul>
+<p>После этого сразу переходи к реализации.</p>
+<hr>
+<h1 id="4-целевая-модель-рабочего-места"><a class="anchor" href="#4-целевая-модель-рабочего-места" aria-label="Section link">#</a>4. Целевая модель рабочего места</h1><h2 id="41-рабочая-сессия"><a class="anchor" href="#41-рабочая-сессия" aria-label="Section link">#</a>4.1. Рабочая сессия</h2><p>Рабочая сессия представляет собой продолжительный контекст человеческой работы.</p>
+<p>Примеры:</p>
+<ul>
+<li>Тикет #1842 — исправление авторизации.</li>
+<li>Тикет #1910 — переработка интерфейса.</li>
+<li>Исследование производительности.</li>
+<li>Разработка новой функции.</li>
+</ul>
+<p>Рабочая сессия может включать:</p>
+<ul>
+<li>один или несколько репозиториев;</li>
+<li>несколько рабочих копий и веток;</li>
+<li>локальные и серверные среды;</li>
+<li>запущенные локальные сервисы;</li>
+<li>терминалы;</li>
+<li>несколько диалогов;</li>
+<li>несколько параллельных агентских запусков;</li>
+<li>результаты, артефакты и изменения кода;</li>
+<li>запросы к человеку;</li>
+<li>связи с тикетами, задачами и другими Work Item.</li>
+</ul>
+<p>Не ограничивай сессию одним диалогом, репозиторием или агентом.</p>
+<h2 id="42-рабочее-окружение"><a class="anchor" href="#42-рабочее-окружение" aria-label="Section link">#</a>4.2. Рабочее окружение</h2><p>Рабочее окружение — это то, что разработчик ожидает увидеть после возвращения в сессию.</p>
+<p>Оно должно по возможности восстанавливать:</p>
+<ul>
+<li>выбранные репозитории;</li>
+<li>рабочие каталоги;</li>
+<li>рабочие копии и ветки;</li>
+<li>запущенные сервисы;</li>
+<li>терминалы и их состояние;</li>
+<li>выбранный диалог;</li>
+<li>выбранный файл или diff;</li>
+<li>открытые представления;</li>
+<li>положение и размер окон;</li>
+<li>другие полезные локальные настройки.</li>
+</ul>
+<p>Не нужно пытаться сохранить всё состояние каждого приложения любой ценой.</p>
+<p>Реализуй разумный механизм сохранения и восстановления того, что контролируется Temporality.</p>
+<p>Внешние процессы, которые нельзя безопасно восстановить, должны отображаться с честным статусом. Не имитируй их работу.</p>
+<h2 id="43-агентская-работа"><a class="anchor" href="#43-агентская-работа" aria-label="Section link">#</a>4.3. Агентская работа</h2><p>Агентский запуск — независимая единица исполнения.</p>
+<p>Он может:</p>
+<ul>
+<li>работать в локальной среде;</li>
+<li>работать в серверной песочнице;</li>
+<li>обращаться к нескольким инструментам;</li>
+<li>ожидать ответа человека;</li>
+<li>продолжаться после переключения рабочей сессии;</li>
+<li>завершаться независимо от того, открыта ли его сессия.</li>
+</ul>
+<p>Переключение между рабочими сессиями не должно останавливать, отменять, перезапускать или менять контекст агентских циклов.</p>
+<p>Не привязывай жизненный цикл агента к монтированию или размонтированию UI-компонентов.</p>
+<h2 id="44-персональное-состояние"><a class="anchor" href="#44-персональное-состояние" aria-label="Section link">#</a>4.4. Персональное состояние</h2><p>Состояние интерфейса конкретного пользователя должно быть отделено от общего состояния рабочей сессии.</p>
+<p>Например:</p>
+<ul>
+<li>какой диалог открыт;</li>
+<li>какой файл выбран;</li>
+<li>какой diff просматривается;</li>
+<li>какие детали раскрыты;</li>
+<li>где находится прокрутка;</li>
+<li>какая локальная панель открыта;</li>
+<li>какая сессия сейчас активна.</li>
+</ul>
+<p>Изменение этого состояния одним участником не должно неожиданно сбрасывать состояние другого участника.</p>
+<hr>
+<h1 id="5-целевая-информационная-архитектура-desktop"><a class="anchor" href="#5-целевая-информационная-архитектура-desktop" aria-label="Section link">#</a>5. Целевая информационная архитектура Desktop</h1><p>Не воспроизводи существующее дерево разделов.</p>
+<p>Главный интерфейс должен состоять из трёх логических областей.</p>
+<h2 id="51-рабочие-сессии"><a class="anchor" href="#51-рабочие-сессии" aria-label="Section link">#</a>5.1. Рабочие сессии</h2><p>Основная навигация по контекстам человеческой работы.</p>
+<p>Разработчик должен быстро:</p>
+<ul>
+<li>увидеть свои рабочие сессии;</li>
+<li>понять, где есть работа, требующая его участия;</li>
+<li>открыть нужную сессию;</li>
+<li>создать новую;</li>
+<li>переключиться между ними;</li>
+<li>найти сессию по названию или связанному Work Item.</li>
+</ul>
+<p>Список должен быть компактным и функциональным.</p>
+<p>Не превращай его в длинный каталог карточек с множеством статусов.</p>
+<p>Для каждой сессии достаточно показать:</p>
+<ul>
+<li>понятное название;</li>
+<li>краткий предмет работы;</li>
+<li>индикатор активности;</li>
+<li>наличие запроса к человеку;</li>
+<li>при необходимости — краткую информацию о готовом результате.</li>
+</ul>
+<p>Не показывай технические счётчики, если они не помогают принять решение.</p>
+<h2 id="52-рабочее-пространство"><a class="anchor" href="#52-рабочее-пространство" aria-label="Section link">#</a>5.2. Рабочее пространство</h2><p>Это основная область приложения.</p>
+<p>После открытия сессии пользователь должен сразу попадать в рабочую среду, а не на длинную страницу со сводкой всех связанных сущностей.</p>
+<p>Рабочее пространство должно обеспечивать:</p>
+<ul>
+<li>взаимодействие с агентом;</li>
+<li>просмотр текущей работы;</li>
+<li>управление агентскими задачами;</li>
+<li>просмотр изменений кода;</li>
+<li>доступ к репозиториям и локальным средам;</li>
+<li>быстрый переход к нужным деталям.</li>
+</ul>
+<p>Оно должно ощущаться как рабочее место разработчика, а не как страница карточки объекта.</p>
+<p>Не навязывай единственную жёсткую раскладку, если для разных сценариев нужны разные представления.</p>
+<p>Однако не создавай сложный конструктор окон и панелей. Начни с одного продуманного основного представления.</p>
+<h2 id="53-единая-очередь-внимания"><a class="anchor" href="#53-единая-очередь-внимания" aria-label="Section link">#</a>5.3. Единая очередь внимания</h2><p>Глобальный центр активности должен показывать только то, что действительно требует внимания разработчика.</p>
+<p>Например:</p>
+<ul>
+<li>агент ожидает решения;</li>
+<li>агент не может продолжить без уточнения;</li>
+<li>требуется подтверждение операции;</li>
+<li>завершена задача и результат готов к проверке;</li>
+<li>обнаружена существенная ошибка;</li>
+<li>завершился важный процесс;</li>
+<li>коллега изменил общее рабочее состояние.</li>
+</ul>
+<p>Обычный прогресс и технические сообщения не должны превращать очередь в поток уведомлений.</p>
+<p>Из любого элемента очереди должно быть возможно вернуться непосредственно к месту возникновения события:</p>
+<ul>
+<li>нужной сессии;</li>
+<li>диалогу;</li>
+<li>агентскому запуску;</li>
+<li>конкретному запросу;</li>
+<li>изменению кода.</li>
+</ul>
+<p>Не заставляй пользователя искать источник события вручную.</p>
+<p>Обработка запроса человеком должна быть согласованной: не допускай ситуации, когда два участника одновременно отвечают на один запрос, если механизм не поддерживает такое поведение.</p>
+<hr>
+<h1 id="6-главный-сценарий-быстрое-переключение-рабочих-контекстов"><a class="anchor" href="#6-главный-сценарий-быстрое-переключение-рабочих-контекстов" aria-label="Section link">#</a>6. Главный сценарий: быстрое переключение рабочих контекстов</h1><p>Это центральный критерий успеха всей задачи.</p>
+<p>Реализуй полноценный сценарий минимум с двумя рабочими сессиями.</p>
+<h3 id="сессия-a"><a class="anchor" href="#сессия-a" aria-label="Section link">#</a>Сессия A</h3><p>Например, «Тикет #1842».</p>
+<p>В ней:</p>
+<ul>
+<li>два репозитория;</li>
+<li>две рабочие копии;</li>
+<li>выбранные ветки;</li>
+<li>несколько локальных сервисов;</li>
+<li>открытый терминал;</li>
+<li>активный диалог;</li>
+<li>один локальный агент;</li>
+<li>один агент в серверной песочнице.</li>
+</ul>
+<p>Разработчик ставит задачи обоим агентам и начинает самостоятельно проверять интерфейс.</p>
+<h3 id="переключение-на-сессию-b"><a class="anchor" href="#переключение-на-сессию-b" aria-label="Section link">#</a>Переключение на сессию B</h3><p>Разработчик переключается на «Тикет #1910».</p>
+<p>Ожидаемое поведение:</p>
+<ul>
+<li>активная рабочая сессия меняется;</li>
+<li>восстанавливается окружение B;</li>
+<li>показываются соответствующие репозитории и изменения;</li>
+<li>показывается выбранный диалог;</li>
+<li>локальные процессы A не останавливаются;</li>
+<li>серверные агенты A продолжают работать;</li>
+<li>локальные агенты A продолжают работать;</li>
+<li>интерфейс не показывает случайное смешение файлов, веток, диалогов и результатов двух сессий.</li>
+</ul>
+<h3 id="возвращение-в-сессию-a"><a class="anchor" href="#возвращение-в-сессию-a" aria-label="Section link">#</a>Возвращение в сессию A</h3><p>Разработчик возвращается в A.</p>
+<p>Он должен увидеть:</p>
+<ul>
+<li>восстановленное рабочее место;</li>
+<li>актуальное состояние репозиториев;</li>
+<li>запущенные сервисы;</li>
+<li>актуальные изменения;</li>
+<li>результаты фоновой работы;</li>
+<li>ожидающие решения вопросы;</li>
+<li>события, произошедшие с момента последнего посещения.</li>
+</ul>
+<p>Никаких обязательных ручных операций по восстановлению контекста быть не должно, кроме объективно необходимых действий, например запуска завершившегося или недоступного внешнего процесса.</p>
+<h3 id="запрос-к-человеку-из-фоновой-сессии"><a class="anchor" href="#запрос-к-человеку-из-фоновой-сессии" aria-label="Section link">#</a>Запрос к человеку из фоновой сессии</h3><p>Если агент A ожидает решения:</p>
+<ul>
+<li>событие попадает в очередь внимания;</li>
+<li>пользователь получает системное уведомление, если это поддерживается;</li>
+<li>переход по событию открывает сессию A;</li>
+<li>открывается конкретный диалог и конкретный запрос;</li>
+<li>после ответа агент продолжает работу в своей исходной среде.</li>
+</ul>
+<p>Не запускай новый агентский цикл вместо продолжения существующего.</p>
+<hr>
+<h1 id="7-локальное-и-серверное-исполнение"><a class="anchor" href="#7-локальное-и-серверное-исполнение" aria-label="Section link">#</a>7. Локальное и серверное исполнение</h1><p>Это одно из основных преимуществ Desktop. Оно должно быть естественной частью рабочего процесса.</p>
+<h2 id="71-локальное-исполнение"><a class="anchor" href="#71-локальное-исполнение" aria-label="Section link">#</a>7.1. Локальное исполнение</h2><p>Используй существующий localruntime и Desktop Connector.</p>
+<p>Локальная среда нужна для задач, которым действительно требуется доступ к:</p>
+<ul>
+<li>локальным репозиториям;</li>
+<li>рабочим копиям;</li>
+<li>файлам;</li>
+<li>запущенным сервисам;</li>
+<li>локальным инструментам;</li>
+<li>браузеру и отладочному окружению.</li>
+</ul>
+<p>Локальный исполнитель должен работать независимо от выбранной в UI сессии.</p>
+<p>Каждый запрос исполнения должен иметь однозначную привязку к:</p>
+<ul>
+<li>рабочей сессии;</li>
+<li>агентскому запуску;</li>
+<li>целевому окружению;</li>
+<li>рабочей директории;</li>
+<li>мандату и разрешениям.</li>
+</ul>
+<p>Нельзя определять рабочую директорию по текущей открытой сессии в интерфейсе.</p>
+<p>Нельзя допускать, чтобы агент из фоновой сессии случайно выполнял команды в рабочем каталоге активной сессии.</p>
+<h2 id="72-серверное-исполнение"><a class="anchor" href="#72-серверное-исполнение" aria-label="Section link">#</a>7.2. Серверное исполнение</h2><p>Для задач, не требующих локального окружения, используй серверную песочницу.</p>
+<p>Примеры:</p>
+<ul>
+<li>исследование кода;</li>
+<li>анализ документации;</li>
+<li>написание документации;</li>
+<li>анализ тестов;</li>
+<li>независимая кодогенерация;</li>
+<li>задачи, которые не требуют доступа к локальным сервисам.</li>
+</ul>
+<p>Не создавай новую инфраструктуру песочниц, если существующая уже обеспечивает нужный сценарий.</p>
+<h2 id="73-выбор-среды"><a class="anchor" href="#73-выбор-среды" aria-label="Section link">#</a>7.3. Выбор среды</h2><p>Выбор среды исполнения должен быть понятным и доступным при запуске задачи.</p>
+<p>Пользователь должен понимать:</p>
+<ul>
+<li>где будет работать агент;</li>
+<li>к каким ресурсам он получит доступ;</li>
+<li>почему выбрана эта среда, если выбор сделан автоматически;</li>
+<li>как явно выбрать другую среду.</li>
+</ul>
+<p>Если существующий механизм поддерживает автоматическую маршрутизацию, сохрани его и улучшай только там, где это необходимо.</p>
+<p>Не реализуй произвольную маршрутизацию на основе догадок модели без проверки доступов и ограничений.</p>
+<h2 id="74-безопасность-и-изоляция"><a class="anchor" href="#74-безопасность-и-изоляция" aria-label="Section link">#</a>7.4. Безопасность и изоляция</h2><p>Не ослабляй существующие ограничения безопасности ради удобства интерфейса.</p>
+<p>Обязательно сохрани:</p>
+<ul>
+<li>разграничение полномочий;</li>
+<li>проверки мандатов;</li>
+<li>подтверждение опасных операций;</li>
+<li>изоляцию песочниц;</li>
+<li>контроль доступа к локальным файлам;</li>
+<li>привязку локальных запросов к авторизованному исполнителю.</li>
+</ul>
+<p>Локальное исполнение не должно получать больше полномочий только потому, что оно происходит на компьютере разработчика.</p>
+<hr>
+<h1 id="8-рабочее-пространство-что-должно-быть-видно"><a class="anchor" href="#8-рабочее-пространство-что-должно-быть-видно" aria-label="Section link">#</a>8. Рабочее пространство: что должно быть видно</h1><p>Не копируй длинную страницу <code>SessionWorkspace</code>.</p>
+<p>Пересобери композицию вокруг реальной работы.</p>
+<p>Основная область должна отдавать приоритет:</p>
+<ol>
+<li>Текущему диалогу и взаимодействию с агентом.</li>
+<li>Текущим изменениям кода и результатам.</li>
+<li>Рабочему окружению и локальным инструментам.</li>
+<li>Задачам и агентским запускам, если они требуют внимания.</li>
+</ol>
+<p>Не обязательно постоянно показывать все четыре области одновременно.</p>
+<p>Используй контекстное раскрытие и переключение представлений.</p>
+<h2 id="81-диалоги"><a class="anchor" href="#81-диалоги" aria-label="Section link">#</a>8.1. Диалоги</h2><p>Диалог — привычный основной способ взаимодействия с агентом.</p>
+<p>Сохрани качественную реализацию:</p>
+<ul>
+<li>сообщений;</li>
+<li>вложений;</li>
+<li>отправки;</li>
+<li>черновиков;</li>
+<li>трасс;</li>
+<li>состояния выполнения;</li>
+<li>запросов к человеку;</li>
+<li>результатов работы.</li>
+</ul>
+<p>Несколько диалогов в сессии должны быть доступны компактно, без множества чипов и кнопок.</p>
+<p>Не теряй состояние диалога при переключении сессий.</p>
+<h2 id="82-трассы-и-прогресс"><a class="anchor" href="#82-трассы-и-прогресс" aria-label="Section link">#</a>8.2. Трассы и прогресс</h2><p>Используй уже существующую удачную реализацию трасс веб-клиента.</p>
+<p>Не придумывай новый формат отображения прогресса.</p>
+<p>Сохрани возможность постепенно раскрывать подробности:</p>
+<ul>
+<li>краткий результат;</li>
+<li>основные этапы и значимые действия;</li>
+<li>полная трасса инструментов и ошибок.</li>
+</ul>
+<p>Уровень детализации меняет только представление. Он не должен менять хранение или исполнение.</p>
+<h2 id="83-изменения-кода"><a class="anchor" href="#83-изменения-кода" aria-label="Section link">#</a>8.3. Изменения кода</h2><p>Разработчик должен иметь возможность быстро увидеть:</p>
+<ul>
+<li>какие файлы изменены;</li>
+<li>кем они изменены;</li>
+<li>в какой рабочей копии;</li>
+<li>что изменилось;</li>
+<li>какие изменения принадлежат агентам;</li>
+<li>какие изменения сделаны человеком;</li>
+<li>есть ли конфликты.</li>
+</ul>
+<p>Diff должен быть доступен без перехода в отдельный административный раздел.</p>
+<p>Не пытайся превратить Temporality в полноценную IDE или Git-клиент.</p>
+<h2 id="84-терминалы-и-сервисы"><a class="anchor" href="#84-терминалы-и-сервисы" aria-label="Section link">#</a>8.4. Терминалы и сервисы</h2><p>Терминалы и локальные сервисы должны быть доступны в контексте конкретной рабочей сессии.</p>
+<p>Важно:</p>
+<ul>
+<li>не смешивать процессы разных сессий;</li>
+<li>не завершать процессы при переключении;</li>
+<li>показывать фактическое состояние;</li>
+<li>позволять вернуться к нужному терминалу;</li>
+<li>не создавать дубликаты сервисов при повторном открытии сессии;</li>
+<li>не запускать процессы автоматически без понятной политики и контроля.</li>
+</ul>
+<p>Если существующие средства не позволяют надёжно восстановить терминал или процесс, реализуй безопасное частичное восстановление и явно обозначай ограничения.</p>
+<hr>
+<h1 id="9-визуальный-язык-и-взаимодействие"><a class="anchor" href="#9-визуальный-язык-и-взаимодействие" aria-label="Section link">#</a>9. Визуальный язык и взаимодействие</h1><p>Визуальный результат должен быть цельным и профессиональным.</p>
+<p>Не используй интерфейс в стиле административной панели.</p>
+<p>Не превращай каждый объект в отдельную карточку.</p>
+<p>Не добавляй рамки, подложки, тени и цветные плашки без функциональной причины.</p>
+<p>Используй существующий визуальный язык веб-клиента как отправную точку.</p>
+<p>Особое внимание:</p>
+<ul>
+<li>пропорциям рабочей области;</li>
+<li>типографической иерархии;</li>
+<li>плотности информации;</li>
+<li>расстояниям между элементами;</li>
+<li>выравниванию;</li>
+<li>состояниям наведения и фокуса;</li>
+<li>поведению при изменении размера окна;</li>
+<li>нативным особенностям macOS;</li>
+<li>клавиатурному управлению.</li>
+</ul>
+<p>Не пытайся решить проблему количеством элементов управления.</p>
+<p>Интерфейс должен быть визуально спокойным. Важные события должны выделяться за счёт иерархии и контекста, а не постоянного использования ярких цветов.</p>
+<h2 id="91-быстрое-переключение"><a class="anchor" href="#91-быстрое-переключение" aria-label="Section link">#</a>9.1. Быстрое переключение</h2><p>Предусмотри:</p>
+<ul>
+<li>быстрое переключение между последними сессиями;</li>
+<li>поиск по рабочим сессиям;</li>
+<li>горячую клавишу переключения;</li>
+<li>переход к сессии из очереди внимания;</li>
+<li>создание новой сессии без прохождения длинного мастера.</li>
+</ul>
+<p>Используй существующую систему горячих клавиш, если она есть.</p>
+<h2 id="92-настольное-приложение"><a class="anchor" href="#92-настольное-приложение" aria-label="Section link">#</a>9.2. Настольное приложение</h2><p>Используй возможности Desktop там, где они действительно полезны:</p>
+<ul>
+<li>системные уведомления;</li>
+<li>меню приложения;</li>
+<li>горячие клавиши;</li>
+<li>несколько окон, если текущая архитектура позволяет их поддержать;</li>
+<li>локальные файлы;</li>
+<li>терминалы;</li>
+<li>локальные сервисы;</li>
+<li>интеграция с рабочими инструментами.</li>
+</ul>
+<p>Не пытайся имитировать все возможности macOS средствами веб-интерфейса.</p>
+<hr>
+<h1 id="10-что-не-входит-в-приоритет-этой-работы"><a class="anchor" href="#10-что-не-входит-в-приоритет-этой-работы" aria-label="Section link">#</a>10. Что не входит в приоритет этой работы</h1><p>Не расширяй объём задачи за счёт следующих направлений:</p>
+<ul>
+<li>полноценный календарь;</li>
+<li>My Day;</li>
+<li>управление командной работой как отдельный продукт;</li>
+<li>универсальный административный центр;</li>
+<li>самостоятельная CRM/таск-система;</li>
+<li>новые механизмы планирования задач;</li>
+<li>декоративные Dashboard;</li>
+<li>дополнительные аналитические виджеты;</li>
+<li>полная переработка веб-клиента;</li>
+<li>создание новой серверной архитектуры исполнения.</li>
+</ul>
+<p>Существующие возможности не нужно удалять из продукта. Но они не должны определять композицию основного рабочего места.</p>
+<hr>
+<h1 id="11-технические-ограничения"><a class="anchor" href="#11-технические-ограничения" aria-label="Section link">#</a>11. Технические ограничения</h1><ol>
+<li>Не меняй серверные API без необходимости.</li>
+<li>Не создавай дублирующие сущности для уже существующих WorkSession, Dialog, AgentRun, Repository, Checkout и Environment.</li>
+<li>Не переписывай <code>packages/ui-core</code>, если можно решить задачу на уровне композиции Desktop.</li>
+<li>Не привязывай выполнение агентов к жизненному циклу React-компонентов.</li>
+<li>Не используй UI-состояние как источник истины для исполнения.</li>
+<li>Не допускай потери локальных изменений при переключении рабочих копий.</li>
+<li>Не выполняй автоматический Git pull или иные потенциально разрушительные операции при восстановлении сессии.</li>
+<li>Не меняй поведение веб-клиента без явной необходимости.</li>
+<li>Не оставляй старый и новый механизмы переключения сессий одновременно.</li>
+<li>Не добавляй фиктивные данные и демонстрационные состояния в рабочий продукт.</li>
+<li>Не скрывай ошибки восстановления и исполнения.</li>
+<li>Не ослабляй безопасность ради упрощения реализации.</li>
+</ol>
+<p>Перед удалением старого кода проверь, что он не используется другими частями приложения.</p>
+<hr>
+<h1 id="12-план-автономной-работы"><a class="anchor" href="#12-план-автономной-работы" aria-label="Section link">#</a>12. План автономной работы</h1><p>Самостоятельно распределяй время, но придерживайся следующей последовательности.</p>
+<h2 id="этап-1-аудит-и-выбор-архитектуры"><a class="anchor" href="#этап-1-аудит-и-выбор-архитектуры" aria-label="Section link">#</a>Этап 1. Аудит и выбор архитектуры</h2><ul>
+<li>Изучи текущую реализацию.</li>
+<li>Найди повторно используемые компоненты.</li>
+<li>Определи реальные ограничения модели сессий и локального исполнения.</li>
+<li>Сформируй краткий план изменений.</li>
+<li>Зафиксируй, какие части можно заменить без изменения серверной архитектуры.</li>
+</ul>
+<p>Не затягивай этот этап. Он должен занимать только необходимое время.</p>
+<h2 id="этап-2-новая-композиция-desktop"><a class="anchor" href="#этап-2-новая-композиция-desktop" aria-label="Section link">#</a>Этап 2. Новая композиция Desktop</h2><ul>
+<li>Пересобери <code>AppShell</code>.</li>
+<li>Убери избыточную навигацию.</li>
+<li>Сделай рабочие сессии основным способом переключения контекстов.</li>
+<li>Создай новую композицию рабочего пространства.</li>
+<li>Убери длинную страницу <code>SessionWorkspace</code>.</li>
+<li>Переиспользуй качественные компоненты диалога и трасс.</li>
+</ul>
+<p>Результат этого этапа должен уже выглядеть как приложение для разработчика, а не как административная панель.</p>
+<h2 id="этап-3-переключение-рабочих-контекстов"><a class="anchor" href="#этап-3-переключение-рабочих-контекстов" aria-label="Section link">#</a>Этап 3. Переключение рабочих контекстов</h2><ul>
+<li>Реализуй сохранение персонального состояния.</li>
+<li>Реализуй восстановление рабочей сессии.</li>
+<li>Раздели состояние UI и состояние исполнения.</li>
+<li>Проверь изоляцию контекстов.</li>
+<li>Проверь, что переключение не влияет на активные агентские циклы.</li>
+</ul>
+<p>Если полноценное восстановление локальных процессов уже поддерживается, интегрируй его. Если нет — реализуй наиболее полезную безопасную часть, не имитируя полноценное восстановление.</p>
+<h2 id="этап-4-локальное-и-серверное-исполнение"><a class="anchor" href="#этап-4-локальное-и-серверное-исполнение" aria-label="Section link">#</a>Этап 4. Локальное и серверное исполнение</h2><ul>
+<li>Проверь существующую маршрутизацию.</li>
+<li>Устрани обнаруженные проблемы привязки локальных запросов к сессии и рабочей копии.</li>
+<li>Сделай выбор среды понятным в интерфейсе.</li>
+<li>Проверь независимость фонового исполнения от переключения контекстов.</li>
+</ul>
+<p>Не переписывай исправно работающий механизм ради архитектурной чистоты.</p>
+<h2 id="этап-5-очередь-внимания"><a class="anchor" href="#этап-5-очередь-внимания" aria-label="Section link">#</a>Этап 5. Очередь внимания</h2><ul>
+<li>Реализуй или адаптируй единую очередь.</li>
+<li>Убери дублирующие представления одних и тех же событий.</li>
+<li>Обеспечь переход к конкретному запросу или результату.</li>
+<li>Проверь обработку ожидающих ответов.</li>
+</ul>
+<h2 id="этап-6-проверка-и-исправления"><a class="anchor" href="#этап-6-проверка-и-исправления" aria-label="Section link">#</a>Этап 6. Проверка и исправления</h2><ul>
+<li>Запусти приложение.</li>
+<li>Проверь основные размеры окна.</li>
+<li>Проверь состояния с данными и без данных.</li>
+<li>Проверь длинные названия, большое количество диалогов и репозиториев.</li>
+<li>Проверь переключение рабочих сессий.</li>
+<li>Проверь отсутствие потери состояния.</li>
+<li>Проверь фоновые запуски.</li>
+<li>Проверь локальные и серверные сценарии, насколько это позволяет доступная среда.</li>
+<li>Сделай скриншоты.</li>
+<li>Исправь очевидные дефекты до завершения работы.</li>
+</ul>
+<hr>
+<h1 id="13-обязательные-сценарии-приёмки"><a class="anchor" href="#13-обязательные-сценарии-приёмки" aria-label="Section link">#</a>13. Обязательные сценарии приёмки</h1><p>Проверяй не только наличие компонентов, но и фактическое поведение.</p>
+<h3 id="сценарий-a-обычная-работа"><a class="anchor" href="#сценарий-a-обычная-работа" aria-label="Section link">#</a>Сценарий A. Обычная работа</h3><ol>
+<li>Создать рабочую сессию.</li>
+<li>Добавить репозиторий.</li>
+<li>Открыть диалог.</li>
+<li>Отправить сообщение агенту.</li>
+<li>Получить ответ.</li>
+<li>Просмотреть трассу.</li>
+<li>Просмотреть изменения.</li>
+</ol>
+<h3 id="сценарий-b-несколько-параллельных-задач"><a class="anchor" href="#сценарий-b-несколько-параллельных-задач" aria-label="Section link">#</a>Сценарий B. Несколько параллельных задач</h3><ol>
+<li>Создать сессию A.</li>
+<li>Запустить в ней агента.</li>
+<li>Создать сессию B.</li>
+<li>Запустить другого агента.</li>
+<li>Переключиться между сессиями.</li>
+<li>Убедиться, что оба запуска продолжаются независимо.</li>
+<li>Убедиться, что диалоги и изменения не смешиваются.</li>
+</ol>
+<h3 id="сценарий-c-локальное-и-серверное-исполнение"><a class="anchor" href="#сценарий-c-локальное-и-серверное-исполнение" aria-label="Section link">#</a>Сценарий C. Локальное и серверное исполнение</h3><ol>
+<li>Запустить задачу в серверной песочнице.</li>
+<li>Запустить задачу с локальным исполнением.</li>
+<li>Переключить рабочую сессию.</li>
+<li>Убедиться, что локальное исполнение осталось привязано к исходному окружению.</li>
+<li>Убедиться, что серверный запуск продолжается независимо.</li>
+</ol>
+<h3 id="сценарий-d-возврат-к-фоновой-работе"><a class="anchor" href="#сценарий-d-возврат-к-фоновой-работе" aria-label="Section link">#</a>Сценарий D. Возврат к фоновой работе</h3><ol>
+<li>В фоновой сессии создать ситуацию, требующую участия человека.</li>
+<li>Убедиться, что событие попадает в очередь внимания.</li>
+<li>Открыть его.</li>
+<li>Убедиться, что пользователь попадает в правильную сессию, диалог и запрос.</li>
+<li>Ответить.</li>
+<li>Убедиться, что исходный агент продолжает работу.</li>
+</ol>
+<h3 id="сценарий-e-восстановление-после-перезапуска-приложения"><a class="anchor" href="#сценарий-e-восстановление-после-перезапуска-приложения" aria-label="Section link">#</a>Сценарий E. Восстановление после перезапуска приложения</h3><ol>
+<li>Открыть несколько рабочих сессий.</li>
+<li>Сохранить их персональное состояние.</li>
+<li>Перезапустить Desktop.</li>
+<li>Восстановить последнюю активную сессию.</li>
+<li>Проверить доступность остальных сессий.</li>
+<li>Проверить, что серверные агентские циклы не были остановлены.</li>
+<li>Проверить фактическое состояние локальных процессов и корректно отобразить недоступные.</li>
+</ol>
+<p>Если какой-либо сценарий невозможно полностью проверить из-за отсутствия серверного окружения, учётных данных или тестовых данных, не имитируй его успешное выполнение. Проверь доступную часть и точно опиши ограничение.</p>
+<hr>
+<h1 id="14-визуальная-проверка-обязательная-часть-разработки"><a class="anchor" href="#14-визуальная-проверка-обязательная-часть-разработки" aria-label="Section link">#</a>14. Визуальная проверка — обязательная часть разработки</h1><p>Нельзя считать интерфейс готовым только потому, что TypeScript-компиляция и тесты прошли успешно.</p>
+<p>Используй доступные инструменты запуска Desktop, браузерной отладки и снятия скриншотов.</p>
+<p>Проверь как минимум:</p>
+<ul>
+<li>главный экран со списком рабочих сессий;</li>
+<li>активную сессию с открытым диалогом;</li>
+<li>сессию с несколькими агентами;</li>
+<li>просмотр изменений;</li>
+<li>очередь внимания;</li>
+<li>возврат к сессии с ожидающим вопросом.</li>
+</ul>
+<p>Смотри на интерфейс целиком, а не только на отдельные компоненты.</p>
+<p>Проверь:</p>
+<ul>
+<li>не конкурируют ли элементы за внимание;</li>
+<li>не слишком ли много постоянных панелей;</li>
+<li>не занимает ли навигация чрезмерную площадь;</li>
+<li>не приходится ли прокручивать страницу, чтобы добраться до основной работы;</li>
+<li>не дублируются ли одни и те же состояния;</li>
+<li>очевидно ли, где сейчас работает человек;</li>
+<li>очевидно ли, где продолжают работать агенты;</li>
+<li>понятно ли, что именно произойдёт при переключении сессии.</li>
+</ul>
+<p>Если скриншоты показывают неудачную композицию, исправь её. Не оправдывай визуальные дефекты тем, что компоненты технически работают.</p>
+<hr>
+<h1 id="15-критерии-готовности"><a class="anchor" href="#15-критерии-готовности" aria-label="Section link">#</a>15. Критерии готовности</h1><p>Работа считается успешной, если одновременно выполнены следующие условия.</p>
+<h2 id="продуктовые"><a class="anchor" href="#продуктовые" aria-label="Section link">#</a>Продуктовые</h2><ul>
+<li>Desktop воспринимается как рабочее место разработчика.</li>
+<li>Рабочие сессии стали основной единицей навигации.</li>
+<li>Переключение между рабочими контекстами быстрое и понятное.</li>
+<li>Рабочее пространство не является длинной страницей со сводкой сущностей.</li>
+<li>Диалог с агентом и результаты работы доступны непосредственно из рабочего пространства.</li>
+<li>Фоновые агентские циклы не зависят от выбранной сессии.</li>
+<li>Очередь внимания позволяет быстро вернуться к требующему участия событию.</li>
+</ul>
+<h2 id="технические"><a class="anchor" href="#технические" aria-label="Section link">#</a>Технические</h2><ul>
+<li>Не сломана существующая серверная модель исполнения.</li>
+<li>Не сломана работа локального исполнителя.</li>
+<li>Сохранена изоляция рабочих контекстов.</li>
+<li>Локальные операции однозначно привязаны к целевому окружению.</li>
+<li>Переключение сессий не отменяет агентские запуски.</li>
+<li>Состояние интерфейса восстанавливается после переключения.</li>
+<li>Нет потери или перезаписи локальных изменений.</li>
+</ul>
+<h2 id="визуальные"><a class="anchor" href="#визуальные" aria-label="Section link">#</a>Визуальные</h2><ul>
+<li>Интерфейс имеет цельную композицию.</li>
+<li>Нет ощущения административной панели.</li>
+<li>Нет множества равноправных разделов и карточек.</li>
+<li>Основная работа занимает центральное место.</li>
+<li>Используются знакомые и качественные компоненты веб-клиента там, где это уместно.</li>
+<li>Основные сценарии проверены визуально.</li>
+</ul>
+<h2 id="инженерные"><a class="anchor" href="#инженерные" aria-label="Section link">#</a>Инженерные</h2><ul>
+<li>Проект собирается.</li>
+<li>Пройдены доступные тесты.</li>
+<li>Нет новых очевидных ошибок в консоли.</li>
+<li>Нет сломанных переходов и неработающих элементов управления.</li>
+<li>Изменения локализованы и не затрагивают веб-клиент без необходимости.</li>
+</ul>
+<hr>
+<h1 id="16-правила-принятия-самостоятельных-решений"><a class="anchor" href="#16-правила-принятия-самостоятельных-решений" aria-label="Section link">#</a>16. Правила принятия самостоятельных решений</h1><p>В процессе работы могут обнаружиться противоречия между существующим кодом, документацией и описанной целевой моделью.</p>
+<p>Принимай решения в следующем порядке:</p>
+<ol>
+<li>Сохраняй корректность и безопасность исполнения.</li>
+<li>Сохраняй независимость агентских циклов.</li>
+<li>Сохраняй целостность локальных рабочих окружений.</li>
+<li>Обеспечивай быстрое переключение рабочих сессий.</li>
+<li>Упрощай интерфейс и убирай дублирование.</li>
+<li>Сохраняй совместимость с существующим API.</li>
+<li>Улучшай второстепенные возможности.</li>
+</ol>
+<p>Если есть выбор между красивым UI и надёжным поведением — сначала обеспечь надёжное поведение, затем найди для него простое представление.</p>
+<p>Если есть выбор между добавлением нового механизма и переиспользованием существующего — сначала проверь существующий.</p>
+<p>Если обнаружена проблема, не относящаяся непосредственно к задаче, не начинай бесконтрольный рефакторинг. Зафиксируй её и продолжай.</p>
+<p>Не оставляй TODO вместо реализации основного сценария, если его можно реализовать в рамках задачи.</p>
+<p>Не создавай фиктивные демонстрационные данные в производственном коде ради красивого скриншота.</p>
+<hr>
+<h1 id="17-итоговый-отчёт"><a class="anchor" href="#17-итоговый-отчёт" aria-label="Section link">#</a>17. Итоговый отчёт</h1><p>В конце работы подготовь короткий отчёт со следующей структурой:</p>
+<h2 id="что-изменено"><a class="anchor" href="#что-изменено" aria-label="Section link">#</a>Что изменено</h2><ul>
+<li>Основные изменения интерфейса.</li>
+<li>Изменения модели рабочего пространства.</li>
+<li>Изменения переключения сессий.</li>
+<li>Изменения локального и серверного исполнения.</li>
+</ul>
+<h2 id="что-реально-работает"><a class="anchor" href="#что-реально-работает" aria-label="Section link">#</a>Что реально работает</h2><ul>
+<li>Перечень проверенных сценариев.</li>
+<li>Какие тесты пройдены.</li>
+<li>Результаты визуальной проверки.</li>
+</ul>
+<h2 id="что-не-удалось-завершить"><a class="anchor" href="#что-не-удалось-завершить" aria-label="Section link">#</a>Что не удалось завершить</h2><ul>
+<li>Конкретные ограничения.</li>
+<li>Почему они возникли.</li>
+<li>Что требуется для завершения.</li>
+</ul>
+<h2 id="технические-риски"><a class="anchor" href="#технические-риски" aria-label="Section link">#</a>Технические риски</h2><ul>
+<li>Обнаруженные проблемы архитектуры.</li>
+<li>Возможные регрессии.</li>
+<li>Необходимые последующие изменения.</li>
+</ul>
+<h2 id="скриншоты"><a class="anchor" href="#скриншоты" aria-label="Section link">#</a>Скриншоты</h2><p>Приложи скриншоты основных состояний приложения.</p>
+<p>Не выдавай планируемую функциональность за реализованную.</p>
+<hr>
+<h1 id="главное"><a class="anchor" href="#главное" aria-label="Section link">#</a>Главное</h1><p>Не пытайся сделать текущий Desktop чуть менее плохим.</p>
+<p>Построй рабочее место разработчика, в котором человек может одновременно вести несколько задач, быстро переключаться между ними, оставлять агентов работать в фоне и возвращаться именно туда, где требуется его участие.</p>
+<p><strong>Пользователь должен управлять своей работой, а не управлять тем, как агенты работают.</strong></p>
+<p>Главный тест качества: разработчик может утром открыть Temporality, в течение дня переключаться между несколькими тикетами, запускать локальных и серверных агентов, проверять изменения и отвечать на вопросы — и ни разу не испытывать необходимости вручную восстанавливать контекст или следить за тем, чтобы фоновые процессы не остановились.</p>
+<p>Именно это и нужно реализовать.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="next-ux-refactoring.html"><small>← Назад</small><strong>Техническое задание: капитальная переработка UI/UX Temporality Desktop</strong></a>
+    <a class="pager-next" href="org-structure.html"><small>Далее →</small><strong>Организационная структура и модель доступа Temporality</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
