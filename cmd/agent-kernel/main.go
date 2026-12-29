@@ -7730,6 +7730,18 @@ func main() {
 	// storage.evicted/storage.swept, never happen silently.
 	startStorageSweeper(storageRoot, storageSnapshots, ws, events, sandboxDockerBinary())
 
+	// Event-store retention: hourly sweep of delivered outbox rows, derived
+	// events and expired facts (kernel/outbox retention + observation
+	// retention). Shares the KERNEL_STORAGE_SWEEPER switch with the disk
+	// sweeper above; without the journal store the sweep is disabled —
+	// degradation matches event wake above.
+	if retentionStore, err := postgres.Open(ctx, databaseURL); err != nil {
+		slog.Warn("retention sweep: event store unavailable; observation and outbox retention disabled", "error", err)
+	} else {
+		defer retentionStore.Close()
+		StartStorageRetentionSweep(ctx, log, retentionStore, events, events)
+	}
+
 	// Schedule trigger loop: polls all enabled schedule triggers every minute.
 	go func() {
 		ticker := time.NewTicker(60 * time.Second)

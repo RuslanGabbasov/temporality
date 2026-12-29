@@ -342,6 +342,24 @@ func execAlertTestTuple(ev observation.Event) [4]string {
 	}
 }
 
+// DesktopEventTail — последнее событие журнала фейка по кортежу.
+func (s *execAlertFakeStore) DesktopEventTail(context.Context) (observation.Event, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best observation.Event
+	var bestTuple [4]string
+	for i, ev := range s.events {
+		tuple := execAlertTestTuple(ev)
+		if i == 0 || execAlertTupleAfter(tuple, bestTuple) {
+			best, bestTuple = ev, tuple
+		}
+	}
+	if len(s.events) == 0 {
+		return observation.Event{}, false, nil
+	}
+	return best, true, nil
+}
+
 func execAlertTupleAfter(tuple, after [4]string) bool {
 	for i := range tuple {
 		if tuple[i] != after[i] {
@@ -440,6 +458,47 @@ func newExecAlertEnvWithTokens(t *testing.T, tokens string) *execAlertEnv {
 }
 
 func (env *execAlertEnv) engine() *execAlertEngine { return newExecAlertEngine(env.deps) }
+
+// TestExecAlertEngineFreshStartDoesNotReplayHistory — рестарт ядра не повторяет
+// журнал: якорение в хвост при старте run(). Иначе каждое историческое
+// run.completed снова поднимало milestone-алерт (дедуп-ключ давно свободен):
+// на стенде так нанародилось ~79k дубликатов «Run completed».
+func TestExecAlertEngineFreshStartDoesNotReplayHistory(t *testing.T) {
+	env := newExecAlertEnv(t)
+	// История Journal до старта: завершённый ран и отказ операции — по ним
+	// правила подняли бы алерты при повторе.
+	env.seedEvent(t, execstream.RunEvent(execstream.TypeRunCompleted, execAlertTestNow.Add(-time.Hour), "run-history",
+		execstream.Actor{Type: "agent", ID: "agent-1"}, nil))
+	env.seedEvent(t, execstream.OperationDenied(execAlertTestNow.Add(-time.Minute), execstream.OperationContext{
+		OperationID: "op-hist", RunID: "run-history", TargetID: "target-1",
+		Actor: execstream.Actor{Type: "agent", ID: "agent-1"}, User: "alice",
+	}, "policy denied shell exec", nil))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	deps := env.deps
+	deps.Interval = 10 * time.Millisecond
+	go StartExecutionAlertEngine(ctx, deps)
+	time.Sleep(50 * time.Millisecond) // старт и первый тик поверх якорённого курсора
+
+	// Новое событие уже после старта движка — правило обязано сработать.
+	env.seedEvent(t, execstream.OperationDenied(execAlertTestNow, execstream.OperationContext{
+		OperationID: "op-live", RunID: "run-live", TargetID: "target-1",
+		Actor: execstream.Actor{Type: "agent", ID: "agent-1"}, User: "alice",
+	}, "policy denied shell exec", nil))
+	require.Eventually(t, func() bool {
+		for _, alert := range env.alerts(t) {
+			if alert.RunID == "run-live" {
+				return true
+			}
+		}
+		return false
+	}, 2*time.Second, 10*time.Millisecond, "живое событие после старта должно обработаться")
+
+	for _, alert := range env.alerts(t) {
+		require.Equal(t, "run-live", alert.RunID, "исторические события не должны поднимать алерты при рестарте")
+	}
+	cancel()
+}
 
 // seedRun — активный ран с владельцем и базовой линией наблюдения.
 func (env *execAlertEnv) seedRun(id, owner, status string, updatedAt time.Time) {

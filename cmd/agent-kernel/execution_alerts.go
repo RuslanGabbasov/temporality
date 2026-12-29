@@ -69,6 +69,10 @@ type execAlertStore interface {
 	CloseAlertsByRun(ctx context.Context, runID string, at time.Time) (int, error)
 	ListActiveRuns(ctx context.Context, limit int) ([]workspace.Run, error)
 
+	// DesktopEventTail — последнее событие журнала: точка «сейчас» для
+	// свежего старта движка (история не перечитывается, см. readEvents).
+	DesktopEventTail(ctx context.Context) (observation.Event, bool, error)
+
 	CreateWatch(ctx context.Context, w *workspace.Watch) error
 	GetWatch(ctx context.Context, ownerID, id string) (workspace.Watch, error)
 	ListWatches(ctx context.Context, ownerID string) ([]workspace.Watch, error)
@@ -949,6 +953,24 @@ func newExecAlertEngine(deps AlertEngineDeps) *execAlertEngine {
 }
 
 func (e *execAlertEngine) run(ctx context.Context) {
+	// Свежий старт: встаём в хвост журнала одним запросом, историю НЕ
+	// перечитываем. Курсор движка живёт в памяти, и без этой точки каждый
+	// рестарт ядра повторял журнал с начала: дедуп-ключи resolved-алертов
+	// давно свободны, и на каждое историческое run.completed снова
+	// поднимался milestone-алерт — на стенде так за 12 дней нанародилось
+	// ~79k дубликатов «Run completed» (workspace_alert + alert.created в
+	// журнале). Периодические правила (checkRuns) покрытие активных ранов
+	// дают и без истории; событийные правила реагируют только на то, что
+	// происходит после старта — та же семантика «history is not replayed»,
+	// что у event-trigger listener. Ошибка якорения — деградация к старому
+	// поведению с WARN (разовый повтор лучше мёртвого движка).
+	// Прямые вызовы tick() (тесты) якорение не выполняют — их семантика
+	// детерминированного чтения с начала сохранена.
+	if tail, ok, err := e.store.DesktopEventTail(ctx); err != nil {
+		e.log.Warn("execution alerts: journal tail anchor failed; history will be replayed", "error", err)
+	} else if ok {
+		e.cursor = execstream.CursorOf(tail)
+	}
 	ticker := time.NewTicker(e.deps.interval())
 	defer ticker.Stop()
 	e.tick(ctx)
