@@ -22,6 +22,16 @@ type AgentPromptInput struct {
 // sake.
 const PresentationPromptSection = "When composing an answer, choose the form that best carries the result: a table or comparison for comparisons, charts and timelines for dynamics, diagrams for processes and relationships, structured reports with KPI tiles and statuses for task outcomes. Use the present tool (or a fenced block with language 'presentation' in the final answer) for such content — the web UI renders it; text channels get an automatic fallback. Interactive components are only worth sending when the target channel supports forms. Never visualize for its own sake: every presentation must make the result easier to grasp, always accompany it with a one-paragraph text summary, never invent or distort data to make a chart look better, and keep the target channel's capabilities in mind (get_capabilities lists them)."
 
+// StorageLinksPromptSection teaches the markdown-link scheme that lets the
+// user open a sandbox file or folder straight from the answer (desktop chat
+// renders storage:// links as clickable chips; the storage window opens on
+// the linked place — view, download, download a folder as an archive).
+// Format: storage://<project>/<area>/<path>, area is workspace or cache;
+// the project segment may be omitted — the client substitutes the current
+// one. Link what you CREATED or CHANGED in the workspace so the result is
+// one click away; never link /scratch files (they are wiped after the run).
+const StorageLinksPromptSection = "When your work produced or changed files in the project workspace, link the important ones in your final answer so the user can open them directly: a markdown link of the form [title](storage://workspace/relative/path) — the segment after storage:// is the workspace area, followed by the workspace-relative path (folders are fine, they open as a listing). Prefix the project id when you know it: [title](storage://project-id/workspace/path). Link only files that exist by the time you finish; never link /scratch files, they are wiped when the run ends."
+
 // CompileAgentPrompt assembles the system prompt from semantic components:
 // base contract (evidence, memory, sandbox) + identity/responsibility +
 // constraints + completion criteria + environment policy.
@@ -101,6 +111,14 @@ func CompileAgentPrompt(in AgentPromptInput) string {
 	// Presentation Engine guidance (docs/presentation-engine.md §16) — the
 	// shared nudge toward structured answers, part of the common contract.
 	b.WriteString(" " + PresentationPromptSection)
+
+	// Sandbox storage links (docs/sandbox-storage.md §7.5) — the agent points
+	// the user at the files it produced; the desktop chat renders the links.
+	// Meaningless for read-only agents: they produce no files to link (and the
+	// read-only prompt must not mention sandbox specifics like /scratch).
+	if caps.Cap(caps.ModifyFiles) {
+		b.WriteString(" " + StorageLinksPromptSection)
+	}
 
 	return b.String()
 }
