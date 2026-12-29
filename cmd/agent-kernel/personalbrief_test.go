@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/workspace"
 )
@@ -242,4 +244,66 @@ func TestCanSeeFullDashboard(t *testing.T) {
 	if check(controlplane.Principal{Role: controlplane.RoleReader, UserID: "alice"}) {
 		t.Fatal("nil store must degrade the org-head path closed")
 	}
+}
+
+// --- бюджеты генерации брифа -----------------------------------------------
+//
+// Регрессия, ради которой это написано (2026-12-28): GET /v1/dashboard/brief
+// не отвечал ни за 60, ни за 240 секунд — 3 из 3 попыток, тогда как соседние
+// эндпоинты дашборда отвечали за 0.16 с. «Мой день» навсегда оставался на
+// «Загрузка…», а карточка «Запуски» показывала «Запусков нет» при живых
+// ранах: данные виджета приходят именно из этого запроса.
+
+// Бюджеты должны существовать и быть осмысленными: модель — самая дорогая и
+// необязательная часть, её бюджет строго меньше общего, иначе медленный
+// провайдер снова съест весь запрос.
+func TestBriefGenerationBudgetsAreBounded(t *testing.T) {
+	require.Greater(t, briefGenerateBudget, time.Duration(0))
+	require.Greater(t, briefModelBudget, time.Duration(0))
+	require.Less(t, briefModelBudget, briefGenerateBudget,
+		"нарратив не должен иметь права занять весь бюджет генерации")
+	// Запрос, который человек ждёт глазами, не имеет права висеть минутами.
+	require.LessOrEqual(t, briefGenerateBudget, time.Minute)
+	require.LessOrEqual(t, briefModelBudget, 15*time.Second)
+}
+
+// У контекста генерации всегда есть дедлайн — поэтому висящий запрос к базе
+// или к журналу отменяется по бюджету, а не держит обработчик вечно.
+func TestBriefGenerationContextIsAlwaysDeadlined(t *testing.T) {
+	ctx, cancel := briefGenerationContext(context.Background())
+	defer cancel()
+
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok, "у генерации брифа обязан быть дедлайн")
+	remaining := time.Until(deadline)
+	require.Greater(t, remaining, time.Duration(0))
+	require.LessOrEqual(t, remaining, briefGenerateBudget+time.Second)
+
+	// Отмена исходного контекста доходит до производного: человек закрыл
+	// вкладку — серверная работа не продолжается впустую.
+	parent, cancelParent := context.WithCancel(context.Background())
+	child, cancelChild := briefGenerationContext(parent)
+	defer cancelChild()
+	cancelParent()
+	select {
+	case <-child.Done():
+	case <-time.After(time.Second):
+		t.Fatal("отмена родителя не дошла до контекста генерации")
+	}
+}
+
+// У вызова модели свой, более короткий дедлайн: нарратив необязателен, факты
+// обязательны. Без этого одна медленная попытка провайдера держала запрос
+// открытым минутами (собственный таймаут llm.Client — 180 секунд на попытку).
+func TestBriefModelContextIsShorterAndCarriesPurpose(t *testing.T) {
+	parent, cancelParent := briefGenerationContext(context.Background())
+	defer cancelParent()
+
+	ctx, cancel := briefModelContext(parent)
+	defer cancel()
+
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok, "у вызова модели обязан быть дедлайн")
+	require.LessOrEqual(t, time.Until(deadline), briefModelBudget+time.Second)
+	require.Equal(t, "brief", supervisorPurposeOf(ctx), "расход модели брифа должен быть виден в отчёте использования")
 }

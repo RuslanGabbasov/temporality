@@ -676,7 +676,7 @@ func (l *conversationTaskLauncher) CancelBackgroundTask(ctx context.Context, con
 	if err := l.ws.FinishMatrixConversationTask(ctx, conversation.ID, task.ID, link.RunID, "cancelled"); err != nil {
 		return cancelled, err
 	}
-	emitConversationRuntimeEvent(ctx, l.events, taskCancelled, conversation.ID, "", task.ID, link.RunID, map[string]any{"cancelled_runs": cancelled})
+	emitConversationRuntimeEvent(ctx, l.events, taskCancelled, conversation.ID, "", task.ID, link.RunID, map[string]any{"cancelled_runs": cancelled, "project_id": task.ProjectID})
 	return cancelled, nil
 }
 
@@ -742,7 +742,13 @@ func (l *conversationTaskLauncher) failStrandedLaunch(ctx context.Context, link 
 		return
 	}
 	l.log.Warn("conversation launch reservation failed", "task", link.TaskID, "run", link.RunID, "reason", reason)
-	emitConversationRuntimeEvent(ctx, l.events, taskFailed, link.ConversationID, "", link.TaskID, link.RunID, map[string]any{"reason": reason})
+	// Проект берём у самой задачи: stranded-резервация могла остаться от
+	// разговора, который уже удалён, и другого источника проекта здесь нет.
+	projectID := ""
+	if task, err := l.ws.GetTask(ctx, link.TaskID); err == nil {
+		projectID = task.ProjectID
+	}
+	emitConversationRuntimeEvent(ctx, l.events, taskFailed, link.ConversationID, "", link.TaskID, link.RunID, map[string]any{"reason": reason, "project_id": projectID})
 }
 
 // stalledResultGrace держит нормальную доставку outbox (она прилетает за

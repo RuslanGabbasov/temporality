@@ -61,6 +61,17 @@ const (
 	// The loop pre-builds briefs only for users whose runs show recent
 	// activity; everybody else is served lazily on first visit.
 	briefActivityWindow = 72 * time.Hour
+	// briefGenerateBudget bounds ONE brief generation end to end (facts from
+	// the database and the journal plus the model narrative). The request must
+	// always answer: a hanging «Мой день» left the page on «Загрузка…» forever
+	// and made the «Запуски» card read «Запусков нет» while runs really existed
+	// (живой случай 2026-12-28: GET /v1/dashboard/brief не отвечал ни за 60,
+	// ни за 240 секунд, тогда как соседние эндпоинты отвечали за 0.16 с).
+	briefGenerateBudget = 20 * time.Second
+	// briefModelBudget bounds ONLY the narrative model call — the expensive,
+	// least essential part. On expiry the brief still ships its real facts with
+	// the deterministic digest (source=fallback) instead of hanging.
+	briefModelBudget = 8 * time.Second
 )
 
 type UserBriefRun struct {
@@ -410,14 +421,37 @@ func sanitizeUserBriefSummary(content string) ([]string, error) {
 // principal is the value the artifact inbox matches reviewer entries against
 // (the artifacts page passes the same caller subject); the loop only has the
 // user id, so it passes that.
+// briefGenerationContext bounds one brief generation end to end. Split out
+// from generateUserBrief so the contract «у запроса всегда есть дедлайн» is
+// testable without a database.
+func briefGenerationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, briefGenerateBudget)
+}
+
+// briefModelContext bounds ONLY the narrative model call and stamps the usage
+// purpose on it. llm.Client's own per-attempt timeout is minutes, so without
+// this deadline one unlucky provider call holds the request open for minutes.
+func briefModelContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(withSupervisorPurpose(ctx, "brief"), briefModelBudget)
+}
+
 func generateUserBrief(ctx context.Context, ws *workspace.Store, userID, principal string, now time.Time, observationURL, journalToken string, prices cost.Config, modelClient func(context.Context) (*llm.Client, error), log *slog.Logger) (UserBriefPayload, error) {
+	// The whole generation is bounded here, not only in the HTTP handler: the
+	// hourly pre-build loop calls this same function, and a hang there is
+	// invisible until the day it starves every user's «Мой день».
+	ctx, cancelGenerate := briefGenerationContext(ctx)
+	defer cancelGenerate()
+
 	payload, err := collectUserBriefFacts(ctx, ws, userID, principal, now, observationURL, journalToken, prices)
 	if err != nil {
 		return payload, err
 	}
 	payload.Summary = briefDigest(payload)
 	if modelClient != nil {
-		learnCtx := withSupervisorPurpose(ctx, "brief")
+		// The narrative is optional; the facts are not. A model that is slow or
+		// unreachable must cost the user its own small budget and nothing more.
+		learnCtx, cancelModel := briefModelContext(ctx)
+		defer cancelModel()
 		if client, err := modelClient(learnCtx); err == nil {
 			completion, err := client.Complete(learnCtx, []llm.Message{
 				{Role: "system", Content: briefSystemPrompt},
@@ -493,6 +527,9 @@ func registerPersonalBriefRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws
 		}
 		// Journal bearer read at request time — the re-resolver keeps the env
 		// current after a journal token rotation.
+		// The handler never hangs: generation carries its own budget
+		// (briefGenerateBudget), and a failure still answers with a truthful
+		// error instead of leaving the dashboard on «Загрузка…» forever.
 		payload, err := generateUserBrief(r.Context(), ws, userID, principal.Subject, now, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), prices, modelClient, log)
 		if err != nil {
 			writeError(w, 500, err)
