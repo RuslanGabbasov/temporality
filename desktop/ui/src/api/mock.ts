@@ -99,6 +99,31 @@ function expandMockHome(raw: string): string {
   return trimmed;
 }
 
+/**
+ * Ответы оболочки dev-режима на введённую строку.
+ *
+ * Настоящий PTY выполняет команду и печатает результат; здесь — короткие
+ * предсказуемые ответы, чтобы в браузере без сервера терминал было видно
+ * живым. Цвета настоящие: 256-цветный режим и truecolor, как у `ls --color`.
+ */
+function mockShellAnswer(command: string, cwd: string): string {
+  if (command === "") return "";
+  if (command === "ls") {
+    return "\u001b[1;34mauth\u001b[0m  \u001b[1;34msrc\u001b[0m  README.md  \u001b[38;5;208mdeploy.sh\u001b[0m\r\n";
+  }
+  if (command === "git") {
+    return "\u001b[32mизменено:   auth/session.ts\u001b[0m\r\n\u001b[31mудалено:    legacy/token.ts\u001b[0m\r\n\u001b[33mновый файл: auth/session.test.ts\u001b[0m\r\n";
+  }
+  if (command === "colors") {
+    return "\u001b[31mкрасный\u001b[0m \u001b[32mзелёный\u001b[0m \u001b[33mжёлтый\u001b[0m \u001b[34mсиний\u001b[0m \u001b[35mпурпурный\u001b[0m \u001b[36mголубой\u001b[0m\r\n\u001b[1mжирный\u001b[0m \u001b[3mкурсив\u001b[0m \u001b[4mподчёркнутый\u001b[0m \u001b[7mинверсия\u001b[0m\r\n\u001b[38;5;196m256-цветный красный\u001b[0m \u001b[38;2;255;128;0mtruecolor оранжевый\u001b[0m\r\n";
+  }
+  if (command.startsWith("echo ")) return `${command.slice(5)}\r\n`;
+  if (command === "pwd") return `${cwd}\r\n`;
+  if (command === "help") return "Команды dev-оболочки: ls, git, colors, pwd, echo <текст>, clear\r\n";
+  if (command === "clear") return "\u001b[2J\u001b[H";
+  return `выполнено в ${cwd}: ${command}\r\n`;
+}
+
 export class MockDesktopClient implements DesktopClient {
   private handlers = new Set<EventHandler>();
   private snapshotHandlers = new Set<() => void>();
@@ -137,6 +162,12 @@ export class MockDesktopClient implements DesktopClient {
   // Терминалы dev-режима: тот же контракт, что у настоящего PTY, но оболочка
   // имитируется — в браузере псевдотерминала не существует, и притворяться
   // настоящим он не должен.
+  /** Что человек напечатал в терминалах — для тестов проводки клавиш. */
+  private terminalInput: string[] = [];
+  /** Незавершённая строка ввода каждого терминала: ввод копится до Enter. */
+  private terminalLines: Record<string, string> = {};
+  /** Размеры, до которых растянули терминалы: id → [cols, rows]. */
+  private terminalSizes: Record<string, [number, number]> = {};
   private terminals: {
     id: string;
     session_id: string;
@@ -2426,11 +2457,13 @@ export class MockDesktopClient implements DesktopClient {
           id: `term-${sessionId}-${this.terminals.length + 1}`,
           session_id: sessionId,
           cwd,
+          // Начальное приглашение: настоящая оболочка сразу показывает строку
+          // ввода, а не пустой экран.
+          scrollback: `dev-оболочка, каталог ${cwd}\r\n$ `,
           shell: "/bin/zsh",
           cols: Number(args.cols ?? 100),
           rows: Number(args.rows ?? 28),
           alive: true,
-          scrollback: "",
         };
         this.terminals.push(info);
         return info as T;
@@ -2444,32 +2477,55 @@ export class MockDesktopClient implements DesktopClient {
         const data = String(args.data ?? "");
         const terminal = this.terminals.find((item) => item.id === terminalId);
         if (terminal === undefined) throw new Error(`терминал не найден: ${terminalId}`);
-        const command = data.trim();
-        // Оболочка dev-режима отвечает предсказуемо и честно называет себя.
-        const answer =
-          command === ""
-            ? "\r\n"
-            : command === "ls"
-              // Настоящий цветной вывод: 256-цветный режим, жирный и приглушённый —
-              // так красит ls --color, и терминал обязан это показать.
-              ? "\u001b[1;34mauth\u001b[0m  \u001b[1;34msrc\u001b[0m  README.md  \u001b[38;5;208mdeploy.sh\u001b[0m\r\n"
-              : command === "git"
-                ? "\u001b[32mизменено:   auth/session.ts\u001b[0m\r\n\u001b[31mудалено:    legacy/token.ts\u001b[0m\r\n\u001b[33mновый файл: auth/session.test.ts\u001b[0m\r\n"
-                : command === "colors"
-                  ? "\u001b[31mкрасный\u001b[0m \u001b[32mзелёный\u001b[0m \u001b[33mжёлтый\u001b[0m \u001b[34mсиний\u001b[0m \u001b[35mпурпурный\u001b[0m \u001b[36mголубой\u001b[0m\r\n\u001b[1mжирный\u001b[0m \u001b[3mкурсив\u001b[0m \u001b[4mподчёркнутый\u001b[0m \u001b[7mинверсия\u001b[0m\r\n\u001b[38;5;196m256-цветный красный\u001b[0m \u001b[38;2;255;128;0mtruecolor оранжевый\u001b[0m\r\n\u001b[44mфон синий\u001b[0m \u001b[42mфон зелёный\u001b[0m\r\n"
-                  : command.startsWith("echo ")
-                    ? `${command.slice(5)}\r\n`
-                    : command === "pwd"
-                      ? `${terminal.cwd}\r\n`
-                      : `выполнено в ${terminal.cwd}: ${command}\r\n`;
-        terminal.scrollback += `$ ${command}\r\n${answer}`;
-        for (const handler of this.terminalHandlers) {
-          handler({ terminal_id: terminalId, chunk: `$ ${command}\r\n${answer}` });
+        // Нажатия клавиш запоминаются как пришли — так тест может проверить,
+        // что Tab, стрелки и Ctrl+C доходят до оболочки без искажений.
+        this.terminalInput.push(data);
+        // Оболочка dev-режима ведёт себя как настоящий PTY: сама эхоит ввод, а
+        // выполняет строку только по Enter. Раньше каждая нажатая буква
+        // считалась целой командой, и в терминале появлялось «выполнено: л».
+        const line = (this.terminalLines[terminalId] ?? "") + data;
+        let out: string;
+        if (data.includes("\r") || data.includes("\n")) {
+          const command = line.replace(/[\r\n]+$/, "").trim();
+          this.terminalLines[terminalId] = "";
+          out = `${command}\r\n${mockShellAnswer(command, terminal.cwd)}$ `;
+        } else {
+          this.terminalLines[terminalId] = line;
+          // Эхо набранного — так же, как это делает настоящий терминал.
+          out = data === "\t" ? "" : data;
+        }
+        terminal.scrollback += out;
+        if (out !== "") {
+          for (const handler of this.terminalHandlers) {
+            handler({ terminal_id: terminalId, chunk: out });
+          }
         }
         return undefined as T;
       }
-      case "terminal_resize":
+      case "terminal_resize": {
+        const terminalId = String(args.terminal_id ?? "");
+        const cols = Number(args.cols ?? 0);
+        const rows = Number(args.rows ?? 0);
+        this.terminalSizes[terminalId] = [cols, rows];
         return undefined as T;
+      }
+      // Отладочные поверхности для тестов: что напечатано и до какого размера
+      // растянули. В приложении их нет — это швы мока.
+      case "terminal_debug_input":
+        return [...this.terminalInput] as T;
+      case "terminal_debug_sizes":
+        return { ...this.terminalSizes } as T;
+      case "terminal_debug_output": {
+        const terminalId = String(args.terminal_id ?? "");
+        const chunk = String(args.chunk ?? "");
+        const terminal = this.terminals.find((item) => item.id === terminalId);
+        if (terminal === undefined) throw new Error(`терминал не найден: ${terminalId}`);
+        terminal.scrollback += chunk;
+        for (const handler of this.terminalHandlers) {
+          handler({ terminal_id: terminalId, chunk });
+        }
+        return undefined as T;
+      }
       case "terminal_close": {
         const terminalId = String(args.terminal_id ?? "");
         this.terminals = this.terminals.filter((item) => item.id !== terminalId);

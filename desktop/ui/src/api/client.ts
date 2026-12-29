@@ -86,24 +86,63 @@ class TauriDesktopClient implements DesktopClient {
 }
 
 let cached: DesktopClient | null = null;
+/** Тот же клиент, но без обёртки-наблюдателя: для проверок типа. */
+let cachedRaw: DesktopClient | null = null;
+
+/**
+ * Наблюдатель команд: dev-инструмент для отладки и проверок в браузере.
+ *
+ * В приложении не используется; включается из консоли как
+ * `__temporalityOnInvoke = (cmd, args) => …`. Нужен, когда надо увидеть, что
+ * именно интерфейс отправил в PTY, — например, что Tab дошёл как «\t», а не
+ * превратился в отправленную строку.
+ */
+type InvokeObserver = (cmd: string, args: Record<string, unknown>) => void;
+
+export function observeInvokes(observer: InvokeObserver | null): void {
+  (globalThis as unknown as { __temporalityOnInvoke?: InvokeObserver | null }).__temporalityOnInvoke = observer;
+}
 
 /** Клиент приложения: Tauri в десктопе, mock — в браузерной разработке и тестах. */
 export function getDesktopClient(): DesktopClient {
-  if (cached) return cached;
-  const g = globalThis as unknown as TauriGlobals;
-  if (tauriAvailable() && !g.__TEMPORALITY_MOCK__) {
-    const client = new TauriDesktopClient();
-    void client.init();
-    cached = client;
-  } else {
-    cached = new MockDesktopClient();
+  if (cached === null) {
+    const g = globalThis as unknown as TauriGlobals;
+    if (tauriAvailable() && !g.__TEMPORALITY_MOCK__) {
+      const client = new TauriDesktopClient();
+      void client.init();
+      cached = client;
+    } else {
+      cached = new MockDesktopClient();
+    }
+    cachedRaw = cached;
   }
-  return cached;
+  return wrapWithObserver(cached);
+}
+
+/**
+ * Обёртка-наблюдатель. Читает наблюдателя в момент вызова, а не при создании
+ * клиента: его включают уже после загрузки приложения. Создаётся заново на
+ * каждый вызов — сам клиент при этом один и тот же.
+ */
+function wrapWithObserver(inner: DesktopClient): DesktopClient {
+  const observerOf = (): InvokeObserver | null | undefined =>
+    (globalThis as unknown as { __temporalityOnInvoke?: InvokeObserver | null }).__temporalityOnInvoke;
+  return {
+    invoke: <T,>(cmd: string, args: Record<string, unknown> = {}) => {
+      const observer = observerOf();
+      if (observer) observer(cmd, args);
+      return inner.invoke<T>(cmd, args);
+    },
+    subscribe: (handler) => inner.subscribe(handler),
+    subscribeStateSnapshot: inner.subscribeStateSnapshot?.bind(inner),
+    send: (msg) => inner.send(msg),
+  };
 }
 
 /** Только для тестов: подмена клиента. */
 export function setDesktopClient(client: DesktopClient | null): void {
   cached = client;
+  cachedRaw = client;
 }
 
 /**
@@ -112,5 +151,8 @@ export function setDesktopClient(client: DesktopClient | null): void {
  * реальные данные (§2.2 — сервер источник истины).
  */
 export function isMockMode(): boolean {
-  return getDesktopClient() instanceof MockDesktopClient;
+  // Проверяется исходный клиент, а не обёртка-наблюдатель: обёртка — обычный
+  // объект и instanceof на ней всегда давал бы false.
+  getDesktopClient();
+  return cachedRaw instanceof MockDesktopClient;
 }

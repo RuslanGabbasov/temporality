@@ -1,20 +1,30 @@
 /**
  * Интерактивный терминал рабочего места (§8.4 ТЗ next-ux-refactoring2).
  *
- * Настоящий PTY с оболочкой человека: ввод, вывод, размер окна, закрытие.
- * Терминал принадлежит рабочей сессии — переключение сессий его не закрывает, а
- * возвращение показывает хвост работы, а не пустой экран.
+ * Настоящий эмулятор терминала, а не поле ввода с отдельной кнопкой «отправить».
+ * Прежняя версия была однострочной строкой: она дописывала перевод строки и
+ * отправляла текст, поэтому Tab и стрелки никогда не доходили до оболочки — ни
+ * дополнения имён, ни истории команд, ни vim/less. Пользоваться этим было
+ * невозможно.
  *
- * Ничего не запускается само (§8.4 «не запускать процессы автоматически»):
- * терминал появляется только по нажатию человека.
+ * Теперь здесь wterm (https://wterm.dev) — эмулятор терминала для веба. Он
+ * перехватывает нажатия клавиш целиком и отдаёт их в PTY как есть (включая Tab,
+ * стрелки, Ctrl+C, Escape-последовательности), а вывод оболочки разбирает сам:
+ * цвета, курсор, перерисовку строк, альтернативный экран, прокрутку. Наш PTY
+ * в Rust остаётся прежним — поменялась только часть, которая рисует и вводит.
+ *
+ * Терминал принадлежит рабочей сессии: вкладки, закрытие, восстановление хвоста
+ * при возврате. Переключение сессий ничего не закрывает.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { Terminal, useTerminal } from "@wterm/react";
+import "@wterm/react/css";
+
 import { Button, Icon, cx, currentTheme } from "../../design";
 import { useLocale } from "../../i18n";
 import {
-  TERMINAL_DATA_EVENT,
   closeTerminal,
   listTerminals,
   openTerminal,
@@ -22,8 +32,6 @@ import {
   writeTerminal,
   type TerminalInfo,
 } from "../../api/terminal";
-import { parseAnsi, type TerminalSpan } from "./ansi";
-import { readableOn, type AnsiTheme } from "./ansiPalette";
 import { subscribeTerminalData } from "./terminalEvents";
 
 export interface TerminalPaneProps {
@@ -32,6 +40,7 @@ export interface TerminalPaneProps {
   folder?: string;
 }
 
+/** Начальная сетка до того, как эмулятор измерит контейнер. */
 const COLS = 100;
 const ROWS = 28;
 
@@ -39,24 +48,24 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
   const { t } = useLocale();
   const [terminals, setTerminals] = useState<TerminalInfo[]>([]);
   const [activeId, setActiveId] = useState<string | undefined>();
-  const [output, setOutput] = useState<Record<string, string>>({});
-  const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const outputRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const termRef = useRef<HTMLDivElement | null>(null);
+  const [appTheme, setAppTheme] = useState<"light" | "dark">(() => (currentTheme() === "dark" ? "dark" : "light"));
 
-  // Терминалы этой сессии. Чужие не запрашиваются и не закрываются (§8.4).
+  // Вывод терминалов, которые сейчас не на экране: эмулятор один, а вкладок
+  // может быть несколько. Вернувшись во вкладку, человек видит свою работу, а
+  // не пустой экран.
+  const pendingOutput = useRef<Record<string, string>>({});
+  const activeIdRef = useRef<string | undefined>(undefined);
+  activeIdRef.current = activeId;
+
+  const { ref, write, focus } = useTerminal();
+  const readyRef = useRef(false);
+
   const reload = useCallback(async () => {
     try {
       const list = await listTerminals(sessionId);
       setTerminals(list);
-      setOutput((prev) => {
-        const next = { ...prev };
-        for (const item of list) if (next[item.id] === undefined) next[item.id] = item.scrollback;
-        return next;
-      });
       setActiveId((prev) => (prev !== undefined && list.some((item) => item.id === prev) ? prev : list[0]?.id));
       setError(undefined);
     } catch (err) {
@@ -66,64 +75,53 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
 
   useEffect(() => {
     // Сессия сменилась — прежние терминалы убираются сразу, а не когда придёт
-    // ответ реестра. Иначе рабочее место показывает терминалы чужой сессии
-    // (§8.4 «не смешивать процессы разных сессий»).
+    // ответ реестра. Иначе рабочее место показывает терминалы чужой сессии.
     setTerminals([]);
     setActiveId(undefined);
-    setOutput({});
-    setInput("");
+    pendingOutput.current = {};
+    readyRef.current = false;
     void reload();
   }, [reload]);
 
-  // Вывод приходит событием приложения и дописывается в свою вкладку.
+  // Вывод приходит событием приложения и уходит в эмулятор.
   useEffect(
     () =>
       subscribeTerminalData((chunk) => {
-        setOutput((prev) => ({ ...prev, [chunk.terminal_id]: (prev[chunk.terminal_id] ?? "") + chunk.chunk }));
         if (chunk.chunk === "") {
           // Процесс завершился — состояние читается из реестра, а не гадается.
           void reload();
+          return;
+        }
+        pendingOutput.current[chunk.terminal_id] = (pendingOutput.current[chunk.terminal_id] ?? "") + chunk.chunk;
+        // В эмулятор пишем только то, что принадлежит открытой вкладке:
+        // вывод чужого процесса в чужой сессии показывать нельзя (§8.4).
+        if (activeIdRef.current === chunk.terminal_id && readyRef.current) {
+          write(chunk.chunk);
+          pendingOutput.current[chunk.terminal_id] = "";
         }
       }),
-    [reload],
+    [reload, write],
   );
 
-  const active = terminals.find((item) => item.id === activeId);
-
-  // Размер окна — настоящему PTY: изменилось окно приложения, должен
-  // измениться и терминал, иначе перенос строк и приглашение поедут.
-  useEffect(() => {
-    const node = termRef.current;
-    if (node === null || active === undefined) return;
-    const report = (): void => {
-      const cols = Math.max(20, Math.floor(node.clientWidth / 7.8));
-      const rows = Math.max(4, Math.floor(node.clientHeight / 19));
-      void resizeTerminal(active.id, cols, rows).catch(() => undefined);
-    };
-    report();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(report);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [active?.id]);
-  // Палитра терминала следует теме приложения: в тёмной и светлой расцветка
-  // вывода разная, иначе часть цветов не читается.
-  const [theme, setTheme] = useState<AnsiTheme>(() => (currentTheme() === "dark" ? "dark" : "light"));
+  // Тема приложения меняется — эмулятор перекрашивается вместе с ней.
   useEffect(() => {
     if (typeof MutationObserver === "undefined") return;
-    const observer = new MutationObserver(() => setTheme(currentTheme() === "dark" ? "dark" : "light"));
+    const observer = new MutationObserver(() => setAppTheme(currentTheme() === "dark" ? "dark" : "light"));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => observer.disconnect();
   }, []);
-  const lines = useMemo(
-    () => parseAnsi(activeId === undefined ? "" : (output[activeId] ?? ""), theme),
-    [activeId, output, theme],
-  );
 
+  const active = terminals.find((item) => item.id === activeId);
+
+  // Переключились на другую вкладку — показываем её накопленный вывод.
   useEffect(() => {
-    const node = outputRef.current;
-    if (node !== null) node.scrollTop = node.scrollHeight;
-  }, [lines.length]);
+    if (activeId === undefined || !readyRef.current) return;
+    const buffered = pendingOutput.current[activeId] ?? "";
+    if (buffered !== "") {
+      write(buffered);
+      pendingOutput.current[activeId] = "";
+    }
+  }, [activeId, write]);
 
   const open = useCallback(async () => {
     if (folder === undefined || folder === "" || busy) return;
@@ -132,26 +130,16 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
       const info = await openTerminal({ sessionId, path: folder, cols: COLS, rows: ROWS });
       setTerminals((prev) => [...prev, info]);
       setActiveId(info.id);
-      setOutput((prev) => ({ ...prev, [info.id]: info.scrollback }));
+      pendingOutput.current[info.id] = info.scrollback;
       setError(undefined);
-      inputRef.current?.focus();
+      // Фокус — в терминал: человек нажал «Новый терминал», чтобы печатать.
+      window.setTimeout(() => focus(), 0);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
-  }, [folder, busy, sessionId]);
-
-  const send = useCallback(async () => {
-    if (active === undefined || input === "") return;
-    const data = `${input}\n`;
-    setInput("");
-    try {
-      await writeTerminal(active.id, data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, [active, input]);
+  }, [folder, busy, sessionId, focus]);
 
   const close = useCallback(
     async (terminalId: string) => {
@@ -160,17 +148,57 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
       } catch {
         // Терминал мог закрыться сам — список ниже перечитается.
       }
+      delete pendingOutput.current[terminalId];
       await reload();
     },
     [reload],
   );
+
+  // Нажатия клавиш уходят в PTY как есть: Tab дополняет, стрелки листают
+  // историю, Ctrl+C прерывает. Ничего не дописываем за человека.
+  const handleData = useCallback(
+    (data: string) => {
+      if (active === undefined || !active.alive) return;
+      void writeTerminal(active.id, data).catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
+    },
+    [active],
+  );
+
+  // Размер сетки сообщает эмулятор — PTY подстраивается под него, иначе вывод
+  // переносится не там, где его рисует терминал.
+  const handleResize = useCallback(
+    (cols: number, rows: number) => {
+      if (active === undefined) return;
+      void resizeTerminal(active.id, cols, rows).catch(() => undefined);
+    },
+    [active],
+  );
+
+  const handleReady = useCallback(
+    (wt: { cols: number; rows: number }) => {
+      readyRef.current = true;
+      if (active === undefined) return;
+      void resizeTerminal(active.id, wt.cols, wt.rows).catch(() => undefined);
+      const buffered = pendingOutput.current[active.id] ?? "";
+      if (buffered !== "") {
+        write(buffered);
+        pendingOutput.current[active.id] = "";
+      }
+      focus();
+    },
+    [active, write, focus],
+  );
+
+  const theme = useMemo(() => (appTheme === "dark" ? "solarized-dark" : "light"), [appTheme]);
 
   if (folder === undefined || folder === "") {
     return <p className="muted">{t("terminals.noFolderHint")}</p>;
   }
 
   return (
-    <div className="term" ref={termRef}>
+    <div className="term">
       <div className="term__bar">
         <div className="term__tabs">
           {terminals.map((item, index) => (
@@ -203,77 +231,21 @@ export function TerminalPane({ sessionId, folder }: TerminalPaneProps) {
         </div>
       ) : (
         <>
-          <div className="term__output" ref={outputRef} role="log" aria-live="polite">
-            {lines.map((line, index) => (
-              <div key={index} className="term__line">
-                {line.spans.length === 0 ? (
-                  " "
-                ) : (
-                  line.spans.map((span, spanIndex) => (
-                    <span key={spanIndex} style={spanStyle(span)}>
-                      {span.text}
-                    </span>
-                  ))
-                )}
-              </div>
-            ))}
-          </div>
-          <form
-            className="term__input-row"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void send();
-            }}
-          >
-            <span className="term__prompt" aria-hidden="true">
-              $
-            </span>
-            <input
-              ref={inputRef}
-              className="term__input"
-              value={input}
-              disabled={!active.alive}
-              placeholder={active.alive ? t("terminals.inputPlaceholder") : t("terminals.exited")}
-              aria-label={t("terminals.inputLabel")}
-              onChange={(event) => setInput(event.target.value)}
-              onKeyDown={(event) => {
-                // Ctrl+C прерывает текущую команду, а не закрывает терминал.
-                if (event.ctrlKey && event.key.toLowerCase() === "c") {
-                  event.preventDefault();
-                  void writeTerminal(active.id, "");
-                }
-              }}
+          <div className="term__screen">
+            <Terminal
+              ref={ref}
+              className="term__wterm"
+              theme={theme}
+              autoResize
+              onData={handleData}
+              onResize={handleResize}
+              onReady={handleReady}
+              aria-label={t("terminals.screenLabel")}
             />
-          </form>
+          </div>
+          <p className="term__hint muted">{t("terminals.keysHint")}</p>
         </>
       )}
     </div>
   );
-}
-
-export { TERMINAL_DATA_EVENT, resizeTerminal };
-
-/**
- * Оформление фрагмента вывода.
- *
- * Цвета приходят данными из самой палитры терминала, поэтому здесь inline-стиль,
- * а не классы: 256-цветный режим и truecolor нельзя выразить таблицей классов.
- * Инверсия (SGR 7) меняет местами цвет текста и фона — так выделяют найденное
- * в `rg` и подсвечивают курсор.
- */
-function spanStyle(span: TerminalSpan): React.CSSProperties {
-  const background = span.inverse === true ? span.color : span.background;
-  const explicit = span.inverse === true ? span.background : span.color;
-  // Фон задан, а цвет текста — нет: подбираем контрастный, иначе в тёмной теме
-  // светлый текст ложится на светлый фон (так красят `rg` и подсветка поиска).
-  const color = explicit ?? (background !== undefined ? readableOn(background) : undefined);
-  return {
-    ...(color !== undefined ? { color } : {}),
-    ...(background !== undefined ? { backgroundColor: background } : {}),
-    ...(span.bold === true ? { fontWeight: 600 } : {}),
-    ...(span.dim === true ? { opacity: 0.65 } : {}),
-    ...(span.italic === true ? { fontStyle: "italic" } : {}),
-    ...(span.underline === true ? { textDecoration: "underline" } : {}),
-    ...(span.strike === true ? { textDecoration: "line-through" } : {}),
-  };
 }
