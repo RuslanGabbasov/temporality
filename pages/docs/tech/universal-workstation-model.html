@@ -1,0 +1,1196 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>ТЗ: Единая модель исполнения на серверной и локальной Workstation в Temporality — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/universal-workstation-model.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/universal-workstation-model.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/universal-workstation-model.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="ТЗ: Единая модель исполнения на серверной и локальной Workstation в Temporality — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/universal-workstation-model.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ТЗ: Единая модель исполнения на серверной и локальной Workstation в Temporality — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/universal-workstation-model.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversation-runtime-improvement.html">ТЗ: Разделение Conversation Runtime и Task Runtime</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="next-ux-audit.html">Аудит UI/UX Desktop-клиента Temporality</a>
+<a class="docs-nav-row" href="next-ux-refactoring.html">Техническое задание: капитальная переработка UI/UX Temporality Desktop</a>
+<a class="docs-nav-row" href="next-ux-refactoring2.html">Задача: капитальная переработка Temporality Desktop в рабочее место разработчика</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="universal-workstation-model-inventory.html">Этап 0: инвентаризация существующего кода для ТЗ «Единая модель исполнения»</a>
+<a class="docs-nav-row active" href="universal-workstation-model.html">ТЗ: Единая модель исполнения на серверной и локальной Workstation в Temporality</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="user-attributes.html">Проброска инициатора задачи и атрибуты пользователя</a>
+<a class="docs-nav-row" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row" href="web-desktop-parity-v2.html">ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop</a>
+<a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<a class="docs-nav-row" href="worksession-improvments.html">ТЗ: Переработка Desktop-клиента Temporality в рабочее место разработчика</a>
+<a class="docs-nav-row" href="worksessions-stage0.html">Этап 0: исследование и план переработки Desktop по ТЗ worksessions.md</a>
+<a class="docs-nav-row" href="worksessions.html">ТЗ: Переработка Temporality Desktop — рабочее пространство разработчика на основе GitButler</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>ТЗ: Единая модель исполнения на серверной и локальной Workstation в Temporality</h1>
+
+<h2 id="1-цель"><a class="anchor" href="#1-цель" aria-label="Section link">#</a>1. Цель</h2><p>Переработать существующую модель исполнения Temporality так, чтобы агентские задачи могли использовать одновременно:</p>
+<ol>
+<li><strong>Серверную Workstation</strong> — постоянно доступную среду исполнения Temporality, существующую независимо от компьютера пользователя.</li>
+<li><strong>Локальную Workstation</strong> — рабочий компьютер разработчика, предоставляющий доступ к локальным репозиториям, файлам, терминалу, процессам, IDE и запущенным сервисам.</li>
+</ol>
+<p>Основная бизнес-цель — снизить нагрузку и стоимость серверной инфраструктуры, перенеся ресурсоёмкие операции разработки на рабочие станции пользователей, когда это целесообразно.</p>
+<p>При этом необходимо сохранить:</p>
+<ul>
+<li>непрерывность агентских циклов;</li>
+<li>единый интерфейс инструментов;</li>
+<li>понятную и стабильную для агента рабочую среду;</li>
+<li>возможность продолжить работу при отключении локального компьютера;</li>
+<li>существующие механизмы авторизации и контроля исполнения;</li>
+<li>текущую серверную модель хранения истории, диалогов, трасс и результатов.</li>
+</ul>
+<h3 id="11-главный-принцип"><a class="anchor" href="#11-главный-принцип" aria-label="Section link">#</a>1.1. Главный принцип</h3><p><strong>Агентский цикл существует независимо от доступности конкретной Workstation. Workstation предоставляет инструменты и ресурсы, но не является местом хранения жизненного цикла агентского цикла.</strong></p>
+<p>Агент может потерять часть инструментов, но не должен терять историю, контекст и возможность продолжить работу с оставшимися доступными инструментами.</p>
+<h3 id="12-что-не-является-целью"><a class="anchor" href="#12-что-не-является-целью" aria-label="Section link">#</a>1.2. Что не является целью</h3><p>Не требуется:</p>
+<ul>
+<li>переносить работающий агентский цикл с сервера на компьютер пользователя;</li>
+<li>переносить файловую систему или воспроизводить окружение на другой машине;</li>
+<li>обеспечивать прозрачную миграцию процессов между машинами;</li>
+<li>реализовывать полноценную универсальную песочницу для всех локальных операционных систем;</li>
+<li>создавать новый планировщик исполнения;</li>
+<li>вводить отдельную систему управления локальными и удалёнными агентами;</li>
+<li>создавать новый реестр рабочих станций;</li>
+<li>реализовывать собственный механизм распределённой файловой системы;</li>
+<li>создавать отдельный протокол взаимодействия агента с локальными инструментами, если существующий контракт Execution Target можно расширить.</li>
+</ul>
+<hr>
+<h1 id="2-обязательное-предварительное-исследование-существующего-кода"><a class="anchor" href="#2-обязательное-предварительное-исследование-существующего-кода" aria-label="Section link">#</a>2. Обязательное предварительное исследование существующего кода</h1><p>До начала изменений исполнитель обязан изучить актуальную реализацию и подготовить краткую карту задействованных компонентов.</p>
+<p>Нельзя начинать с создания новых сущностей и параллельной инфраструктуры.</p>
+<h2 id="21-обязательные-исходные-компоненты"><a class="anchor" href="#21-обязательные-исходные-компоненты" aria-label="Section link">#</a>2.1. Обязательные исходные компоненты</h2><p>Исследовать:</p>
+<h3 id="модель-сред-исполнения"><a class="anchor" href="#модель-сред-исполнения" aria-label="Section link">#</a>Модель сред исполнения</h3><ul>
+<li><code>workspace/executiontarget.go</code></li>
+<li><code>workspace/desktopmandate.go</code></li>
+<li>существующие модели Execution Workspace и Mandate;</li>
+<li>миграции реестра сред исполнения;</li>
+<li>API <code>/v1/desktop/execution-targets</code>;</li>
+<li>API <code>/v1/desktop/mandates</code>.</li>
+</ul>
+<h3 id="серверное-ядро"><a class="anchor" href="#серверное-ядро" aria-label="Section link">#</a>Серверное ядро</h3><ul>
+<li><code>cmd/agent-kernel/desktop_nodes.go</code>;</li>
+<li><code>cmd/agent-kernel/execution_workstationhome.go</code>;</li>
+<li>обработчики Execution Target;</li>
+<li>диспетчеризацию вызовов инструментов;</li>
+<li>текущую реализацию Desktop Connector;</li>
+<li>механизм регистрации и доступности Desktop Node;</li>
+<li>обработку потери соединения и восстановления;</li>
+<li>текущие механизмы Execution Control Plane, Interventions и аудита.</li>
+</ul>
+<h3 id="агентское-исполнение"><a class="anchor" href="#агентское-исполнение" aria-label="Section link">#</a>Агентское исполнение</h3><ul>
+<li><code>kernel/agent</code>;</li>
+<li>существующие типы ExecutionCall;</li>
+<li>регистрацию инструментов;</li>
+<li>механизм передачи доступных инструментов модели;</li>
+<li>обработку результатов вызовов инструментов;</li>
+<li>жизненный цикл Agent Run;</li>
+<li>сохранение состояния и восстановление цикла;</li>
+<li>обработку ошибок и повторных вызовов;</li>
+<li>механизмы делегирования и дочерних Run.</li>
+</ul>
+<h3 id="desktop"><a class="anchor" href="#desktop" aria-label="Section link">#</a>Desktop</h3><ul>
+<li><code>desktop/src-tauri</code>;</li>
+<li>Desktop Connector;</li>
+<li>регистрацию локальной машины;</li>
+<li>обработчики команд Tauri;</li>
+<li><code>desktop/ui/src/features/environment/targetsApi.ts</code>;</li>
+<li><code>desktop/ui/src/features/workspace/surfaces.ts</code>;</li>
+<li>настройки доступности собственной Workstation;</li>
+<li>существующий интерфейс выбора среды исполнения.</li>
+</ul>
+<h3 id="рабочие-копии-и-git"><a class="anchor" href="#рабочие-копии-и-git" aria-label="Section link">#</a>Рабочие копии и Git</h3><ul>
+<li>существующую модель Repository / Checkout;</li>
+<li>правила создания worktree;</li>
+<li>текущую файловую структуру серверной песочницы;</li>
+<li>существующие механизмы Task Claims;</li>
+<li>способы получения diff и интеграции изменений.</li>
+</ul>
+<h2 id="22-обязательный-результат-исследования"><a class="anchor" href="#22-обязательный-результат-исследования" aria-label="Section link">#</a>2.2. Обязательный результат исследования</h2><p>До реализации составить таблицу:</p>
+<table>
+<thead>
+<tr>
+<th>Возможность</th>
+<th>Существующий компонент</th>
+<th>Что требуется изменить</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Регистрация локальной машины</td>
+<td>Desktop Connector / Execution Target</td>
+<td>Проверить полноту</td>
+</tr>
+<tr>
+<td>Серверная песочница</td>
+<td>Native Execution Target</td>
+<td>Использовать существующую реализацию</td>
+</tr>
+<tr>
+<td>Выполнение команд</td>
+<td>ExecutionCall / адаптеры</td>
+<td>Проверить маршрутизацию</td>
+</tr>
+<tr>
+<td>Работа с файлами</td>
+<td>Существующие filesystem tools</td>
+<td>Проверить поддержку целей</td>
+</tr>
+<tr>
+<td>Потеря соединения</td>
+<td>Desktop Node / Session</td>
+<td>Добавить корректное состояние недоступности</td>
+</tr>
+<tr>
+<td>Восстановление соединения</td>
+<td>Existing Connector lifecycle</td>
+<td>Проверить продолжение работы</td>
+</tr>
+<tr>
+<td>Информирование агента</td>
+<td>Tool result / system events</td>
+<td>Добавить явную семантику</td>
+</tr>
+<tr>
+<td>Уведомление пользователя</td>
+<td>Существующие каналы</td>
+<td>Переиспользовать</td>
+</tr>
+<tr>
+<td>Привязка к WorkSession</td>
+<td>SessionLink</td>
+<td>Сохранить пользовательский уровень</td>
+</tr>
+<tr>
+<td>Параллельные изменения</td>
+<td>Git / worktree / claims</td>
+<td>Не создавать второй механизм</td>
+</tr>
+</tbody></table>
+<p>Если в коде уже реализована часть требуемого поведения, её нужно сохранить и переиспользовать.</p>
+<p>Не переписывать работающие компоненты только ради унификации названий.</p>
+<hr>
+<h1 id="3-разделение-понятий"><a class="anchor" href="#3-разделение-понятий" aria-label="Section link">#</a>3. Разделение понятий</h1><h2 id="31-worksession"><a class="anchor" href="#31-worksession" aria-label="Section link">#</a>3.1. WorkSession</h2><p>WorkSession — долговременный рабочий контекст пользователя.</p>
+<p>Это понятие Desktop-клиента и пользовательской организации работы.</p>
+<p>В WorkSession могут находиться:</p>
+<ul>
+<li>один или несколько тикетов;</li>
+<li>репозитории;</li>
+<li>рабочие копии;</li>
+<li>диалоги;</li>
+<li>агентские запуски;</li>
+<li>результаты;</li>
+<li>связанные решения;</li>
+<li>локальные и серверные среды разработки.</li>
+</ul>
+<p>WorkSession уже реализована в <code>workspace/sessions.go</code>.</p>
+<p>Сохранять существующую модель.</p>
+<p><strong>Агентский цикл не должен зависеть от WorkSession и не должен получать её как обязательное понятие своего контекста.</strong></p>
+<p>Не добавлять WorkSession в системные инструкции агента и не заставлять модель выбирать WorkSession для выполнения инструментов.</p>
+<p>WorkSession используется Desktop для навигации и организации работы человека.</p>
+<h2 id="32-workstation-execution-target"><a class="anchor" href="#32-workstation-execution-target" aria-label="Section link">#</a>3.2. Workstation / Execution Target</h2><p>Workstation — среда исполнения, предоставляющая агенту конкретные инструменты и ресурсы.</p>
+<p>В реализации использовать существующую сущность <code>workspace.ExecutionTarget</code>.</p>
+<p>Не создавать отдельную сущность <code>Workstation</code>, если для этого нет доказанной технической необходимости.</p>
+<p>У одной пользовательской рабочей области может быть несколько Execution Target.</p>
+<p>В обязательном сценарии:</p>
+<ul>
+<li>серверная песочница;</li>
+<li>локальная рабочая станция пользователя.</li>
+</ul>
+<p>Обе среды могут быть доступны одному агентскому циклу одновременно.</p>
+<h2 id="33-execution-workspace"><a class="anchor" href="#33-execution-workspace" aria-label="Section link">#</a>3.3. Execution Workspace</h2><p>Execution Workspace — конкретная рабочая область внутри Execution Target.</p>
+<p>Использовать существующую сущность <code>workspace.ExecutionWorkspace</code>.</p>
+<p>Примеры:</p>
+<ul>
+<li>репозиторий на компьютере разработчика;</li>
+<li>каталог проекта на сервере;</li>
+<li>встроенная рабочая область текущего запуска.</li>
+</ul>
+<p>Execution Workspace не следует смешивать с WorkSession.</p>
+<p>Одна WorkSession может содержать несколько репозиториев и рабочих копий, а Execution Workspace описывает конкретное расположение ресурсов в конкретной среде исполнения.</p>
+<h2 id="34-agent-run"><a class="anchor" href="#34-agent-run" aria-label="Section link">#</a>3.4. Agent Run</h2><p>Agent Run — конкретное исполнение агентского цикла.</p>
+<p>Он сохраняет:</p>
+<ul>
+<li>собственный жизненный цикл;</li>
+<li>историю;</li>
+<li>трассу;</li>
+<li>сообщения;</li>
+<li>результаты инструментов;</li>
+<li>состояние ожидания;</li>
+<li>запросы к пользователю.</li>
+</ul>
+<p>Agent Run не должен завершаться только потому, что одна из Workstation стала недоступна.</p>
+<h2 id="35-mandate"><a class="anchor" href="#35-mandate" aria-label="Section link">#</a>3.5. Mandate</h2><p>Использовать существующий <code>Mandate</code> для делегирования полномочий.</p>
+<p>Регистрация Execution Target сама по себе не предоставляет агенту права выполнять операции.</p>
+<p>Нельзя обходить существующую модель полномочий ради упрощения локального исполнения.</p>
+<hr>
+<h1 id="4-целевая-модель-исполнения"><a class="anchor" href="#4-целевая-модель-исполнения" aria-label="Section link">#</a>4. Целевая модель исполнения</h1><h2 id="41-две-базовые-среды"><a class="anchor" href="#41-две-базовые-среды" aria-label="Section link">#</a>4.1. Две базовые среды</h2><p>Каждый обычный агентский цикл должен иметь возможность использовать две базовые среды.</p>
+<h3 id="server-workstation"><a class="anchor" href="#server-workstation" aria-label="Section link">#</a>Server Workstation</h3><p>Это существующая встроенная серверная среда Temporality.</p>
+<p>Она:</p>
+<ul>
+<li>доступна независимо от состояния компьютера пользователя;</li>
+<li>предоставляет стандартные инструменты исполнения;</li>
+<li>используется для анализа, вспомогательных вычислений, обработки данных и прочих задач;</li>
+<li>сохраняет существующую модель серверной песочницы;</li>
+<li>не должна автоматически получать копию локального репозитория пользователя.</li>
+</ul>
+<p>Не создавать второй серверный исполнитель.</p>
+<p>Использовать существующий Native Execution Target и его механизмы.</p>
+<h3 id="local-workstation"><a class="anchor" href="#local-workstation" aria-label="Section link">#</a>Local Workstation</h3><p>Это компьютер пользователя, подключённый через существующий Desktop Connector.</p>
+<p>Он предоставляет:</p>
+<ul>
+<li>файловую систему в разрешённых областях;</li>
+<li>терминал;</li>
+<li>запуск команд;</li>
+<li>доступ к установленным инструментам разработки;</li>
+<li>управление процессами;</li>
+<li>доступ к локальным сервисам;</li>
+<li>работу с локальными репозиториями;</li>
+<li>операции Git;</li>
+<li>возможность получать сведения о локальном окружении.</li>
+</ul>
+<p>Не создавать отдельный набор <code>local.*</code> инструментов.</p>
+<p>Использовать существующий унифицированный контракт Execution Target.</p>
+<h2 id="42-одновременная-доступность"><a class="anchor" href="#42-одновременная-доступность" aria-label="Section link">#</a>4.2. Одновременная доступность</h2><p>Обе Workstation существуют независимо.</p>
+<p>Наличие локальной Workstation не отключает серверную.</p>
+<p>Недоступность локальной Workstation не приводит к исчезновению серверной.</p>
+<p>Состояние каждой среды определяется отдельно.</p>
+<p>Пример:</p>
+<table>
+<thead>
+<tr>
+<th>Среда</th>
+<th>Состояние</th>
+<th>Возможности</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Server Workstation</td>
+<td>Online</td>
+<td>Доступны</td>
+</tr>
+<tr>
+<td>Local Workstation</td>
+<td>Online</td>
+<td>Доступны</td>
+</tr>
+</tbody></table>
+<p>После закрытия ноутбука:</p>
+<table>
+<thead>
+<tr>
+<th>Среда</th>
+<th>Состояние</th>
+<th>Возможности</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Server Workstation</td>
+<td>Online</td>
+<td>Доступны</td>
+</tr>
+<tr>
+<td>Local Workstation</td>
+<td>Offline</td>
+<td>Временно недоступны</td>
+</tr>
+</tbody></table>
+<p>Это нормальное состояние системы, а не ошибка всего Agent Run.</p>
+<h2 id="43-не-путать-место-исполнения-цикла-и-место-исполнения-инструментов"><a class="anchor" href="#43-не-путать-место-исполнения-цикла-и-место-исполнения-инструментов" aria-label="Section link">#</a>4.3. Не путать место исполнения цикла и место исполнения инструментов</h2><p>Сервер продолжает управлять жизненным циклом Agent Run.</p>
+<p>Локальные инструменты могут физически выполняться на компьютере пользователя.</p>
+<p>Не требуется переносить на Desktop:</p>
+<ul>
+<li>состояние диалога;</li>
+<li>историю сообщений;</li>
+<li>состояние цикла;</li>
+<li>трассу;</li>
+<li>механизм управления агентом;</li>
+<li>серверную оркестрацию.</li>
+</ul>
+<p>Desktop Connector выполняет локальные операции по существующему механизму запросов к Execution Target.</p>
+<hr>
+<h1 id="5-единый-интерфейс-инструментов-для-агента"><a class="anchor" href="#5-единый-интерфейс-инструментов-для-агента" aria-label="Section link">#</a>5. Единый интерфейс инструментов для агента</h1><h2 id="51-общий-принцип"><a class="anchor" href="#51-общий-принцип" aria-label="Section link">#</a>5.1. Общий принцип</h2><p>Агент должен работать с единым интерфейсом инструментов независимо от того, где физически выполняется операция.</p>
+<p>Не вводить отдельные группы:</p>
+<pre><code class="language-text">local.read_file
+local.run_command
+remote.read_file
+remote.run_command
+</code></pre>
+<p>Не заставлять модель изучать отдельный интерфейс для каждого адаптера.</p>
+<p>Использовать существующий контракт Execution Target и ExecutionCall.</p>
+<h2 id="52-определение-места-исполнения"><a class="anchor" href="#52-определение-места-исполнения" aria-label="Section link">#</a>5.2. Определение места исполнения</h2><p>Для каждого вызова должно быть однозначно понятно, в какой среде он выполняется.</p>
+<p>Использовать существующую маршрутизацию Execution Target.</p>
+<p>Если текущая реализация уже передаёт <code>target_id</code> или эквивалентный идентификатор, сохранить этот механизм.</p>
+<p>Не вводить параллельную систему выбора исполнителя.</p>
+<p>При необходимости расширить существующие параметры вызова.</p>
+<h2 id="53-информация-доступная-агенту"><a class="anchor" href="#53-информация-доступная-агенту" aria-label="Section link">#</a>5.3. Информация, доступная агенту</h2><p>Агент должен получать актуальное описание доступных сред:</p>
+<ul>
+<li>идентификатор;</li>
+<li>имя;</li>
+<li>тип;</li>
+<li>состояние доступности;</li>
+<li>поддерживаемые возможности;</li>
+<li>доступные рабочие области;</li>
+<li>фактические пути, если они необходимы;</li>
+<li>существенные ограничения.</li>
+</ul>
+<p>Использовать существующие механизмы представления Execution Target.</p>
+<p>Не передавать агенту:</p>
+<ul>
+<li>секреты подключения;</li>
+<li>пароли;</li>
+<li>SSH-ключи;</li>
+<li>внутренние токены Desktop Connector;</li>
+<li>технические детали реализации адаптера, не нужные для работы.</li>
+</ul>
+<h2 id="54-стабильность-инструментов"><a class="anchor" href="#54-стабильность-инструментов" aria-label="Section link">#</a>5.4. Стабильность инструментов</h2><p>Если локальная Workstation временно недоступна, её инструменты не должны незаметно исчезать из понимания агента.</p>
+<p>Модель должна различать:</p>
+<ol>
+<li>инструмент не поддерживается средой;</li>
+<li>инструмент поддерживается, но среда сейчас недоступна;</li>
+<li>инструмент доступен, но операция запрещена;</li>
+<li>произошла ошибка конкретной операции.</li>
+</ol>
+<p>Не менять состав доступных инструментов без необходимости.</p>
+<p>Не подменять недоступную локальную файловую систему серверной.</p>
+<hr>
+<h1 id="6-маршрутизация-операций"><a class="anchor" href="#6-маршрутизация-операций" aria-label="Section link">#</a>6. Маршрутизация операций</h1><h2 id="61-общее-правило"><a class="anchor" href="#61-общее-правило" aria-label="Section link">#</a>6.1. Общее правило</h2><p>Выбор Workstation должен быть определён до выполнения операции.</p>
+<p>Нельзя выбирать случайную среду только потому, что она сейчас доступна.</p>
+<p>Если операция относится к локальному репозиторию или локальному сервису, она должна выполняться на Local Workstation.</p>
+<p>Если операция не зависит от локального окружения, она может выполняться на Server Workstation.</p>
+<h2 id="62-примеры"><a class="anchor" href="#62-примеры" aria-label="Section link">#</a>6.2. Примеры</h2><table>
+<thead>
+<tr>
+<th>Операция</th>
+<th>Предпочтительная среда</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Изучить уже полученные данные</td>
+<td>Server</td>
+</tr>
+<tr>
+<td>Проанализировать текст или лог</td>
+<td>Server</td>
+</tr>
+<tr>
+<td>Подготовить план изменений</td>
+<td>Server</td>
+</tr>
+<tr>
+<td>Написать вспомогательный скрипт в scratch</td>
+<td>Server</td>
+</tr>
+<tr>
+<td>Прочитать локальный исходный код</td>
+<td>Local</td>
+</tr>
+<tr>
+<td>Изменить локальный файл</td>
+<td>Local</td>
+</tr>
+<tr>
+<td>Запустить тесты в локальном репозитории</td>
+<td>Local</td>
+</tr>
+<tr>
+<td>Проверить локальный сервис</td>
+<td>Local</td>
+</tr>
+<tr>
+<td>Открыть локальный браузерный профиль</td>
+<td>Local</td>
+</tr>
+<tr>
+<td>Выполнить операцию Git над локальной рабочей копией</td>
+<td>Local</td>
+</tr>
+</tbody></table>
+<p>Это примеры предпочтительного размещения, а не жёстко зашитая таблица маршрутизации.</p>
+<p>Фактическое решение должно учитывать контекст операции и существующие возможности Execution Target.</p>
+<h2 id="63-отсутствие-неоднозначности"><a class="anchor" href="#63-отсутствие-неоднозначности" aria-label="Section link">#</a>6.3. Отсутствие неоднозначности</h2><p>Агент не должен считать, что два одинаковых пути в разных Workstation обозначают один файл.</p>
+<p>Например:</p>
+<pre><code class="language-text">Server: /workspace/project
+Local:  ~/Projects/project
+</code></pre>
+<p>Это разные файловые системы.</p>
+<p>Необходимо обеспечить однозначность адресации ресурсов.</p>
+<p>Если модель обращается к конкретному файлу, система должна понимать, в какой Execution Workspace он находится.</p>
+<p>Не подменять путь из одной среды путём в другой.</p>
+<h2 id="64-нельзя-выполнять-скрытый-failover"><a class="anchor" href="#64-нельзя-выполнять-скрытый-failover" aria-label="Section link">#</a>6.4. Нельзя выполнять скрытый failover</h2><p>Если операция адресована Local Workstation, а она недоступна, нельзя автоматически выполнять ту же операцию на Server Workstation.</p>
+<p>Пример неправильного поведения:</p>
+<ol>
+<li>Агент запрашивает <code>git status</code> на локальном компьютере.</li>
+<li>Ноутбук отключён.</li>
+<li>Ядро запускает <code>git status</code> в серверной песочнице.</li>
+<li>Агент получает результат и ошибочно считает его состоянием локального репозитория.</li>
+</ol>
+<p>Такое поведение запрещено.</p>
+<p>Система может предложить агенту использовать другую среду для самостоятельной вспомогательной задачи, но не должна подменять результат исходной операции.</p>
+<hr>
+<h1 id="7-потеря-локальной-workstation"><a class="anchor" href="#7-потеря-локальной-workstation" aria-label="Section link">#</a>7. Потеря локальной Workstation</h1><h2 id="71-общий-принцип"><a class="anchor" href="#71-общий-принцип" aria-label="Section link">#</a>7.1. Общий принцип</h2><p>Отключение локальной машины — штатное событие.</p>
+<p>Оно не должно:</p>
+<ul>
+<li>завершать Agent Run;</li>
+<li>удалять его состояние;</li>
+<li>отменять диалог;</li>
+<li>терять историю;</li>
+<li>сбрасывать трассу;</li>
+<li>автоматически запускать новый цикл;</li>
+<li>переключать файловую систему на серверную.</li>
+</ul>
+<h2 id="72-обнаружение-недоступности"><a class="anchor" href="#72-обнаружение-недоступности" aria-label="Section link">#</a>7.2. Обнаружение недоступности</h2><p>Использовать существующий механизм состояния Desktop Node и Execution Target.</p>
+<p>Не создавать независимый heartbeat-протокол, если текущий механизм можно использовать или расширить.</p>
+<p>Необходимо различать:</p>
+<ul>
+<li>пользователь отключил Workstation;</li>
+<li>компьютер выключен или уснул;</li>
+<li>Desktop Connector потерял соединение;</li>
+<li>соединение деградировало;</li>
+<li>регистрация отозвана;</li>
+<li>Workstation снова подключилась.</li>
+</ul>
+<p>Если причина неизвестна, не придумывать её.</p>
+<h2 id="73-состояние-инструмента"><a class="anchor" href="#73-состояние-инструмента" aria-label="Section link">#</a>7.3. Состояние инструмента</h2><p>При вызове инструмента на недоступной Workstation возвращать структурированный результат.</p>
+<p>Концептуальный пример:</p>
+<pre><code class="language-json">{
+  &quot;status&quot;: &quot;error&quot;,
+  &quot;code&quot;: &quot;executor_unavailable&quot;,
+  &quot;executor_id&quot;: &quot;workstation-id&quot;,
+  &quot;retryable&quot;: true,
+  &quot;message&quot;: &quot;The workstation is currently unavailable.&quot;
+}
+</code></pre>
+<p>Это пример семантики, а не требование создать отдельный wire-протокол.</p>
+<p>Использовать существующий тип результата инструментов, добавив необходимые поля.</p>
+<p>Обязательные свойства:</p>
+<ul>
+<li>машинно-читаемый код ошибки;</li>
+<li>идентификатор недоступной среды;</li>
+<li>признак временности;</li>
+<li>понятное описание;</li>
+<li>отсутствие ложного результата выполнения.</li>
+</ul>
+<h2 id="74-информация-для-агента"><a class="anchor" href="#74-информация-для-агента" aria-label="Section link">#</a>7.4. Информация для агента</h2><p>Агент должен получить явную информацию:</p>
+<blockquote>
+<p>Локальная Workstation <code>developer-mac-01</code> стала недоступна. Инструменты этой рабочей станции временно не работают. Серверная Workstation остаётся доступной. История и состояние текущей задачи сохранены. Ты можешь продолжить работу с доступными инструментами или запросить восстановление подключения.</p>
+</blockquote>
+<p>Сообщение должно формироваться из фактического состояния.</p>
+<p>Не нужно каждый раз генерировать отдельный длинный системный промпт.</p>
+<p>Использовать существующий механизм передачи событий и результатов инструментов в агентский контекст.</p>
+<h2 id="75-поведение-агента"><a class="anchor" href="#75-поведение-агента" aria-label="Section link">#</a>7.5. Поведение агента</h2><p>После получения события агент самостоятельно решает, можно ли продолжить работу.</p>
+<p>Возможные действия:</p>
+<ol>
+<li>Продолжить анализировать уже полученные данные.</li>
+<li>Подготовить документацию, план или другие результаты, не требующие локальных файлов.</li>
+<li>Продолжить вспомогательные задачи на Server Workstation.</li>
+<li>Объяснить, что именно заблокировано.</li>
+<li>Отправить пользователю уведомление через доступный канал.</li>
+<li>Дождаться восстановления локальной среды.</li>
+</ol>
+<p>Не вводить обязательный отдельный автомат состояний агента для каждого сценария отключения.</p>
+<p>Это обычная ситуация изменения доступности инструментов.</p>
+<h2 id="76-повторные-попытки"><a class="anchor" href="#76-повторные-попытки" aria-label="Section link">#</a>7.6. Повторные попытки</h2><p>Не допускать бесконечного автоматического повторения команд на недоступной машине.</p>
+<p>Повтор операции возможен после восстановления соединения или по явному решению агента.</p>
+<p>Повторная операция не должна создавать дублирующий побочный эффект.</p>
+<p>Для потенциально изменяющих состояние операций необходимо сохранять существующую семантику идемпотентности и контроля исполнения.</p>
+<hr>
+<h1 id="8-восстановление-workstation"><a class="anchor" href="#8-восстановление-workstation" aria-label="Section link">#</a>8. Восстановление Workstation</h1><h2 id="81-возврат-подключения"><a class="anchor" href="#81-возврат-подключения" aria-label="Section link">#</a>8.1. Возврат подключения</h2><p>Когда Desktop Connector снова подключается:</p>
+<ul>
+<li>обновляется состояние Execution Target;</li>
+<li>восстанавливается доступность инструментов;</li>
+<li>актуализируется информация о возможностях среды;</li>
+<li>существующие мандаты проверяются по действующим правилам;</li>
+<li>агент получает событие о восстановлении доступности.</li>
+</ul>
+<p>Не создавать новый Agent Run.</p>
+<p>Не переносить состояние цикла.</p>
+<p>Не воспроизводить локальные процессы, которые могли завершиться вместе с компьютером.</p>
+<h2 id="82-продолжение-работы"><a class="anchor" href="#82-продолжение-работы" aria-label="Section link">#</a>8.2. Продолжение работы</h2><p>Агент может продолжить работу с того места, где остановился.</p>
+<p>При этом нельзя считать, что состояние локальной среды осталось неизменным.</p>
+<p>После восстановления при необходимости нужно повторно проверить:</p>
+<ul>
+<li>состояние файлов;</li>
+<li>текущую ветку Git;</li>
+<li>наличие изменений;</li>
+<li>состояние нужных процессов;</li>
+<li>доступность сервисов.</li>
+</ul>
+<p>Не использовать старые результаты как подтверждение текущего состояния.</p>
+<h2 id="83-потеря-процесса-на-локальной-машине"><a class="anchor" href="#83-потеря-процесса-на-локальной-машине" aria-label="Section link">#</a>8.3. Потеря процесса на локальной машине</h2><p>Если компьютер выключился, локальные процессы могут быть завершены.</p>
+<p>После подключения не нужно автоматически запускать их повторно.</p>
+<p>Агент должен явно проверить, требуется ли восстановить сервис или процесс.</p>
+<p>Пользователь должен иметь возможность увидеть, что локальная среда восстановлена, но отдельные процессы ещё не запущены.</p>
+<hr>
+<h1 id="9-уведомление-пользователя"><a class="anchor" href="#9-уведомление-пользователя" aria-label="Section link">#</a>9. Уведомление пользователя</h1><h2 id="91-использование-существующих-каналов"><a class="anchor" href="#91-использование-существующих-каналов" aria-label="Section link">#</a>9.1. Использование существующих каналов</h2><p>Использовать уже существующие интеграции Telegram и Matrix.</p>
+<p>Не создавать новый механизм уведомлений.</p>
+<p>Агент сам решает, когда уведомление действительно необходимо.</p>
+<p>Пример:</p>
+<blockquote>
+<p>Твой компьютер стал недоступен, поэтому я не могу продолжить работу с локальным репозиторием. Я сохранил контекст и продолжил независимый анализ. Разбуди компьютер и восстанови Temporality Desktop — я продолжу работу.</p>
+</blockquote>
+<p>Сообщение должно содержать:</p>
+<ul>
+<li>название задачи или понятный контекст;</li>
+<li>причину блокировки;</li>
+<li>что агент успел сделать;</li>
+<li>что нужно сделать пользователю;</li>
+<li>подтверждение, что цикл не потерян.</li>
+</ul>
+<h2 id="92-поведение-при-отсутствии-доступного-канала"><a class="anchor" href="#92-поведение-при-отсутствии-доступного-канала" aria-label="Section link">#</a>9.2. Поведение при отсутствии доступного канала</h2><p>Если Telegram или Matrix недоступны, агент не должен бесконечно пытаться отправить сообщение.</p>
+<p>Событие должно остаться в существующей системе активности и быть доступно при следующем открытии Desktop.</p>
+<p>Не создавать новый независимый канал доставки уведомлений.</p>
+<h2 id="93-не-превращать-уведомления-в-поток-событий"><a class="anchor" href="#93-не-превращать-уведомления-в-поток-событий" aria-label="Section link">#</a>9.3. Не превращать уведомления в поток событий</h2><p>Не отправлять пользователю уведомление при каждом heartbeat timeout.</p>
+<p>Уведомлять только тогда, когда недоступность действительно препятствует дальнейшей работе или требует участия пользователя.</p>
+<hr>
+<h1 id="10-серверная-workstation-и-файловая-система"><a class="anchor" href="#10-серверная-workstation-и-файловая-система" aria-label="Section link">#</a>10. Серверная Workstation и файловая система</h1><h2 id="101-не-создавать-копию-локального-репозитория-автоматически"><a class="anchor" href="#101-не-создавать-копию-локального-репозитория-автоматически" aria-label="Section link">#</a>10.1. Не создавать копию локального репозитория автоматически</h2><p>Серверная песочница не должна автоматически клонировать или синхронизировать локальный репозиторий пользователя.</p>
+<p>Причины:</p>
+<ul>
+<li>это создаёт дополнительную нагрузку на сервер;</li>
+<li>копия может быстро устареть;</li>
+<li>появляется неоднозначность между двумя рабочими деревьями;</li>
+<li>агент может принять серверные файлы за локальные;</li>
+<li>потребуется решать конфликты синхронизации.</li>
+</ul>
+<p>Серверная Workstation остаётся самостоятельной средой.</p>
+<h2 id="102-использовать-существующую-файловую-систему"><a class="anchor" href="#102-использовать-существующую-файловую-систему" aria-label="Section link">#</a>10.2. Использовать существующую файловую систему</h2><p>Сохранить существующую структуру серверной песочницы:</p>
+<ul>
+<li>проектное пространство;</li>
+<li><code>/workspace</code>;</li>
+<li><code>/scratch</code>;</li>
+<li>существующие кэши;</li>
+<li>действующие механизмы хранения и очистки.</li>
+</ul>
+<p>Не создавать отдельные файловые хранилища для нового механизма исполнения.</p>
+<h2 id="103-локальные-файлы"><a class="anchor" href="#103-локальные-файлы" aria-label="Section link">#</a>10.3. Локальные файлы</h2><p>Локальные файлы должны оставаться на компьютере пользователя.</p>
+<p>Доступ осуществляется через Desktop Connector и существующие механизмы Execution Workspace и Mandate.</p>
+<p>Не передавать всю локальную файловую систему на сервер.</p>
+<h2 id="104-ограничения-доступа"><a class="anchor" href="#104-ограничения-доступа" aria-label="Section link">#</a>10.4. Ограничения доступа</h2><p>Сохранить существующие механизмы контроля:</p>
+<ul>
+<li>Mandate;</li>
+<li>allowed_paths;</li>
+<li>denied_paths;</li>
+<li>проверку полномочий до выполнения операции;</li>
+<li>ограничения Execution Target;</li>
+<li>существующие политики файлового доступа.</li>
+</ul>
+<p>Не считать, что ответственность пользователя за запущенную задачу отменяет техническую необходимость проверки очевидно опасных операций.</p>
+<hr>
+<h1 id="11-контроль-входов-и-выходов-модели"><a class="anchor" href="#11-контроль-входов-и-выходов-модели" aria-label="Section link">#</a>11. Контроль входов и выходов модели</h1><h2 id="111-прагматичная-модель-безопасности"><a class="anchor" href="#111-прагматичная-модель-безопасности" aria-label="Section link">#</a>11.1. Прагматичная модель безопасности</h2><p>Не пытаться строить полноценную универсальную локальную песочницу в рамках этой задачи.</p>
+<p>Локальное исполнение на компьютере пользователя принципиально отличается от серверной изолированной среды.</p>
+<p>Пользователь сам предоставляет свою рабочую станцию и несёт ответственность за её состояние и последствия запуска задачи.</p>
+<p>Основной дополнительный контроль со стороны Temporality:</p>
+<ul>
+<li>контролировать входящие инструкции модели;</li>
+<li>контролировать потенциально опасные действия;</li>
+<li>проверять результаты выполнения;</li>
+<li>вести аудит операций;</li>
+<li>предоставлять пользователю возможность остановить исполнение.</li>
+</ul>
+<h2 id="112-не-создавать-новый-security-framework"><a class="anchor" href="#112-не-создавать-новый-security-framework" aria-label="Section link">#</a>11.2. Не создавать новый security framework</h2><p>Использовать существующие механизмы:</p>
+<ul>
+<li>Mandate;</li>
+<li>Interventions;</li>
+<li>Execution Control Plane;</li>
+<li>аудит;</li>
+<li>контроль операций;</li>
+<li>текущие правила безопасности.</li>
+</ul>
+<p>Не создавать параллельную систему доверия, политик и разрешений специально для локальной Workstation.</p>
+<p>Не вводить дополнительные уровни согласования без конкретной угрозы и подтверждённой необходимости.</p>
+<h2 id="113-очевидные-предохранители"><a class="anchor" href="#113-очевидные-предохранители" aria-label="Section link">#</a>11.3. Очевидные предохранители</h2><p>Сохранить разумные технические ограничения:</p>
+<ul>
+<li>защита секретов и токенов;</li>
+<li>проверка полномочий на файловые операции;</li>
+<li>возможность остановить процесс;</li>
+<li>возможность отозвать Mandate;</li>
+<li>аудит действий;</li>
+<li>контроль операций, которые могут затронуть данные за пределами разрешённой рабочей области.</li>
+</ul>
+<p>Не пытаться гарантировать полную изоляцию локального исполнения, если фактически она не обеспечивается.</p>
+<p>Не вводить ложное представление о безопасности.</p>
+<hr>
+<h1 id="12-параллельная-работа-нескольких-агентов"><a class="anchor" href="#12-параллельная-работа-нескольких-агентов" aria-label="Section link">#</a>12. Параллельная работа нескольких агентов</h1><h2 id="121-общая-рабочая-копия"><a class="anchor" href="#121-общая-рабочая-копия" aria-label="Section link">#</a>12.1. Общая рабочая копия</h2><p>Для одного тикета несколько агентов должны иметь возможность параллельно работать с общим рабочим контекстом.</p>
+<p>Типичный сценарий:</p>
+<ul>
+<li>один агент исследует архитектуру;</li>
+<li>второй реализует серверную часть;</li>
+<li>третий готовит тесты или интерфейс.</li>
+</ul>
+<p>Пользователь должен видеть общую картину изменений.</p>
+<p>Не создавать отдельную независимую файловую копию на каждого агента по умолчанию.</p>
+<h2 id="122-gitbutler-как-ориентир"><a class="anchor" href="#122-gitbutler-как-ориентир" aria-label="Section link">#</a>12.2. GitButler как ориентир</h2><p>Использовать концепцию GitButler:</p>
+<ul>
+<li>одна общая рабочая копия;</li>
+<li>несколько логических потоков изменений;</li>
+<li>возможность видеть изменения разных агентов;</li>
+<li>разделение изменений по смысловым веткам;</li>
+<li>выявление пересечений;</li>
+<li>возможность объединения результатов.</li>
+</ul>
+<p>Не обязательно копировать реализацию GitButler буквально.</p>
+<p>Нужно использовать существующие Git-механизмы и текущие структуры проекта.</p>
+<h2 id="123-изоляция-между-разными-тикетами"><a class="anchor" href="#123-изоляция-между-разными-тикетами" aria-label="Section link">#</a>12.3. Изоляция между разными тикетами</h2><p>Разные независимые тикеты должны иметь независимые рабочие контексты.</p>
+<p>Не смешивать изменения разных задач в одной общей рабочей копии.</p>
+<p>Если для разных задач требуется физическая изоляция, использовать существующие Git worktree.</p>
+<h2 id="124-когда-нужен-отдельный-worktree"><a class="anchor" href="#124-когда-нужен-отдельный-worktree" aria-label="Section link">#</a>12.4. Когда нужен отдельный worktree</h2><p>Отдельный worktree оправдан, когда:</p>
+<ul>
+<li>две реализации конкурируют друг с другом;</li>
+<li>агенты должны работать с несовместимыми версиями зависимостей;</li>
+<li>необходима реальная изоляция файловых изменений;</li>
+<li>задачи нельзя безопасно вести в одной рабочей копии.</li>
+</ul>
+<p>Не создавать worktree на каждый Agent Run автоматически.</p>
+<h2 id="125-ограничения-совместного-редактирования"><a class="anchor" href="#125-ограничения-совместного-редактирования" aria-label="Section link">#</a>12.5. Ограничения совместного редактирования</h2><p>GitButler-подобная модель не устраняет гонки записи в один файл.</p>
+<p>Необходимо учитывать:</p>
+<ul>
+<li>одновременное редактирование одного файла;</li>
+<li>перезапись изменений другим агентом;</li>
+<li>конфликтующие операции Git;</li>
+<li>изменение общего рабочего дерева;</li>
+<li>незакоммиченные изменения пользователя.</li>
+</ul>
+<p>Не обещать автоматическое разрешение всех конфликтов.</p>
+<p>При опасной конкуренции использовать существующие claims, координацию задач и при необходимости worktree.</p>
+<hr>
+<h1 id="13-worksession-и-привязка-workstation"><a class="anchor" href="#13-worksession-и-привязка-workstation" aria-label="Section link">#</a>13. WorkSession и привязка Workstation</h1><h2 id="131-пользовательский-уровень"><a class="anchor" href="#131-пользовательский-уровень" aria-label="Section link">#</a>13.1. Пользовательский уровень</h2><p>WorkSession остаётся основной пользовательской сущностью.</p>
+<p>Пользователь должен иметь возможность видеть, какие среды используются в его рабочем контексте.</p>
+<p>Это не означает, что Workstation принадлежит исключительно одной WorkSession.</p>
+<p>Одна Workstation может обслуживать несколько WorkSession.</p>
+<h2 id="132-две-базовые-среды"><a class="anchor" href="#132-две-базовые-среды" aria-label="Section link">#</a>13.2. Две базовые среды</h2><p>В интерфейсе работы с агентом должны быть доступны:</p>
+<ul>
+<li>серверная песочница;</li>
+<li>локальная машина пользователя.</li>
+</ul>
+<p>Это соответствует уже существующей логике <code>baseSurfaces()</code> в <code>desktop/ui/src/features/workspace/surfaces.ts</code>.</p>
+<p>Не создавать новый список сред исполнения рядом с существующим.</p>
+<p>Расширить существующую реализацию, если для этого требуется дополнительная информация.</p>
+<h2 id="133-отображение-состояния"><a class="anchor" href="#133-отображение-состояния" aria-label="Section link">#</a>13.3. Отображение состояния</h2><p>Пользователь должен понимать:</p>
+<ul>
+<li>какие среды доступны;</li>
+<li>какие среды сейчас используются;</li>
+<li>какая среда временно недоступна;</li>
+<li>какие задачи заблокированы из-за недоступности локальной машины.</li>
+</ul>
+<p>Не превращать экран WorkSession в панель мониторинга инфраструктуры.</p>
+<p>Показывать технические подробности только по запросу.</p>
+<h2 id="134-переключение-worksession"><a class="anchor" href="#134-переключение-worksession" aria-label="Section link">#</a>13.4. Переключение WorkSession</h2><p>Переключение WorkSession:</p>
+<ul>
+<li>не останавливает агентские циклы;</li>
+<li>не закрывает локальные процессы;</li>
+<li>не меняет автоматически Execution Target;</li>
+<li>не должно создавать новые подключения без необходимости;</li>
+<li>не должно менять рабочую директорию агента.</li>
+</ul>
+<p>Агентский цикл продолжает использовать доступные ему среды независимо от того, какую WorkSession сейчас просматривает пользователь.</p>
+<hr>
+<h1 id="14-ux-desktop"><a class="anchor" href="#14-ux-desktop" aria-label="Section link">#</a>14. UX Desktop</h1><h2 id="141-общий-принцип"><a class="anchor" href="#141-общий-принцип" aria-label="Section link">#</a>14.1. Общий принцип</h2><p>Desktop должен оставаться рабочим инструментом разработчика, а не панелью управления инфраструктурой.</p>
+<p>Не добавлять отдельные большие разделы только для отображения состояния Workstation.</p>
+<p>Существующие экраны и компоненты нужно расширить точечно.</p>
+<h2 id="142-рабочая-область"><a class="anchor" href="#142-рабочая-область" aria-label="Section link">#</a>14.2. Рабочая область</h2><p>В контексте конкретного Agent Run пользователь должен видеть:</p>
+<ul>
+<li>результат работы;</li>
+<li>изменения кода;</li>
+<li>диалог;</li>
+<li>трассу;</li>
+<li>состояние выполнения;</li>
+<li>важные ограничения.</li>
+</ul>
+<p>Состояние Workstation показывать только тогда, когда оно влияет на работу.</p>
+<h2 id="143-недоступная-локальная-машина"><a class="anchor" href="#143-недоступная-локальная-машина" aria-label="Section link">#</a>14.3. Недоступная локальная машина</h2><p>Если локальная Workstation отключилась, показать компактное сообщение:</p>
+<p><strong>Локальная рабочая станция недоступна</strong></p>
+<p>Агент может продолжать работу в серверной среде. Для работы с локальными файлами необходимо восстановить подключение.</p>
+<p>Не выводить постоянно красные предупреждения во всех окнах.</p>
+<h2 id="144-восстановление"><a class="anchor" href="#144-восстановление" aria-label="Section link">#</a>14.4. Восстановление</h2><p>После восстановления соединения:</p>
+<ul>
+<li>показать, что локальная среда снова доступна;</li>
+<li>не заставлять пользователя вручную перезапускать Agent Run;</li>
+<li>показать ожидающие задачи, если агент не смог продолжить;</li>
+<li>дать возможность вернуться непосредственно к нужному контексту.</li>
+</ul>
+<h2 id="145-центр-активности"><a class="anchor" href="#145-центр-активности" aria-label="Section link">#</a>14.5. Центр активности</h2><p>Использовать существующий Центр активности.</p>
+<p>Если агент сообщил, что ему требуется восстановление компьютера, это должно быть доступно пользователю как значимое событие.</p>
+<p>Не создавать второй список ожиданий или отдельную очередь уведомлений.</p>
+<hr>
+<h1 id="15-архитектурные-требования-к-реализации"><a class="anchor" href="#15-архитектурные-требования-к-реализации" aria-label="Section link">#</a>15. Архитектурные требования к реализации</h1><h2 id="151-переиспользование-текущих-сущностей"><a class="anchor" href="#151-переиспользование-текущих-сущностей" aria-label="Section link">#</a>15.1. Переиспользование текущих сущностей</h2><table>
+<thead>
+<tr>
+<th>Задача</th>
+<th>Существующая сущность / механизм</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Среда исполнения</td>
+<td><code>workspace.ExecutionTarget</code></td>
+</tr>
+<tr>
+<td>Рабочая область среды</td>
+<td><code>workspace.ExecutionWorkspace</code></td>
+</tr>
+<tr>
+<td>Полномочия</td>
+<td><code>workspace.Mandate</code></td>
+</tr>
+<tr>
+<td>Пользовательский контекст</td>
+<td><code>workspace.WorkSession</code></td>
+</tr>
+<tr>
+<td>Связи сессии</td>
+<td><code>workspace.SessionLink</code></td>
+</tr>
+<tr>
+<td>Подключение Desktop</td>
+<td>Desktop Connector</td>
+</tr>
+<tr>
+<td>Управление локальной машиной</td>
+<td>Desktop Node</td>
+</tr>
+<tr>
+<td>Встроенная серверная среда</td>
+<td>Native Execution Target</td>
+</tr>
+<tr>
+<td>Вызов инструмента</td>
+<td>Existing ExecutionCall</td>
+</tr>
+<tr>
+<td>Жизненный цикл</td>
+<td>Existing Agent Run</td>
+</tr>
+<tr>
+<td>Git-изоляция</td>
+<td>Existing checkout/worktree mechanisms</td>
+</tr>
+</tbody></table>
+<h2 id="152-запрещённые-параллельные-реализации"><a class="anchor" href="#152-запрещённые-параллельные-реализации" aria-label="Section link">#</a>15.2. Запрещённые параллельные реализации</h2><p>Не создавать:</p>
+<ul>
+<li>LocalExecutor как отдельную от Execution Target сущность;</li>
+<li>RemoteExecutor как отдельную от Execution Target сущность;</li>
+<li>новый Workstation Registry;</li>
+<li>новый механизм регистрации локальной машины;</li>
+<li>отдельный протокол локальных инструментов;</li>
+<li>отдельный планировщик размещения Agent Run;</li>
+<li>отдельную систему жизненного цикла Agent Run;</li>
+<li>новую сущность WorkSession или Workspace;</li>
+<li>отдельный механизм синхронизации локальной и серверной файловых систем;</li>
+<li>вторую систему Mandate;</li>
+<li>вторую систему уведомлений;</li>
+<li>второй механизм трассировки.</li>
+</ul>
+<p>Если существующий компонент технически не позволяет реализовать требуемое поведение, сначала документально обосновать ограничение и предложить минимальное расширение.</p>
+<h2 id="153-необходимые-изменения-модели"><a class="anchor" href="#153-необходимые-изменения-модели" aria-label="Section link">#</a>15.3. Необходимые изменения модели</h2><p>Сначала определить, хватает ли текущих полей Execution Target и состояния Desktop Node.</p>
+<p>Добавлять новые поля только при наличии конкретной необходимости.</p>
+<p>Вероятные направления расширения:</p>
+<ul>
+<li>явное состояние доступности среды;</li>
+<li>время последнего успешного соединения;</li>
+<li>причина недоступности, если известна;</li>
+<li>актуальность списка возможностей;</li>
+<li>связь результата операции с конкретным Execution Target.</li>
+</ul>
+<p>Не дублировать данные, которые уже существуют в других таблицах или журналах.</p>
+<h2 id="154-состояния-доступности"><a class="anchor" href="#154-состояния-доступности" aria-label="Section link">#</a>15.4. Состояния доступности</h2><p>Нужно обеспечить однозначную семантику:</p>
+<table>
+<thead>
+<tr>
+<th>Состояние</th>
+<th>Значение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Online</td>
+<td>Среда доступна</td>
+</tr>
+<tr>
+<td>Connecting</td>
+<td>Соединение устанавливается</td>
+</tr>
+<tr>
+<td>Offline</td>
+<td>Среда временно недоступна</td>
+</tr>
+<tr>
+<td>Degraded</td>
+<td>Соединение есть, но часть операций недоступна</td>
+</tr>
+<tr>
+<td>Disabled</td>
+<td>Среда отключена</td>
+</tr>
+<tr>
+<td>Revoked</td>
+<td>Регистрация отозвана</td>
+</tr>
+</tbody></table>
+<p>Если в текущем коде используются другие имена состояний, сохранить существующий wire contract или обеспечить совместимость.</p>
+<p>Не вводить два конкурирующих набора состояний.</p>
+<hr>
+<h1 id="16-надёжность-и-жизненный-цикл"><a class="anchor" href="#16-надёжность-и-жизненный-цикл" aria-label="Section link">#</a>16. Надёжность и жизненный цикл</h1><h2 id="161-сохранение-цикла"><a class="anchor" href="#161-сохранение-цикла" aria-label="Section link">#</a>16.1. Сохранение цикла</h2><p>При отключении Local Workstation:</p>
+<ul>
+<li>серверный процесс Agent Run продолжает существовать;</li>
+<li>история сохраняется;</li>
+<li>трасса сохраняется;</li>
+<li>результаты предыдущих операций сохраняются;</li>
+<li>запросы к пользователю сохраняются;</li>
+<li>доступные серверные инструменты остаются доступны.</li>
+</ul>
+<h2 id="162-отмена-и-остановка"><a class="anchor" href="#162-отмена-и-остановка" aria-label="Section link">#</a>16.2. Отмена и остановка</h2><p>Остановка Agent Run должна оставаться независимой от состояния Workstation.</p>
+<p>Если пользователь останавливает цикл, необходимо использовать существующий механизм остановки.</p>
+<p>Не создавать отдельную кнопку или API только для локального исполнения.</p>
+<h2 id="163-операции-в-момент-потери-соединения"><a class="anchor" href="#163-операции-в-момент-потери-соединения" aria-label="Section link">#</a>16.3. Операции в момент потери соединения</h2><p>Необходимо обработать гонку:</p>
+<ol>
+<li>Сервер отправил запрос на локальную Workstation.</li>
+<li>Соединение оборвалось.</li>
+<li>Неизвестно, успела ли операция выполниться.</li>
+</ol>
+<p>Система не должна считать такую операцию гарантированно невыполненной.</p>
+<p>Для потенциально изменяющих состояние операций нужно использовать существующие идентификаторы запросов и механизмы защиты от повторного выполнения.</p>
+<p>Если результат неизвестен, сообщать агенту именно об этом.</p>
+<p>Не выполнять автоматически повторную команду, способную повторить побочный эффект.</p>
+<h2 id="164-повторное-подключение"><a class="anchor" href="#164-повторное-подключение" aria-label="Section link">#</a>16.4. Повторное подключение</h2><p>Восстановление Desktop Connector должно быть идемпотентным.</p>
+<p>Повторная регистрация не должна:</p>
+<ul>
+<li>создавать дублирующие Execution Target;</li>
+<li>создавать новый Agent Run;</li>
+<li>сбрасывать историю;</li>
+<li>выдавать дополнительные полномочия;</li>
+<li>менять принадлежность ресурсов.</li>
+</ul>
+<p>Использовать существующий механизм Upsert / Reinstate, если он подходит.</p>
+<hr>
+<h1 id="17-производительность-и-стоимость"><a class="anchor" href="#17-производительность-и-стоимость" aria-label="Section link">#</a>17. Производительность и стоимость</h1><h2 id="171-цель"><a class="anchor" href="#171-цель" aria-label="Section link">#</a>17.1. Цель</h2><p>Снизить потребление серверных CPU и RAM за счёт переноса части инструментальных операций на пользовательские компьютеры.</p>
+<p>Не требуется переносить на Desktop серверную оркестрацию или работу LLM.</p>
+<h2 id="172-что-должно-переехать-на-локальную-машину"><a class="anchor" href="#172-что-должно-переехать-на-локальную-машину" aria-label="Section link">#</a>17.2. Что должно переехать на локальную машину</h2><p>В первую очередь:</p>
+<ul>
+<li>сборка проектов;</li>
+<li>тестирование;</li>
+<li>статический анализ;</li>
+<li>работа с большими репозиториями;</li>
+<li>локальные инструменты разработки;</li>
+<li>запуск и обслуживание локальных сервисов;</li>
+<li>операции, требующие доступа к локальному окружению.</li>
+</ul>
+<h2 id="173-что-остаётся-на-сервере"><a class="anchor" href="#173-что-остаётся-на-сервере" aria-label="Section link">#</a>17.3. Что остаётся на сервере</h2><ul>
+<li>Agent Run и его состояние;</li>
+<li>диалоги и история;</li>
+<li>управление циклом;</li>
+<li>трассы;</li>
+<li>обработка запросов к пользователю;</li>
+<li>серверная песочница;</li>
+<li>операции, не требующие локальных ресурсов;</li>
+<li>координация агентской работы.</li>
+</ul>
+<h2 id="174-измерения"><a class="anchor" href="#174-измерения" aria-label="Section link">#</a>17.4. Измерения</h2><p>Добавить или переиспользовать метрики, позволяющие оценить эффект:</p>
+<ul>
+<li>число операций, выполненных на сервере;</li>
+<li>число операций, выполненных локально;</li>
+<li>CPU и RAM серверной песочницы;</li>
+<li>продолжительность локальных и серверных операций;</li>
+<li>количество ошибок подключения;</li>
+<li>время недоступности локальной Workstation;</li>
+<li>количество циклов, продолживших работу после отключения локальной среды.</li>
+</ul>
+<p>Не строить отдельный аналитический сервис.</p>
+<p>Использовать существующие метрики и систему наблюдения.</p>
+<hr>
+<h1 id="18-этапы-реализации"><a class="anchor" href="#18-этапы-реализации" aria-label="Section link">#</a>18. Этапы реализации</h1><p>Реализация должна идти последовательно, без попытки одновременно переписать всё исполнение.</p>
+<h2 id="этап-0-инвентаризация"><a class="anchor" href="#этап-0-инвентаризация" aria-label="Section link">#</a>Этап 0. Инвентаризация</h2><p>Результат:</p>
+<ul>
+<li>карта текущего исполнения;</li>
+<li>список существующих механизмов;</li>
+<li>схема вызова инструментов;</li>
+<li>схема потери и восстановления Desktop Connector;</li>
+<li>перечень необходимых изменений;</li>
+<li>список компонентов, которые переиспользуются без изменений.</li>
+</ul>
+<p>На этом этапе код не переписывать.</p>
+<h2 id="этап-1-стабильная-работа-двух-workstation"><a class="anchor" href="#этап-1-стабильная-работа-двух-workstation" aria-label="Section link">#</a>Этап 1. Стабильная работа двух Workstation</h2><p>Цель — обеспечить одновременное существование серверной и локальной среды.</p>
+<p>Проверить:</p>
+<ul>
+<li>серверная песочница всегда доступна;</li>
+<li>локальная Workstation подключается независимо;</li>
+<li>обе среды доступны одному Agent Run;</li>
+<li>инструменты адресуются конкретной среде;</li>
+<li>локальные и серверные файловые пути не смешиваются;</li>
+<li>существующие Mandate соблюдаются.</li>
+</ul>
+<p>Не добавлять новый планировщик.</p>
+<h2 id="этап-2-корректная-потеря-локального-исполнителя"><a class="anchor" href="#этап-2-корректная-потеря-локального-исполнителя" aria-label="Section link">#</a>Этап 2. Корректная потеря локального исполнителя</h2><p>Цель — сделать отключение компьютера штатным событием.</p>
+<p>Реализовать:</p>
+<ul>
+<li>обнаружение потери связи;</li>
+<li>явный <code>executor_unavailable</code>;</li>
+<li>сохранение Agent Run;</li>
+<li>продолжение работы с серверными инструментами;</li>
+<li>отсутствие скрытого failover;</li>
+<li>корректную обработку неопределённого результата операции.</li>
+</ul>
+<h2 id="этап-3-восстановление"><a class="anchor" href="#этап-3-восстановление" aria-label="Section link">#</a>Этап 3. Восстановление</h2><p>Цель — обеспечить продолжение работы после повторного подключения.</p>
+<p>Реализовать:</p>
+<ul>
+<li>восстановление доступности;</li>
+<li>уведомление Agent Run;</li>
+<li>повторную проверку состояния локальных ресурсов;</li>
+<li>безопасное продолжение работы;</li>
+<li>отсутствие дублирующих запусков.</li>
+</ul>
+<h2 id="этап-4-уведомления-пользователя"><a class="anchor" href="#этап-4-уведомления-пользователя" aria-label="Section link">#</a>Этап 4. Уведомления пользователя</h2><p>Переиспользовать существующие Telegram и Matrix.</p>
+<p>Обеспечить уведомления, когда локальная Workstation действительно блокирует работу.</p>
+<p>Не создавать отдельную инфраструктуру уведомлений.</p>
+<h2 id="этап-5-desktop-ux"><a class="anchor" href="#этап-5-desktop-ux" aria-label="Section link">#</a>Этап 5. Desktop UX</h2><p>Точечно обновить:</p>
+<ul>
+<li>отображение доступных Workstation;</li>
+<li>состояние локальной машины;</li>
+<li>сообщение о блокировке;</li>
+<li>восстановление подключения;</li>
+<li>Центр активности.</li>
+</ul>
+<p>Не менять существующую информационную архитектуру Desktop без необходимости.</p>
+<h2 id="этап-6-оптимизация-нагрузки"><a class="anchor" href="#этап-6-оптимизация-нагрузки" aria-label="Section link">#</a>Этап 6. Оптимизация нагрузки</h2><p>Проверить, какие ресурсоёмкие операции можно безопасно выполнять локально.</p>
+<p>Измерить экономию серверных ресурсов на реальных сценариях.</p>
+<p>Не переносить операции только ради формального увеличения доли локального исполнения.</p>
+<hr>
+<h1 id="19-тестирование"><a class="anchor" href="#19-тестирование" aria-label="Section link">#</a>19. Тестирование</h1><h2 id="191-функциональные-сценарии"><a class="anchor" href="#191-функциональные-сценарии" aria-label="Section link">#</a>19.1. Функциональные сценарии</h2><p>Обязательно проверить:</p>
+<ol>
+<li>Запуск Agent Run с доступными Server и Local Workstation.</li>
+<li>Выполнение команды на сервере.</li>
+<li>Выполнение команды локально.</li>
+<li>Чтение локального файла.</li>
+<li>Изменение локального файла.</li>
+<li>Выполнение локального теста.</li>
+<li>Выполнение независимого анализа на сервере.</li>
+<li>Одновременную работу с двумя средами.</li>
+<li>Отключение компьютера во время выполнения.</li>
+<li>Продолжение работы агента с серверными инструментами.</li>
+<li>Получение агентом явного события недоступности.</li>
+<li>Отправку уведомления пользователю.</li>
+<li>Повторное подключение компьютера.</li>
+<li>Продолжение исходного Agent Run.</li>
+<li>Повторную проверку локальных файлов после подключения.</li>
+<li>Отзыв Mandate во время выполнения.</li>
+<li>Остановку Agent Run при недоступной Workstation.</li>
+<li>Перезапуск Desktop.</li>
+<li>Перезапуск Desktop Connector.</li>
+<li>Потерю соединения в момент выполнения изменяющей операции.</li>
+</ol>
+<h2 id="192-негативные-сценарии"><a class="anchor" href="#192-негативные-сценарии" aria-label="Section link">#</a>19.2. Негативные сценарии</h2><p>Обязательно проверить:</p>
+<ul>
+<li>локальная машина недоступна, сервер доступен;</li>
+<li>сервер недоступен, локальная машина доступна;</li>
+<li>обе среды недоступны;</li>
+<li>локальная машина зарегистрирована, но отключена пользователем;</li>
+<li>регистрация отозвана;</li>
+<li>мандат истёк;</li>
+<li>мандат отозван;</li>
+<li>путь выходит за пределы разрешённой области;</li>
+<li>инструмент отсутствует в возможностях среды;</li>
+<li>операция завершилась, но подтверждение не дошло;</li>
+<li>повторное подключение произошло несколько раз;</li>
+<li>несколько Agent Run одновременно используют одну Workstation.</li>
+</ul>
+<h2 id="193-проверки-непрерывности"><a class="anchor" href="#193-проверки-непрерывности" aria-label="Section link">#</a>19.3. Проверки непрерывности</h2><p>Критически важно:</p>
+<ul>
+<li>закрытие Desktop не останавливает серверный Agent Run;</li>
+<li>отключение локальной машины не уничтожает цикл;</li>
+<li>переключение WorkSession не меняет среду исполнения;</li>
+<li>восстановление связи не создаёт дубликат цикла;</li>
+<li>результаты предыдущих операций не теряются.</li>
+</ul>
+<hr>
+<h1 id="20-критерии-приёмки"><a class="anchor" href="#20-критерии-приёмки" aria-label="Section link">#</a>20. Критерии приёмки</h1><p>Работа считается выполненной, если одновременно соблюдены следующие условия.</p>
+<h3 id="исполнение"><a class="anchor" href="#исполнение" aria-label="Section link">#</a>Исполнение</h3><ul>
+<li>Один Agent Run может использовать Server и Local Workstation одновременно.</li>
+<li>Обе среды работают через существующую модель Execution Target.</li>
+<li>Агент использует единый интерфейс инструментов.</li>
+<li>Серверная песочница остаётся доступной при отключении локальной машины.</li>
+<li>Локальные операции не подменяются серверными.</li>
+</ul>
+<h3 id="непрерывность"><a class="anchor" href="#непрерывность" aria-label="Section link">#</a>Непрерывность</h3><ul>
+<li>Отключение ноутбука не завершает Agent Run.</li>
+<li>Агент получает понятную информацию о недоступности локальных инструментов.</li>
+<li>Агент может продолжать работу с серверными инструментами.</li>
+<li>Агент может уведомить пользователя через существующие каналы.</li>
+<li>После восстановления подключения агент продолжает работу без нового запуска.</li>
+</ul>
+<h3 id="безопасность"><a class="anchor" href="#безопасность" aria-label="Section link">#</a>Безопасность</h3><ul>
+<li>Существующие Mandate соблюдаются.</li>
+<li>Полномочия не расширяются при восстановлении подключения.</li>
+<li>Запрещённые операции остаются запрещёнными.</li>
+<li>Неопределённый результат изменяющей операции не приводит к безусловному повтору.</li>
+<li>Действия фиксируются существующим механизмом аудита.</li>
+</ul>
+<h3 id="пользовательская-работа"><a class="anchor" href="#пользовательская-работа" aria-label="Section link">#</a>Пользовательская работа</h3><ul>
+<li>WorkSession остаётся пользовательской сущностью.</li>
+<li>Агент не зависит от WorkSession.</li>
+<li>Переключение WorkSession не влияет на Agent Run.</li>
+<li>Пользователь видит состояние локальной среды только там, где это важно.</li>
+<li>Не появляется второй Центр активности или отдельная панель управления исполнителями.</li>
+</ul>
+<h3 id="архитектура"><a class="anchor" href="#архитектура" aria-label="Section link">#</a>Архитектура</h3><ul>
+<li>Не создан второй Workstation Registry.</li>
+<li>Не создан второй Execution Target.</li>
+<li>Не создан второй механизм Agent Run.</li>
+<li>Не создана параллельная система инструментов.</li>
+<li>Не создана отдельная система уведомлений.</li>
+<li>Не создана автоматическая синхронизация локальной и серверной файловых систем.</li>
+<li>Не создана новая универсальная песочница.</li>
+<li>Использованы существующие модели и API с минимально необходимыми расширениями.</li>
+</ul>
+<hr>
+<h1 id="21-требования-к-автономной-работе-разработчика"><a class="anchor" href="#21-требования-к-автономной-работе-разработчика" aria-label="Section link">#</a>21. Требования к автономной работе разработчика</h1><p>Работа должна быть выполнена самостоятельно, без необходимости постоянного участия постановщика.</p>
+<p>Исполнитель обязан:</p>
+<ol>
+<li>Самостоятельно изучить текущую реализацию.</li>
+<li>Составить карту существующих компонентов.</li>
+<li>Найти и переиспользовать подходящие механизмы.</li>
+<li>Составить план изменений.</li>
+<li>Реализовать изменения последовательно.</li>
+<li>Написать необходимые тесты.</li>
+<li>Запустить существующие проверки и сборки.</li>
+<li>Проверить негативные сценарии.</li>
+<li>Устранить обнаруженные регрессии.</li>
+<li>Подготовить итоговый отчёт.</li>
+</ol>
+<p>Не останавливаться после написания архитектурного документа или прототипа.</p>
+<p>Не ограничиваться демонстрацией успешного локального вызова инструмента.</p>
+<p>Не считать задачу выполненной, пока не проверен полный жизненный цикл: запуск, отключение локальной машины, продолжение серверной работы, восстановление подключения и продолжение исходного цикла.</p>
+<h2 id="211-ограничение-на-расширение-архитектуры"><a class="anchor" href="#211-ограничение-на-расширение-архитектуры" aria-label="Section link">#</a>21.1. Ограничение на расширение архитектуры</h2><p>Если в ходе работы обнаруживается необходимость новой сущности, сервиса или протокола, сначала проверить, можно ли решить задачу расширением существующих компонентов.</p>
+<p>Новая инфраструктура допускается только при доказанной невозможности переиспользования текущей.</p>
+<p>Любое такое решение должно быть обосновано в итоговом отчёте.</p>
+<h2 id="212-итоговый-отчёт"><a class="anchor" href="#212-итоговый-отчёт" aria-label="Section link">#</a>21.2. Итоговый отчёт</h2><p>В конце предоставить:</p>
+<ul>
+<li>краткое описание реализованного поведения;</li>
+<li>список изменённых компонентов;</li>
+<li>список новых сущностей и API, если они действительно потребовались;</li>
+<li>описание изменений существующих контрактов;</li>
+<li>результаты тестирования;</li>
+<li>результаты проверки отключения и восстановления Workstation;</li>
+<li>результаты проверки параллельной работы;</li>
+<li>оценку влияния на серверные ресурсы;</li>
+<li>известные ограничения;</li>
+<li>список оставшихся задач.</li>
+</ul>
+<p><strong>Главный критерий качества:</strong> после переработки агент продолжает работать в одном понятном для него окружении, использует доступные инструменты обеих Workstation, не теряет цикл при отключении локального компьютера, а архитектура Temporality остаётся единой — без второй параллельной инфраструктуры исполнения.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="universal-workstation-model-inventory.html"><small>← Назад</small><strong>Этап 0: инвентаризация существующего кода для ТЗ «Единая модель исполнения»</strong></a>
+    <a class="pager-next" href="usage-report.html"><small>Далее →</small><strong>Usage aggregates and monthly reports</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
