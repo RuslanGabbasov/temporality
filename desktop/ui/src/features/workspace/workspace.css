@@ -943,10 +943,15 @@
 .changes__file-item {
   /* Имя файла стоит рядом со своей точкой статуса, а служебные пометки
      уходят вправо. С space-between на двух детях имя уезжало к правому краю,
-     и строка выглядела разорванной надвое. */
+     и строка выглядела разорванной надвое.
+
+     В узком окне пометки переносятся на следующую строку, а не обрезаются
+     краем колонки: «чьё — не подтверждено» (§5.4) человек должен прочитать
+     целиком, иначе неопределённость снова выглядит как приписывание агенту. */
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   width: 100%;
   padding: 5px 8px;
   border: none;
@@ -1531,6 +1536,9 @@
   display: grid;
   grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
   gap: 12px;
+  /* Отступ от границ карточки со всех сторон: без него колонки и заголовки
+     прилипали к самой рамке, и текст начинался в миллиметре от неё. */
+  padding: 12px;
 }
 
 .changes__streams {
@@ -1540,7 +1548,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-right: 4px;
 }
 
 .changes__streams-head {
@@ -1693,6 +1700,8 @@
 
 .changes__file-shared {
   margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
   font-size: 11px;
   color: var(--color-warning);
   white-space: nowrap;
@@ -1700,6 +1709,8 @@
 
 .changes__file-uncertain {
   margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
   font-size: 11px;
   color: var(--color-text-muted);
   white-space: nowrap;

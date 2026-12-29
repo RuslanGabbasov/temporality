@@ -204,4 +204,26 @@ describe("css рабочего места", () => {
     expect(head, "между заголовком и счётчиком есть воздух").toMatch(/gap\s*:\s*[4-9]px/);
     expect(head, "до списка потоков есть отступ").toMatch(/margin-bottom\s*:\s*[1-9]/);
   });
+
+  it("колонки изменений отступают от рамки карточки, а не прилипают к ней", () => {
+    // «Отступы у левой колонки так и отсутствуют»: текст начинался в
+    // миллиметре от границы карточки, сверху отступа не было вовсе.
+    const split = ruleBody(".changes__split");
+    expect(split, ".changes__split должен быть объявлен").not.toBe("");
+    expect(split, "у блока есть внутренний отступ со всех сторон").toMatch(
+      /padding\s*:\s*\d+px/,
+    );
+  });
+
+  it("пометки в строке файла переносятся, а не обрезаются краем колонки", () => {
+    const item = ruleBody(".changes__file-item");
+    expect(item, ".changes__file-item должен быть объявлен").not.toBe("");
+    expect(item, "строка файла переносит пометки на следующую строку").toMatch(
+      /flex-wrap\s*:\s*wrap/,
+    );
+    const uncertain = ruleBody(".changes__file-uncertain");
+    expect(uncertain, "пометка о неподтверждённом авторстве не вылезает за колонку").toMatch(
+      /max-width\s*:\s*100%/,
+    );
+  });
 });
