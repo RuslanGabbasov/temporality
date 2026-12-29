@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useT } from './i18n'
 import { applyConsoleFrame, consoleURI, fetchConsoleTail, subscribeConsoleStream, type ConsoleFrame, type ConsoleState } from './consoleStream'
-import { parseAnsiSegments, stripAnsi, type AnsiSegment } from './ansi'
+import { ansiSegmentColor, parseAnsiSegments, stripAnsi, type AnsiSegment } from './ansi'
 import { copyText } from './clipboard'
 import { observationApi } from './observationApi'
 
@@ -219,12 +219,13 @@ export default function ConsoleOutput({ operationId, project, live, onStateLoade
   if (!operationId) return null
 
   /** ANSI-aware line rendering: SGR colors become span colors, stderr keeps
-   *  its tint wherever the sequence did not set one. */
+   *  its tint wherever the sequence did not set one. The segment carries a
+   *  palette NAME — ansiSegmentColor resolves it (rgb first, then Tokyo). */
   function renderSegments(text: string, fallbackColor?: string) {
     const segments = parseAnsiSegments(text)
     if (segments.length === 0) return '\u00a0'
     return segments.map((segment: AnsiSegment, index: number) => (
-      <span key={index} style={{ color: segment.color ?? fallbackColor, fontWeight: segment.bold ? 600 : undefined }}>{segment.text}</span>
+      <span key={index} style={{ color: ansiSegmentColor(segment) ?? fallbackColor, fontWeight: segment.bold ? 600 : undefined }}>{segment.text}</span>
     ))
   }
   function renderAnsiLines(text: string) {

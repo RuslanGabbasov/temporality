@@ -231,6 +231,33 @@ export {
   type TracePreviewLabels,
   type TracePreviewViewProps,
 } from "./trace/previewView";
+// Вывод вызова инструмента: общий ANSI-разбор (цвета, жирность, вырезание
+// не-SGR-экранировок), классификация тела (JSON / документ / консоль) и
+// общий рендер — подсветка и markdown-стек приходят с платформы.
+export {
+  ANSI_HEX,
+  ansiSegmentColor,
+  parseAnsiSegments,
+  stripAnsi,
+  xterm256Color,
+  type AnsiColorName,
+  type AnsiSegment,
+} from "./trace/ansi";
+export {
+  classifyOutput,
+  consoleRole,
+  exitCodeOf,
+  parseConsoleLines,
+  prettyJson,
+  type ConsoleLine,
+  type ConsoleRole,
+  type OutputKind,
+} from "./trace/toolOutput";
+export {
+  ToolOutputView,
+  type ToolOutputLabels,
+  type ToolOutputViewProps,
+} from "./trace/toolOutputView";
 export {
   ACTIVITY_FEED_FILTERS,
   ANNOTATION_TYPES,

@@ -3,6 +3,9 @@ import { eventInfo, type EventMeta } from './eventCatalog'
 import { explainKernelError, unwrapJsonString } from './eventSummary'
 import { runOrigin } from './runOrigin'
 import { isLocalExecutionTool, runStatusLabel as runStatusLabelCore } from '@temporality/ui-core'
+// Факт строки — однострочный предпросмотр: цвета живут в разворачиваемом
+// теле, а сюда escape-последовательности приехали бы как текст («[31m»).
+import { stripAnsi } from './ansi'
 import type { ObservationEvent } from './observationApi'
 
 /** Цвет строки локального исполнения (§5.2): оранжевый опасности — читается
@@ -219,7 +222,8 @@ function toolFact(d: Record<string, unknown>): string {
       return goal ? `${fact} · ${goal}` : fact
     }
   }
-  return squash(typeof d.output === 'string' ? unwrapJsonString(d.output) : (d.output ?? d.path ?? d.query ?? d.title ?? d.tool))
+  const raw = typeof d.output === 'string' ? unwrapJsonString(d.output) : (d.output ?? d.path ?? d.query ?? d.title ?? d.tool)
+  return stripAnsi(squash(raw))
 }
 
 /** A duration marker from the latency fields the kernel actually journals. */
@@ -390,7 +394,7 @@ const OVERRIDES: Record<string, (d: Record<string, unknown>, ctx: OverrideContex
     const parts = [
       toolFact({ ...d, output: '' }),
       d.exit_code !== undefined ? `exit ${squash(d.exit_code)}` : '',
-      typeof d.output === 'string' ? squash(unwrapJsonString(d.output)).slice(0, 60) : '',
+      typeof d.output === 'string' ? stripAnsi(squash(unwrapJsonString(d.output))).slice(0, 60) : '',
     ].filter(Boolean).join(' · ')
     return {
       title: toolTitle(d, t),
@@ -929,7 +933,11 @@ export function eventDetails(event: ObservationEvent, t: TranslateFn): EventDeta
   return {
     actor: tool || squash(d.model) || squash(d.agent_id) || '',
     argumentLines,
-    result: humanResult(noteText || resultValue).slice(0, 400),
+    // Same body ceiling the desktop applies to a trace detail
+    // (desktopAgentRunTraceDetailLimit in cmd/agent-kernel/desktop_agentruns.go):
+    // both clients show one body, and the old 400 cut JSON and console output
+    // mid-line.
+    result: humanResult(noteText || resultValue).slice(0, 4000),
     failureCause: rawError ? explained.cause.slice(0, 200) : '',
     timeout: rawError ? explained.timeout : false,
     links,

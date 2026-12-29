@@ -1,3 +1,6 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import TraceLayers, { TraceEventRow } from './TraceLayers'
@@ -14,7 +17,13 @@ function stubLocalStorage() {
   })
 }
 
-afterEach(() => {
+const mounted: Array<{ root: Root; container: HTMLElement }> = []
+
+afterEach(async () => {
+  for (const { root, container } of mounted.splice(0)) {
+    await act(async () => { root.unmount() })
+    container.remove()
+  }
   vi.unstubAllGlobals()
 })
 
@@ -48,6 +57,29 @@ const renderLayers = (events: ObservationEvent[], props: Record<string, unknown>
       <TraceLayers events={events} locale="ru" t={t} project="p" {...props} />
     </I18nProvider>,
   )
+}
+
+/** Mount ONE row for real (jsdom) and open its details layer: the shared
+ *  tool-output block only exists inside an expanded row, so static markup
+ *  cannot reach it. The row is unmounted by the file-level afterEach. */
+async function mountRow(event: ObservationEvent, props: Record<string, unknown> = {}): Promise<HTMLElement> {
+  stubLocalStorage()
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  mounted.push({ root, container })
+  await act(async () => {
+    root.render(
+      <I18nProvider>
+        <TraceEventRow event={event} locale="ru" t={t} project="p" {...props} />
+      </I18nProvider>,
+    )
+  })
+  const toggle = container.querySelector('button[aria-label^="Показать детали"]')
+  expect(toggle, 'the details discloser must render for this event').toBeTruthy()
+  await act(async () => { (toggle as HTMLButtonElement).click() })
+  return container
 }
 
 describe('TraceLayers (three layers, §4)', () => {
@@ -269,5 +301,35 @@ describe('TraceLayers pendingTool placement', () => {
     })
     const hits = html.split('формируется').length - 1
     expect(hits).toBe(1)
+  })
+})
+
+// The tool body in the web trace is the SHARED ToolOutputView
+// (@temporality/ui-core): one block classifies JSON / markdown / console and
+// draws the header, instead of the old bare pre-wrap div.
+describe('TraceLayers tool output block (shared ToolOutputView)', () => {
+  it('renders a tool.completed result as the shared .tool-output block', async () => {
+    const container = await mountRow(ev('tool.completed', { tool: 'read_file', exit_code: 0, output: '\u001b[31mfail\u001b[0m ok\nexit_code=0' }, 1))
+    const block = container.querySelector('.tool-output')
+    expect(block).toBeTruthy()
+    expect(container.querySelectorAll('.tool-output')).toHaveLength(1)
+    // The console header and the exit-code badge come from the ru locale.
+    expect(container.textContent).toContain('Вывод консоли')
+    expect(container.textContent).toContain('код выхода 0')
+    // Inside the block ANSI escapes become styled segments — raw «[31m» must
+    // not reach the reader as garbage.
+    expect(block!.textContent).toContain('fail ok')
+    expect(block!.textContent).not.toContain('[31m')
+  })
+
+  it('does not duplicate the block when run_command already shows its console panel', async () => {
+    // A 404 tail keeps ConsoleOutput in its waiting state — no second fetch,
+    // no journal recovery (no runId), the panel itself still renders.
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('not found', { status: 404 }))))
+    const container = await mountRow(ev('tool.completed', { tool: 'run_command', operation_id: 'op-7', exit_code: 0, output: 'alpha\nexit_code=0' }, 1))
+    // The console panel owns the output here; a second block would show the
+    // same bytes twice.
+    expect(container.querySelector('[role="log"]')).toBeTruthy()
+    expect(container.querySelectorAll('.tool-output')).toHaveLength(0)
   })
 })

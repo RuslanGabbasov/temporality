@@ -1,22 +1,13 @@
 /**
- * «Итоговый ответ модели рендерится без поддержки markdown. Развернутое
- * содержание вызовов тулов показывается в основном плейнтекстом json или не
- * раскрашенным ответом консоли. Хотелось бы современной консольной красоты.»
- *
- * Проверяется разбор вызова инструмента: что перед нами — JSON, документ или
- * консоль, — и как строки консоли получают свой цвет и смысл.
+ * Разбор тела вызова инструмента — общий для web и desktop: что перед нами —
+ * JSON, документ или консоль, — и как строки консоли получают цвет и смысл.
  */
 
 import { describe, expect, it } from "vitest";
 
-import {
-  classifyOutput,
-  consoleRole,
-  exitCodeOf,
-  parseConsoleOutput,
-  prettyJson,
-  stripAnsi,
-} from "./toolOutput";
+import { classifyOutput, consoleRole, exitCodeOf, parseConsoleLines, prettyJson } from "./toolOutput";
+
+const ESC = String.fromCharCode(27);
 
 describe("что перед нами: JSON, документ или консоль", () => {
   it("узнаёт объектный и массивный JSON, даже минифицированный", () => {
@@ -46,35 +37,27 @@ describe("что перед нами: JSON, документ или консол
 
 describe("консольный вывод", () => {
   it("разбирает строки и красит код выхода и ошибки", () => {
-    const lines = parseConsoleOutput("exit_code=0\nok");
-    expect(lines.map((line) => line.role)).toEqual(["success", "success"]);
+    expect(parseConsoleLines("exit_code=0\nok").map((line) => line.role)).toEqual(["success", "success"]);
 
-    const failed = parseConsoleOutput("error: local tool failed: exit_code=1\nhead: нет файла");
-    expect(failed[0]!.role).toBe("error");
+    const failed = parseConsoleLines("error: local tool failed: exit_code=1\nhead: нет файла");
+    expect(failed[0]?.role).toBe("error");
 
-    const exitFailed = parseConsoleOutput("exit_code=2");
-    expect(exitFailed[0]!.role).toBe("error");
+    expect(parseConsoleLines("exit_code=2")[0]?.role).toBe("error");
   });
 
-  it("снимает ANSI-последовательности и запоминает цвет", () => {
-    const { text, color, bold } = stripAnsi("\u001b[31;1mошибка\u001b[0m");
-    expect(text).toBe("ошибка");
-    expect(color).toBe("red");
-    expect(bold).toBe(true);
-
-    const plain = stripAnsi("обычная строка");
-    expect(plain.text).toBe("обычная строка");
-    expect(plain.color).toBeUndefined();
+  it("ANSI-цвет живёт в сегментах строки, а не остаётся escape-последовательностью", () => {
+    const [line] = parseConsoleLines(`${ESC}[32mзелёный${ESC}[0m`);
+    expect(line?.text).toBe("зелёный");
+    expect(line?.segments[0]?.color).toBe("green");
   });
 
-  it("ANSI-цвет попадает в строку, а не остаётся escape-последовательностью", () => {
-    const lines = parseConsoleOutput("\u001b[32mзелёный\u001b[0m");
-    expect(lines[0]!.text).toBe("зелёный");
-    expect(lines[0]!.color).toBe("green");
+  it("цвет одного фрагмента не перетекает на соседний", () => {
+    const [line] = parseConsoleLines(`${ESC}[31mкрасный${ESC}[0m обычный`);
+    expect(line?.segments.map((segment) => segment.color)).toEqual(["red", undefined]);
   });
 
   it("убирает хвостовую пустую строку вывода команды", () => {
-    expect(parseConsoleOutput("ok\n").map((line) => line.text)).toEqual(["ok"]);
+    expect(parseConsoleLines("ok\n").map((line) => line.text)).toEqual(["ok"]);
   });
 
   it("достаёт код выхода из вывода", () => {
@@ -88,5 +71,10 @@ describe("консольный вывод", () => {
   it("строка-разделитель не выдаёт себя за содержание", () => {
     expect(consoleRole("------")).toBe("dim");
     expect(consoleRole("нормальная строка")).toBe("normal");
+  });
+
+  it("символ табуляции и возврата каретки не ломают разбор", () => {
+    const lines = parseConsoleLines("а\r\nб\tв");
+    expect(lines.map((line) => line.text)).toEqual(["а", "б\tв"]);
   });
 });

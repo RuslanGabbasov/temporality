@@ -175,7 +175,9 @@ function mockRunTrace(title: string): AgentRunTraceEntry[] {
       occurred_at: at(6),
       event: "tool.completed",
       text: "local_shell",
-      detail: "exit_code=0\n running 3 tests\n test result: ok. 3 passed; 0 failed",
+      // Цветной вывод команды: в dev-стенде видно, что консоль красится
+      // (общий ANSI-разбор из ui-core, как в веб-трейсе).
+      detail: "exit_code=0\n running 3 tests\n \u001b[32mtest result: ok\u001b[0m. 3 passed; 0 failed",
       duration_ms: 3100,
       turn: 2,
     },

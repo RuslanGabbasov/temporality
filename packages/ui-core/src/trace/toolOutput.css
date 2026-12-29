@@ -1,0 +1,147 @@
+/* Содержимое вызова инструмента (@temporality/ui-core/trace): JSON, консоль
+   с ANSI-цветами, документ. Подключает приложение:
+   `import "@temporality/ui-core/trace/toolOutput.css"`.
+
+   Переменные с двойным запасом: сначала токены веб-темы (--tm-*), затем
+   токены десктопа (--color-*), затем литерал — рендер один, темы две. */
+
+.tool-output {
+  margin: 4px 0 6px;
+  border: 1px solid var(--tm-border, var(--color-border, #d8d5cd));
+  border-radius: var(--tm-radius-sm, var(--radius-sm, 6px));
+  background: var(--tm-raised, var(--color-surface-2, #f3f4f6));
+  overflow: hidden;
+}
+
+.tool-output__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--tm-border, var(--color-border, #d8d5cd));
+  background: var(--tm-surface-3, var(--color-surface-3, #e5e7eb));
+  font-size: var(--tm-text-xs, var(--text-xs, 0.72rem));
+  color: var(--tm-text-3, var(--color-text-muted, #6b7280));
+}
+
+.tool-output__kind {
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.tool-output__exit {
+  margin-left: auto;
+  font-family: var(--tm-font-mono, var(--font-mono, monospace));
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-output__exit--ok {
+  color: var(--tm-success, var(--color-success, #15803d));
+}
+
+.tool-output__exit--fail {
+  color: var(--tm-danger, var(--color-danger, #b91c1c));
+}
+
+/* Консоль: моноширинный блок, строки сохраняют переносы и пробелы. */
+.tool-output__console {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 320px;
+  overflow: auto;
+  font-family: var(--tm-font-mono, var(--font-mono, monospace));
+  font-size: var(--tm-text-xs, var(--text-xs, 0.72rem));
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--tm-text, var(--color-text, #111827));
+}
+
+.tool-output__line {
+  display: block;
+}
+
+/* Роль строки — эвристика по содержимому (exit_code, error, разделители);
+   явный цвет инструмента из сегмента её перебивает: сегмент — потомок. */
+.tool-output__line--success {
+  color: var(--tm-success, var(--color-success, #15803d));
+}
+
+.tool-output__line--error {
+  color: var(--tm-danger, var(--color-danger, #b91c1c));
+}
+
+.tool-output__line--meta {
+  color: var(--tm-warning, var(--color-warning, #a16207));
+}
+
+.tool-output__line--dim {
+  color: var(--tm-text-3, var(--color-text-muted, #6b7280));
+}
+
+/* Цвета из ANSI-последовательностей в выводе команды:16 базовых красит тема
+   платформы, 256-цветный и truecolor приходят инлайном из рендера. */
+.tool-output [data-color="ansi-black"],
+.tool-output [data-color="ansi-brightBlack"] {
+  color: var(--tm-text-3, var(--color-text-muted, #6b7280));
+}
+
+.tool-output [data-color="ansi-red"] {
+  color: var(--tm-danger, var(--color-danger, #b91c1c));
+}
+
+.tool-output [data-color="ansi-green"],
+.tool-output [data-color="ansi-brightGreen"] {
+  color: var(--tm-success, var(--color-success, #15803d));
+}
+
+.tool-output [data-color="ansi-yellow"],
+.tool-output [data-color="ansi-brightYellow"] {
+  color: var(--tm-warning, var(--color-warning, #a16207));
+}
+
+.tool-output [data-color="ansi-blue"],
+.tool-output [data-color="ansi-cyan"],
+.tool-output [data-color="ansi-brightBlue"],
+.tool-output [data-color="ansi-brightCyan"] {
+  color: var(--tm-info, var(--color-info, #1d4ed8));
+}
+
+.tool-output [data-color="ansi-magenta"],
+.tool-output [data-color="ansi-brightMagenta"] {
+  color: var(--tm-accent, var(--color-accent, #0f766e));
+}
+
+.tool-output [data-color="ansi-white"],
+.tool-output [data-color="ansi-brightWhite"] {
+  color: var(--tm-text, var(--color-text, #111827));
+}
+
+/* JSON: отступы и подсветка синтаксиса тем же highlight.js, что и в блоках
+   кода ответов агента. */
+.tool-output__code {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 320px;
+  overflow: auto;
+  font-family: var(--tm-font-mono, var(--font-mono, monospace));
+  font-size: var(--tm-text-xs, var(--text-xs, 0.72rem));
+  line-height: 1.55;
+  white-space: pre;
+}
+
+/* Документ внутри вывода инструмента — plain text без стека платформы. */
+.tool-output__doc {
+  margin: 0;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--tm-text-xs, var(--text-xs, 0.72rem));
+}
+
+/* Документ с markdown-стеком платформы — обычная типографика. */
+.tool-output--markdown {
+  background: var(--tm-surface, var(--color-surface, #ffffff));
+  padding: 8px 10px;
+}

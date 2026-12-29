@@ -131,6 +131,16 @@ describe('timeline row semantics (§4.1)', () => {
     expect(failed.fact).not.toContain('child workflow execution error')
   })
 
+  it('ANSI colors never leak into the one-line fact', () => {
+    // The styled body keeps the colors (the shared ToolOutputView); the header
+    // fact is plain text — raw escapes there read as «[31m» garbage.
+    const esc = String.fromCharCode(27)
+    const row = timelineRow(modelEvent('tool.completed', { tool: 'run_command', exit_code: 1, output: `${esc}[31mfail${esc}[0m: нет файла` }), RU, t)
+    expect(row.fact).toContain('fail')
+    expect(row.fact).not.toContain(esc)
+    expect(row.fact).not.toContain('[31m')
+  })
+
   it('model.completed aggregates tokens/latency/tools into one fact', () => {
     const row = timelineRow(modelEvent('model.completed', { total_tokens: 1234, latency_ms: 2500, tool_call_count: 3 }), RU, t)
     expect(row.title).toBe('Ответ модели')

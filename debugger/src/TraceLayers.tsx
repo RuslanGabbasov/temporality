@@ -1,4 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
+import { ToolOutputView } from '@temporality/ui-core'
+import '@temporality/ui-core/trace/toolOutput.css'
 import type { ObservationEvent } from './observationApi'
 import { eventDetails, timelineRow, rawEnvelope } from './eventPresentation'
 import { shortTime } from './eventSummary'
@@ -14,6 +16,7 @@ import { loadWorkspaceFilePreview, isWorkspaceDirectoryPath, storageBrowseUrl } 
 import { workspaceApi } from './workspaceApi'
 import ConsoleOutput from './ConsoleOutput'
 import TracePreview, { tracePreviewOf } from './TracePreview'
+import { highlightCode } from './syntax'
 import { ChevronDown, ChevronRight } from '@carbon/icons-react'
 
 /** The flat (filtered) list renders at most this many rows: a deep link or a
@@ -171,8 +174,19 @@ function EventLayeredDetails({ event, t, project, response, reasoning, knowledge
           ))}
         </div>
       )}
-      {details.result && !details.failureCause && !response && (
-        <div style={{ fontSize: '0.72rem', color: 'var(--tm-text-2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '200px', overflowY: 'auto' }}>{details.result}</div>
+      {details.result && !details.failureCause && !response && !(details.consoleOperationId && !hideConsole) && (
+        // A run_command with a console slot renders its ConsoleOutput panel
+        // above — a second block here would show the same output twice.
+        <ToolOutputView
+          text={details.result}
+          labels={{
+            console: t('runs.console.output_label'),
+            exitCode: (code) => t('runs.console.exit_code', { code: String(code) }),
+            json: 'JSON',
+          }}
+          highlightJson={(json) => highlightCode(json, 'json')}
+          renderMarkdown={(content) => <Markdown content={content} />}
+        />
       )}
       {knowledgeID && knowledgeDoubt}
       {rawOpen && (

@@ -1680,6 +1680,10 @@ export const en: Record<string, string> = {
     'runs.background_ops': 'Live background operations · {{count}}',
     'runs.console.live': 'streaming output',
     'runs.console.exited': 'exit {{code}}',
+    // Shared ToolOutputView block (web trace): the console header and its
+    // exit-code badge — same wording as the console panel badge.
+    'runs.console.exit_code': 'exit code {{code}}',
+    'runs.console.output_label': 'Console output',
     'runs.console.copy': 'Copy',
     'runs.console.copied': 'Copied',
     'runs.console.copy_uri': 'Copy the stream address (console://)',

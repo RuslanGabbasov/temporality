@@ -1,88 +1,43 @@
 /**
- * Показ вызова инструмента в трассе (§8.2 ТЗ worksessions.md).
+ * Показ вызова инструмента в трассе (§8.2 ТЗ worksessions.md) — тонкая
+ * обёртка над общим рендером `@temporality/ui-core`: разбор тела (JSON,
+ * документ, консоль с ANSI-цветами) и сам рендер общие с вебом, чтобы строка
+ * трейса читалась одинаково хорошо в обоих клиентах (web-desktop-parity).
  *
- * Тело вызова — это ответ консоли, JSON или документ. Показывается так, как
- * это читается: JSON с отступами и подсветкой, консоль с поддержкой ANSI-цветов
- * и статусом выхода, документ — разметкой. Одно и то же серым текстом человек
- * разбирает глазами по символу.
+ * Десктоп сюда приносит своё: подсветку highlight.js, свой markdown-стек и
+ * подписи на языке интерфейса. Стили тоже общие
+ * (`@temporality/ui-core/trace/toolOutput.css`) — тема десктопа красит их
+ * своими токенами `--color-*`.
  */
 
-import { useMemo } from "react";
+import { ToolOutputView } from "@temporality/ui-core";
+import "@temporality/ui-core/trace/toolOutput.css";
 
-import { cx } from "../../design";
 import { highlightCode } from "../../design/highlight";
 import { Markdown } from "../../design/Markdown";
 import { useLocale } from "../../i18n";
-import {
-  classifyOutput,
-  exitCodeOf,
-  parseConsoleOutput,
-  prettyJson,
-  type AnsiColor,
-} from "./toolOutput";
 
 export interface ToolOutputProps {
   /** Что вывел инструмент. */
   text: string;
-  /** Подсветка уже применена вызывающим (markdown-ответ модели). */
-  markdown?: boolean;
 }
 
-export function ToolOutput({ text, markdown = false }: ToolOutputProps) {
+export function ToolOutput({ text }: ToolOutputProps) {
   const { t } = useLocale();
-  const kind = useMemo(() => (markdown ? "markdown" : classifyOutput(text)), [text, markdown]);
-  const lines = useMemo(() => (kind === "console" ? parseConsoleOutput(text) : []), [text, kind]);
-  const exitCode = useMemo(() => (kind === "console" ? exitCodeOf(text) : undefined), [text, kind]);
-  const json = useMemo(() => (kind === "json" ? prettyJson(text) : ""), [text, kind]);
-  const highlighted = useMemo(() => (kind === "json" ? highlightCode(json, "json") : ""), [json, kind]);
-
-  if (kind === "json") {
-    return (
-      <div className="tool-output tool-output--json">
-        <div className="tool-output__bar">
-          <span className="tool-output__kind">JSON</span>
-        </div>
-        {/* Подсветка синтаксиса — тот же highlight.js, что и в блоках кода
-            ответов агента: цвета берутся из темы. */}
-        <pre className="tool-output__code hljs" dangerouslySetInnerHTML={{ __html: highlighted }} />
-      </div>
-    );
-  }
-
-  if (kind === "markdown") {
-    return (
-      <div className="tool-output tool-output--markdown">
-        <Markdown content={text} className="tool-output__markdown" />
-      </div>
-    );
-  }
-
   return (
-    <div className="tool-output tool-output--console">
-      <div className="tool-output__bar">
-        <span className="tool-output__kind">{t("agents.runs.consoleOutput")}</span>
-        {exitCode !== undefined && (
-          <span className={cx("tool-output__exit", exitCode === 0 ? "tool-output__exit--ok" : "tool-output__exit--fail")}>
-            {t("agents.runs.exitCode", { code: exitCode })}
-          </span>
-        )}
-      </div>
-      <pre className="tool-output__console">
-        {lines.map((line, index) => (
-          <span
-            key={index}
-            className={cx("tool-output__line", `tool-output__line--${line.role}`, line.bold === true && "tool-output__line--bold")}
-            data-color={line.color === undefined ? undefined : ansiClass(line.color)}
-          >
-            {line.text === "" ? "\u00a0" : line.text}
-          </span>
-        ))}
-      </pre>
-    </div>
+    <ToolOutputView
+      text={text}
+      labels={{
+        console: t("agents.runs.consoleOutput"),
+        exitCode: (code) => t("agents.runs.exitCode", { code }),
+        // «JSON» — техническая метка, как и раньше: не переводится.
+        json: "JSON",
+      }}
+      // Подсветка синтаксиса — тот же highlight.js, что и в блоках кода
+      // ответов агента: цвета берутся из темы.
+      highlightJson={(json) => highlightCode(json, "json")}
+      // Документ рисует десктопный Markdown (react-markdown + GFM).
+      renderMarkdown={(content) => <Markdown content={content} className="tool-output__markdown" />}
+    />
   );
-}
-
-/** Цвет из ANSI-последовательности — классом, а не инлайном: тема одна. */
-function ansiClass(color: AnsiColor): string {
-  return `ansi-${color}`;
 }

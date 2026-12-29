@@ -1680,6 +1680,10 @@ export const ru: Record<string, string> = {
     'runs.background_ops': 'Живые фоновые операции · {{count}}',
     'runs.console.live': 'вывод идёт',
     'runs.console.exited': 'exit {{code}}',
+    // Shared ToolOutputView block (web trace): the console header and its
+    // exit-code badge — same wording as the console panel badge.
+    'runs.console.exit_code': 'код выхода {{code}}',
+    'runs.console.output_label': 'Вывод консоли',
     'runs.console.copy': 'Скопировать',
     'runs.console.copied': 'Скопировано',
     'runs.console.copy_uri': 'Скопировать адрес потока (console://)',
