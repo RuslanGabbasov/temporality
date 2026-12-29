@@ -84,6 +84,8 @@ export const ru2 = {
   "runs.traceLoading": "Читаем трассу…",
   "runs.traceUnavailable": "Трасса этого запуска недоступна.",
   "runs.traceEmpty": "В трассе этого запуска пока нет записей.",
+  "agents.runs.consoleOutput": "Вывод консоли",
+  "agents.runs.exitCode": "код выхода {code}",
 
   // Диалог с агентом
   "chat.label": "Диалог с агентом",
@@ -409,6 +411,8 @@ export const en2 = {
   "runs.traceLoading": "Reading the trace…",
   "runs.traceUnavailable": "The trace of this run is unavailable.",
   "runs.traceEmpty": "This run has no trace entries yet.",
+  "agents.runs.consoleOutput": "Console output",
+  "agents.runs.exitCode": "exit code {code}",
 
   "chat.label": "Dialog with the agent",
   "chat.loading": "Loading dialog…",

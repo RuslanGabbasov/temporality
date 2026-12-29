@@ -129,8 +129,11 @@ describe("RunTraceList", () => {
     const focused = container.querySelector(".runs-trace__row--focused");
     expect(focused, "целевой шаг должен быть подсвечен").not.toBeNull();
     expect(focused?.getAttribute("data-step-key")).toBe(traceStepKey(target));
-    // Тело целевого шага раскрыто — человек сразу видит подробности.
-    expect(focused?.querySelector(".runs-trace__body")?.textContent).toContain("permission denied");
+    // Тело целевого шага раскрыто — человек сразу видит подробности. Тело
+    // вызова инструмента рисуется консольным блоком, а не голым <pre>.
+    const body = focused?.querySelector(".tool-output__console");
+    expect(body, "тело вызова показано консольным блоком").not.toBeNull();
+    expect(body?.textContent).toContain("permission denied");
     // Остальные шаги не подсвечены.
     expect(container.querySelectorAll(".runs-trace__row--focused").length).toBe(1);
   });

@@ -11,6 +11,7 @@ import type { AgentRunTraceEntry } from "../../api/types";
 import { Icon, Markdown } from "../../design";
 import { useLocale } from "../../i18n";
 import { eventInfo } from "@temporality/ui-core";
+import { ToolOutput } from "./ToolOutputView";
 
 type Translate = ReturnType<typeof useLocale>["t"];
 
@@ -248,7 +249,9 @@ export function RunTraceList({
           (entry.markdown ? (
             <Markdown content={body} className="runs-trace__body" />
           ) : (
-            <pre className="runs-trace__body runs-trace__body--raw">{body}</pre>
+            /* Тело вызова инструмента — консоль, JSON или документ: каждое
+               показывается так, как это читается, а не серым текстом. */
+            <ToolOutput text={body} />
           ))}
       </li>
     );

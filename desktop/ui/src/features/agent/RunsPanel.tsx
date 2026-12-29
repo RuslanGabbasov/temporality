@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AgentRun, AgentRunDetail, AgentRunStatus } from "../../api/types";
-import { Badge, Button, EmptyState, Icon, cx } from "../../design";
+import { Badge, Button, EmptyState, Icon, Markdown, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { loadAgentRunDetail, loadAgentRuns } from "./api";
 import { RunTraceList } from "./RunTrace";
@@ -182,7 +182,10 @@ export function RunsPanel({ onClose, onOpenDialog }: RunsPanelProps) {
                     ) : (
                       <>
                         {detail.answer !== undefined && detail.answer !== "" && (
-                          <p className="runs__answer">{detail.answer}</p>
+                          /* Итоговый ответ модели — разметка: заголовки, списки, код,
+                             выделение. Раньше он печатался простым текстом, и «**не успел**»
+                             было видно вместе со звёздочками. */
+                          <Markdown content={detail.answer} className="runs__answer" />
                         )}
                         {/* Трасса — тот же готовый компонент, что и в карточке
                             запуска в ленте диалога (§13.3 «переиспользовать»). */}

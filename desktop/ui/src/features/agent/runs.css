@@ -393,3 +393,126 @@
   font-size: var(--text-xs);
   padding: var(--space-1) var(--space-2);
 }
+
+/* --- Содержимое вызова инструмента: консоль, JSON, документ ------------- */
+
+.tool-output {
+  margin: 4px 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  overflow: hidden;
+}
+
+.tool-output__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-3);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.tool-output__kind {
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.tool-output__exit {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-output__exit--ok {
+  color: var(--color-success);
+}
+
+.tool-output__exit--fail {
+  color: var(--color-danger);
+}
+
+/* Консоль: моноширинный блок, строки сохраняют переносы и пробелы. */
+.tool-output__console {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 320px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+
+.tool-output__line {
+  display: block;
+}
+
+.tool-output__line--success {
+  color: var(--color-success);
+}
+
+.tool-output__line--error {
+  color: var(--color-danger);
+}
+
+.tool-output__line--meta {
+  color: var(--color-warning);
+}
+
+.tool-output__line--dim {
+  color: var(--color-text-muted);
+}
+
+.tool-output__line--bold {
+  font-weight: 600;
+}
+
+/* Цвета из ANSI-последовательностей в выводе команды. */
+.tool-output__line[data-color="ansi-red"] {
+  color: var(--color-danger);
+}
+.tool-output__line[data-color="ansi-green"] {
+  color: var(--color-success);
+}
+.tool-output__line[data-color="ansi-yellow"] {
+  color: var(--color-warning);
+}
+.tool-output__line[data-color="ansi-blue"],
+.tool-output__line[data-color="ansi-cyan"],
+.tool-output__line[data-color="ansi-brightBlue"],
+.tool-output__line[data-color="ansi-brightCyan"] {
+  color: var(--color-info);
+}
+.tool-output__line[data-color="ansi-magenta"],
+.tool-output__line[data-color="ansi-brightMagenta"] {
+  color: var(--color-accent);
+}
+.tool-output__line[data-color="ansi-black"],
+.tool-output__line[data-color="ansi-brightBlack"] {
+  color: var(--color-text-muted);
+}
+
+/* JSON: отступы и подсветка синтаксиса тем же highlight.js, что и в блоках
+   кода ответов агента. */
+.tool-output__code {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 320px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  white-space: pre;
+}
+
+/* Документ внутри вывода инструмента — обычная типографика markdown. */
+.tool-output--markdown {
+  background: var(--color-surface);
+  padding: 8px 10px;
+}

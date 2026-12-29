@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AgentRun, AgentRunDetail, ExecutionNode } from "../../api/types";
-import { Badge, Button, Icon, cx } from "../../design";
+import { Badge, Button, Icon, Markdown, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { buildChangePicture, totalFiles, type ChangeStream } from "./changesModel";
 import type { CheckoutGitState, SessionGitActivity } from "../../api/types";
@@ -285,7 +285,8 @@ function RunOutcome({ run, detail }: { run: AgentRun; detail: AgentRunDetail | n
   return (
     <div className="overview__outcome">
       {detail?.answer !== undefined && detail.answer !== "" && (
-        <p className="overview__summary">{detail.answer}</p>
+        /* Итоговый ответ модели — разметкой, как и в «Работе агентов». */
+        <Markdown content={detail.answer} className="overview__summary" />
       )}
       {run.error !== undefined && run.error !== "" && (
         <p className="overview__sub overview__sub--error">{run.error}</p>

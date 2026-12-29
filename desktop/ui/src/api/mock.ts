@@ -111,7 +111,8 @@ function folderFor(dialogId: string): string {
 
 /** Итог фонового рана в dev-режиме — как agent.summary настоящего запуска. */
 const MOCK_RUN_ANSWER =
-  "Работу закончил: посмотрел auth/session.ts, исправил сравнение срока сессии и добавил тесты. " +
+  "Работу закончил: посмотрел `auth/session.ts`, исправил сравнение срока сессии и добавил тесты. " +
+  "**Записать файлы на диск не успел** — в конце хода инструменты стали отвечать ошибкой. " +
   "Изменения лежат в рабочей копии, коммит не делал — решение за вами.";
 
 /**
@@ -139,16 +140,36 @@ function mockRunTrace(title: string): AgentRunTraceEntry[] {
       duration_ms: 60,
       turn: 1,
     },
-    { occurred_at: at(4), event: "model.completed", turn: 2, tokens: 21377 },
     {
-      occurred_at: at(5),
+      // Минифицированный JSON одной строкой — как отвечает реестр целей на
+      // стенде. Раньше он печатался серым текстом в одну строку.
+      occurred_at: at(3),
+      event: "tool.completed",
+      text: "execution.targets.list",
+      detail:
+        '[{"id":"ws-node-1","type":"workstation","enabled":true,"capabilities":["shell","docker"],"trust_level":"standard"}]',
+      duration_ms: 90,
+      turn: 1,
+    },
+    {
+      // Ошибка команды: красная строка и ненулевой код выхода.
+      occurred_at: at(4),
+      event: "tool.failed",
+      text: "local_shell",
+      detail: "error: local tool failed: exit_code=1\nhead: /Users/dev/Projects/workspace/нет-такого.md: No such file or directory",
+      duration_ms: 120,
+      turn: 1,
+    },
+    { occurred_at: at(5), event: "model.completed", turn: 2, tokens: 21377 },
+    {
+      occurred_at: at(6),
       event: "tool.completed",
       text: "local_shell",
       detail: "exit_code=0\n running 3 tests\n test result: ok. 3 passed; 0 failed",
       duration_ms: 3100,
       turn: 2,
     },
-    { occurred_at: at(6), event: "agent.summary", detail: MOCK_RUN_ANSWER, markdown: true, turn: 2 },
+    { occurred_at: at(7), event: "agent.summary", detail: MOCK_RUN_ANSWER, markdown: true, turn: 2 },
   ];
 }
 
