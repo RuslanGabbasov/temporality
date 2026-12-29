@@ -299,14 +299,34 @@ pub fn inspect_checkout_at(path: &Path) -> CheckoutGitState {
     state
 }
 
+/// Настройки git, с которыми мы его вызываем.
+///
+/// `core.quotepath=false` — без этого git экранирует не-ASCII пути в выводе
+/// `status` и `diff`: файл «документация.md» приходит как
+/// «\320\264\320\276\320\272\321\203\320\274\320\265\320\275\321\202\320\260\321\206\320\270\321\217.md».
+/// В интерфейсе это и было видно вместо нормальных русских имён.
+///
+/// Цвет выключаем: мы читаем вывод текстом, и escape-последовательности
+/// подсветки попали бы прямо в имена файлов и в diff.
+const GIT_COMMON_ARGS: [&str; 4] = ["-c", "core.quotepath=false", "-c", "color.ui=false"];
+
+/// git в указанном каталоге, с нашими общими настройками.
+fn git_command(path: &Path) -> Command {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(path).args(GIT_COMMON_ARGS);
+    command
+}
+
 /// Один вызов `git status --porcelain=v1 --branch` с таймаутом.
 fn run_git_status(path: &Path) -> Result<String, String> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let mut child = git_command(path)
         .arg("status")
         .arg("--porcelain=v1")
         .arg("--branch")
+        // -uall: без него git сворачивает неотслеживаемый каталог в одну
+        // запись «заметки/», и список файлов в изменениях получается неполным.
+        // Для общей картины изменений нужны отдельные файлы.
+        .arg("-uall")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -630,9 +650,7 @@ pub fn apply_patch(path: String, patch: String) -> Result<PatchApplyResult, Stri
 /// Выполняет git в каталоге, подавая вход в stdin, и возвращает stdout.
 fn run_git_with_stdin(path: &Path, args: &[&str], stdin: &str) -> Result<String, String> {
     use std::io::Write;
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let mut child = git_command(path)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -657,9 +675,7 @@ fn run_git_with_stdin(path: &Path, args: &[&str], stdin: &str) -> Result<String,
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 fn run_git(path: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let output = git_command(path)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -857,6 +873,40 @@ R  old name.rs -> new name.rs
     }
 
     const ADD_LINE_PATCH: &str = "--- a/note.txt\n+++ b/note.txt\n@@ -1 +1,2 @@\n первая строка\n+вторая строка от агента\n";
+
+    /// Кириллические имена файлов читаются как есть.
+    ///
+    /// «Вкладка Изменения кириллицу не поддерживает» — вместо «документация.md»
+    /// в интерфейсе было «\320\264\320\276\320\272\321\203…». Причина:
+    /// git по умолчанию экранирует не-ASCII пути (core.quotepath=true).
+    #[test]
+    fn reads_cyrillic_file_names_without_octal_escapes() {
+        let dir = real_repo("cyrillic");
+        std::fs::create_dir_all(dir.join("заметки")).expect("dir");
+        std::fs::write(dir.join("документация.md"), "строка\n").expect("file");
+        std::fs::write(dir.join("заметки/план.txt"), "план\n").expect("file");
+
+        let state = inspect_checkout_at(&dir);
+        let names: Vec<String> = state.untracked.clone();
+        assert!(
+            names.iter().any(|name| name == "документация.md"),
+            "кириллическое имя должно приходить как есть: {names:?}",
+        );
+        assert!(
+            names.iter().any(|name| name == "заметки/план.txt"),
+            "и путь с кириллицей в каталоге тоже: {names:?}",
+        );
+        assert!(
+            !names.iter().any(|name| name.contains("\\320")),
+            "восьмеричных экранов в именах быть не должно: {names:?}",
+        );
+
+        // И diff по такому файлу читается тем же способом.
+        let diff = checkout_diff_at(&dir, false, Some("документация.md".to_string()));
+        let text = format!("{diff:?}");
+        assert!(!text.contains("\\320"), "в diff тоже не должно быть восьмеричных экранов: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn checks_and_applies_a_clean_patch() {
