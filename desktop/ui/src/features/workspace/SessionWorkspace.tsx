@@ -45,6 +45,14 @@ import { addWorkSessionLink } from "../session/api";
 import { listCheckouts } from "../environment/repos/api";
 import { sessionTitleParts } from "./title";
 import type { FragmentRef } from "./fragments";
+import { SessionOverview } from "./SessionOverview";
+import { buildChangePicture, totalFiles } from "./changesModel";
+import { getDesktopClient } from "../../api/client";
+import { inspectCheckout } from "../environment/repos/api";
+import { sessionGitActivity } from "../session/api";
+import { requestSessionJump } from "../session/navigation";
+import { useWaitingState } from "../attention/store";
+import type { CheckoutGitState, ExecutionNode, SessionGitActivity } from "../../api/types";
 
 export interface SessionWorkspaceProps {
   session: WorkSession;
@@ -56,7 +64,9 @@ export interface SessionWorkspaceProps {
   onDelete?: (session: WorkSession) => void;
 }
 
-const TABS: WorkspaceTab[] = ["dialog", "changes", "terminals"];
+// Обзор — первая вкладка: ТЗ §4.2 требует, чтобы при открытии задачи человек
+// сразу видел, что происходит и что делать дальше, а не попадал в пустой чат.
+const TABS: WorkspaceTab[] = ["overview", "dialog", "changes", "terminals"];
 
 export function SessionWorkspace({
   session,
@@ -224,7 +234,7 @@ export function SessionWorkspace({
     }
   }, [draftTitle, session.id, session.title, onSessionChanged]);
 
-  const tab: WorkspaceTab = state.tab ?? "dialog";
+  const tab: WorkspaceTab = state.tab ?? "overview";
   const activeDialog =
     dialogs.find((dialog) => dialog.id === state.dialogId) ?? dialogs[0];
 
@@ -233,12 +243,100 @@ export function SessionWorkspace({
     [dialogs],
   );
   const folder = folders[0] ?? environment.checkoutPath ?? checkouts[0]?.path;
+
+  // Данные для обзора (§4.2): общая картина изменений, запросы к человеку и
+  // состояние рабочих сред — в контексте именно этой работы.
+  const [gitStates, setGitStates] = useState<Record<string, CheckoutGitState>>({});
+  const [gitActivity, setGitActivity] = useState<SessionGitActivity | undefined>();
+  const [nodes, setNodes] = useState<ExecutionNode[]>([]);
+
+  const paths = useMemo(
+    () => [
+      ...checkouts.map((checkout) => checkout.path),
+      ...folders.filter((folder) => !checkouts.some((checkout) => checkout.path === folder)),
+    ],
+    [checkouts, folders],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all(
+      paths.map((path) =>
+        inspectCheckout(path)
+          .then((value) => [path, value] as const)
+          .catch(() => undefined),
+      ),
+    ).then((entries) => {
+      if (cancelled) return;
+      const next: Record<string, CheckoutGitState> = {};
+      for (const entry of entries) if (entry !== undefined) next[entry[0]] = entry[1];
+      setGitStates(next);
+    });
+    void sessionGitActivity(session.id)
+      .then((value) => {
+        if (!cancelled) setGitActivity(value);
+      })
+      .catch(() => undefined);
+    void getDesktopClient()
+      .invoke<ExecutionNode[]>("list_execution_nodes")
+      .then((list) => {
+        if (!cancelled) setNodes(list ?? []);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [paths, session.id, session.updated_at]);
+
+  const agentNames = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const run of runs) {
+      const name = run.title === "" ? (run.agent_id ?? "") : run.title;
+      if (name !== "") out[run.run_id] = name;
+    }
+    return out;
+  }, [runs]);
+
+  const overviewPicture = useMemo(() => {
+    const git = folder === undefined ? undefined : gitStates[folder];
+    return buildChangePicture({ git, activity: gitActivity, agentNames });
+  }, [folder, gitStates, gitActivity, agentNames]);
+
+  // Запросы, требующие решения человека, относятся к этой сессии, если связаны
+  // с её запусками или её задачами.
+  const sessionRunIds = useMemo(() => new Set(runs.map((run) => run.run_id)), [runs]);
+  const sessionTaskIds = useMemo(() => new Set(dialogs.map((dialog) => dialog.id)), [dialogs]);
+  const { items: waitingItems } = useWaitingState();
+  const waiting = useMemo(
+    () =>
+      waitingItems.filter((item) => {
+        if (item.resolved) return false;
+        const requestId = item.link?.request_id ?? "";
+        const taskId = item.link?.task_id ?? "";
+        if (requestId !== "" && [...sessionRunIds].some((id) => requestId.includes(id))) return true;
+        if (taskId !== "" && sessionTaskIds.has(taskId)) return true;
+        // Запрос без привязки к сессии показывать в её обзоре нельзя: это
+        // смешение контекстов (§6 ТЗ next-ux-refactoring2).
+        return false;
+      }),
+    [waitingItems, sessionRunIds, sessionTaskIds],
+  );
   // Фрагмент кода, который человек открыл из чата: по нему вкладка «Изменения»
   // открывает нужный файл на нужной строке, а не показывает всё подряд.
   const [fragment, setFragment] = useState<FragmentRef | undefined>();
   const shown = savedTitle === undefined ? session : { ...session, title: savedTitle };
   const title = sessionTitleParts(shown);
   const projectName = projects.find((project) => project.id === session.project_id)?.name;
+
+  // Ответ на запрос прямо из обзора (§10): открыть центр внимания на этом
+  // запросе. Обработчик живёт в оболочке, поэтому просим перейти к нему.
+  const jumpToRequest = useCallback(
+    (requestId: string) => {
+      requestSessionJump({ sessionId: session.id, dialogId: requestId });
+      onSessionChanged();
+    },
+    [session.id, onSessionChanged],
+  );
 
   // Переход из чата в изменения: агент написал, над чем работал, — по клику на
   // этот фрагмент открываем вкладку «Изменения» сразу на нужном месте.
@@ -371,6 +469,37 @@ export function SessionWorkspace({
       {error !== undefined && <div className="error-banner">{error}</div>}
 
       <div className="ws__body">
+        {tab === "overview" && (
+          /* Обзор отвечает на вопрос «что происходит и что делать дальше»
+             (§4.2): запросы к человеку, изменения кода, результаты агентов и
+             состояние рабочих сред — в этом порядке (§13.2). */
+          <SessionOverview
+            waiting={waiting}
+            runs={runs}
+            streams={overviewPicture.streams}
+            fileCount={totalFiles(overviewPicture)}
+            nodes={nodes}
+            onOpenChanges={() => patch({ tab: "changes" })}
+            onOpenDialog={(agentId) => {
+              if (agentId !== undefined) {
+                const dialog = dialogs.find((item) => item.agent_id === agentId);
+                if (dialog !== undefined) patch({ dialogId: dialog.id });
+              }
+              patch({ tab: "dialog" });
+            }}
+            onAnswer={(item) => {
+              // Ответ прямо из обзора (§10): если запрос открывается без полной
+              // рабочей области — открываем его, иначе ведём в диалог агента.
+              const requestId = item.link?.request_id;
+              if (requestId !== undefined && requestId !== "") {
+                void jumpToRequest(requestId);
+                return;
+              }
+              patch({ tab: "dialog" });
+            }}
+            onOpenTerminals={() => patch({ tab: "terminals" })}
+          />
+        )}
         {tab === "dialog" && (
           /* Диалог занимает всю ширину: держать в одном окне и разговор, и
              дифф смысла нет — они разной природы и мешают друг другу.

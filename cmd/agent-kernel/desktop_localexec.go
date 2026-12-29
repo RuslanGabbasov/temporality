@@ -13,7 +13,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
@@ -91,6 +93,13 @@ const localExecToolTimeout = 5 * time.Minute
 // и честный быстрый отказ лучше многоминутного молчания в диалоге.
 const localExecPickupTimeout = 30 * time.Second
 
+// localExecStaleCheckEvery — как часто в ожидании результата перепроверяется
+// доступность узла (heartbeat). Реже опроса статуса (1 с): чтение реестра —
+// дополнительный запрос к хранилищу, а протухание heartbeat и так измеряется
+// минутами. Быстрее pickup-timeout: недоступная машина выявляется за секунды,
+// а не по истечении 30-секундного ожидания подхвата.
+const localExecStaleCheckEvery = 5 * time.Second
+
 // desktopLocalExec — мост «вызов инструмента → Tool Request → результат».
 type desktopLocalExec struct {
 	runtime desktopRuntimeStore
@@ -109,7 +118,7 @@ type desktopLocalExecutor struct{ x *desktopLocalExec }
 var _ agent.LocalExecutor = desktopLocalExecutor{}
 
 func (a desktopLocalExecutor) RunLocalTool(ctx context.Context, call agent.LocalToolCall) (string, error) {
-	return a.x.runLocal(ctx, call.OwnerID, call.Project,
+	return a.x.runLocalOn(ctx, call.NodeID, call.OwnerID, call.Project,
 		agent.LocalExecToolID(call.ToolName), call.Arguments, call.OperationID, call.RunID)
 }
 
@@ -195,13 +204,50 @@ func desktopExecSafeID(raw string) string {
 	return s
 }
 
-// runLocal — канонический Tool Request и ожидание результата (§5.2 шаги 2–9).
-// При наличии operationID идентификатор запроса детерминирован: повтор
-// активности или повторная доставка склеиваются идемпотентной вставкой —
-// инструмент не исполняется дважды (§5.3).
+// runLocal — вызов «на своей машине» владельца: узел не задан явно, мост
+// выбирает самый свежий узел владельца (pickNode) и дальше идёт по общему
+// пути runLocalOn. Для вызова, адресованного конкретной машине, используется
+// runLocalOn с nodeID цели — подмены узла не происходит (§6.3).
 func (x *desktopLocalExec) runLocal(
 	ctx context.Context,
 	ownerID, projectID, toolID string,
+	args map[string]any,
+	operationID string,
+	runID string,
+) (string, error) {
+	node, err := x.pickNode(ctx, ownerID)
+	if err != nil {
+		return "", err
+	}
+	return x.runLocalOn(ctx, node.ID, ownerID, projectID, toolID, args, operationID, runID)
+}
+
+// executionNodeUnavailableReason — причина недоступности узла по фактическому
+// состоянию реестра (§7.2): отзыв, либо протухший/отсутствующий heartbeat.
+// Пустая строка — узел доступен.
+func executionNodeUnavailableReason(node workspace.DesktopExecutionNode, now time.Time) string {
+	if node.RevokedAt != nil {
+		return "revoked"
+	}
+	if node.LastSeenAt == nil || now.Sub(*node.LastSeenAt) > desktopNodeStaleAfter {
+		return "heartbeat_stale"
+	}
+	return ""
+}
+
+// runLocalOn — канонический Tool Request на ЯВНОМ узле исполнения и ожидание
+// результата (§5.2 шаги 2–9). При наличии operationID идентификатор запроса
+// детерминирован: повтор активности или повторная доставка склеиваются
+// идемпотентной вставкой — инструмент не исполняется дважды (§5.3).
+//
+// Доступность узла проверяется ДО авторизации и создания запроса
+// (docs/universal-workstation-model.md §7.2): недоступная машина — штатный
+// факт реестра, а не таймаут. Раньше запрос создавался и висел 30 с до
+// отказа «not picked up»; теперь агент сразу получает структурный
+// executor_unavailable (§7.3) и решает сам, чем продолжить (§7.5).
+func (x *desktopLocalExec) runLocalOn(
+	ctx context.Context,
+	nodeID, ownerID, projectID, toolID string,
 	args map[string]any,
 	operationID string,
 	runID string,
@@ -221,11 +267,17 @@ func (x *desktopLocalExec) runLocal(
 		}
 		workingDirectory = &cwd
 	}
-	node, err := x.pickNode(ctx, ownerID)
+	node, err := x.runtime.GetExecutionNode(ctx, nodeID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return "", agent.NewExecutorUnavailable(nodeID, workstationTargetID(nodeID), "", true)
+	}
 	if err != nil {
 		return "", err
 	}
 	now := time.Now().UTC()
+	if reason := executionNodeUnavailableReason(node, now); reason != "" {
+		return "", x.failUnavailable(ctx, node, ownerID, toolID, projectID, operationID, runID, now, reason)
+	}
 	hash, err := desktopExecComputeHash(toolID, localExecToolVersion, args, workingDirectory)
 	if err != nil {
 		return "", fmt.Errorf("arguments are not canonicalizable: %w", err)
@@ -332,6 +384,52 @@ func (x *desktopLocalExec) runLocal(
 	return x.await(ctx, opCtx, payload, now.Add(time.Duration(timeout)*time.Second))
 }
 
+// failUnavailable — отказ «среда недоступна» до создания запроса (§7.2/§7.3):
+// событие операции в потоке, запись аудита и структурная ошибка агенту.
+// Мандат не выдаётся, запрос не создаётся — побочных эффектов нет.
+func (x *desktopLocalExec) failUnavailable(
+	ctx context.Context,
+	node workspace.DesktopExecutionNode,
+	ownerID, toolID, projectID, operationID, runID string,
+	now time.Time,
+	reason string,
+) error {
+	opID := operationID
+	if opID == "" {
+		opID = desktopExecID("op-")
+	}
+	opCtx := execstream.OperationContext{
+		OperationID: opID,
+		Name:        executionOperationForTool(toolID, nil),
+		RunID:       runID,
+		TargetID:    workstationTargetID(node.ID),
+		Actor:       execstream.Actor{Type: "agent", ID: "conversation"},
+		User:        node.Owner,
+	}
+	detail := map[string]any{
+		"node_id": node.ID, "tool_id": toolID, "reason": reason,
+		"code": agent.ExecutorUnavailableCode,
+	}
+	if projectID != "" {
+		detail["project"] = projectID
+	}
+	emitExecutionEvent(ctx, nil, execstream.OperationRequested(now, opCtx, detail))
+	emitExecutionEvent(ctx, nil, execstream.OperationFailed(now, opCtx, agent.ExecutorUnavailableCode, detail))
+	// Аудит — опциональная поверхность (тестовые фейки её не несут).
+	if sink, ok := x.runtime.(executionAuditSink); ok {
+		if err := sink.RecordAccessAudit(ctx, node.Owner, "execution.executor_unavailable", "execution_node", node.ID,
+			map[string]any{"tool_id": toolID, "reason": reason, "run_id": runID}); err != nil {
+			slog.Warn("local exec: executor_unavailable audit failed", "node", node.ID, "err", err)
+		}
+	}
+	// Понятное имя машины — как в карточке реестра (id/os), без выдумывания.
+	name := node.ID
+	if os := strings.TrimSpace(node.OS); os != "" {
+		name = node.ID + "/" + os
+	}
+	return agent.NewExecutorUnavailable(node.ID, workstationTargetID(node.ID), name, true)
+}
+
 // await — опрос терминального статуса; отмена контекста останавливает и
 // запрос на узле (§5.3 «корректная отмена»). Терминальные события результата
 // эмитит мост tool request (handleToolRequestResult/finalizeToolRequest) —
@@ -351,18 +449,18 @@ func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.Operation
 	ticker := time.NewTicker(x.poll)
 	defer ticker.Stop()
 	startedObserved := false
-	// Приложение забирает authorized-запрос в работу за секунды (автоисполнитель
-	// опрашивает очередь каждые 5 с). Если за отведённое время статус так и
-	// остался authorized — десктоп-клиент не исполняет операцию (закрыт, не на
-	// связи, среда отключена). Ждать до таймаута инструмента бессмысленно:
-	// ход диалога висел минутами, курсор моргал, ответа не было.
+	// Недоступность выявляется по факту реестра, а не только по подхвату
+	// запроса (§7.2): heartbeat узла протух — машина выключена, уснула или
+	// десктоп потерял соединение. Клиент подтверждает узел каждые 45 с, ядро
+	// считает его недоступным после 2 мин тишины; здесь это читается с
+	// интервалом localExecStaleCheckEvery, чтобы не ходить в хранилище каждый тик.
 	//
-	// Признаком служит именно подхват запроса, а не свежесть heartbeat: клиент
-	// endpoint /heartbeat не вызывает вовсе, и last_seen_at обновляется только
-	// при регистрации узла — проверка «heartbeat не старше 2 минут» отказывала
-	// бы в каждой локальной операции спустя две минуты после старта приложения.
+	// Раньше признаком был только подхват запроса: приложение, которое не
+	// забрало запрос, ожидалось полные 30 с, а операция на машине, уснувшей
+	// уже ПОД запросом, висела до таймаута инструмента.
 	now := time.Now().UTC()
 	pickupDeadline := now.Add(localExecPickupTimeout)
+	nextStaleCheck := now.Add(localExecStaleCheckEvery)
 	for {
 		row, err := x.runtime.GetToolRequest(ctx, requestID)
 		if err == nil {
@@ -382,6 +480,21 @@ func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.Operation
 				}
 				emitLocalToolFacts(factsAt, opCtx, payload, row, "")
 				return localExecNormalize(row)
+			}
+			// Узел пропал ПОД запросом. Запрос ещё не подхвачен (authorized) —
+			// операции не было, закрываем failed и возвращаем retryable (§7.3).
+			// Запрос уже running — исход НЕИЗВЕСТЕН (§16.3): сервер отправил
+			// команду, соединение оборвалось, успела ли она исполниться — не знаем.
+			// Запрос остаётся нетерминальным: поздний результат узла (offline-очередь
+			// десктопа) всё ещё будет принят, а агенту честно сообщаем о неизвестности
+			// и не повторяем команду автоматически.
+			if time.Now().After(nextStaleCheck) {
+				nextStaleCheck = time.Now().Add(localExecStaleCheckEvery)
+				if node, nodeErr := x.runtime.GetExecutionNode(ctx, payload.NodeID); nodeErr == nil {
+					if reason := executionNodeUnavailableReason(node, time.Now().UTC()); reason != "" {
+						return "", x.failNodeLost(ctx, opCtx, payload, row.Status, reason)
+					}
+				}
 			}
 		}
 		select {
@@ -405,20 +518,24 @@ func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.Operation
 			continue
 		case <-ticker.C:
 			// Запрос не подхвачен приложением за отведённое время — отказ
-			// с внятной причиной вместо многоминутного ожидания.
+			// с внятной причиной вместо многоминутного ожидания. Причина та же
+			// (среда недоступна), код — структурный executor_unavailable (§7.3).
 			if !startedObserved && time.Now().After(pickupDeadline) {
 				if current, getErr := x.runtime.GetToolRequest(ctx, requestID); getErr == nil &&
 					current.Status == desktopExecStatusAuthorized {
 					finished := time.Now().UTC()
 					_, _ = x.runtime.UpdateToolRequestStatus(context.Background(), requestID,
 						desktopExecStatusFailed, &finished, nil)
-					reason := "the desktop app did not pick up the local operation — open the Temporality desktop app so it can execute local operations"
-					emitExecutionEvent(context.Background(), nil, execstream.OperationTimeout(finished, opCtx,
-						"not_picked_up", map[string]any{"request_id": requestID}))
+					emitExecutionEvent(context.Background(), nil, execstream.OperationFailed(finished, opCtx,
+						agent.ExecutorUnavailableCode, map[string]any{"request_id": requestID, "node_id": payload.NodeID}))
 					emitLocalToolFacts(finished, opCtx, payload, workspace.DesktopToolRequest{
 						RequestID: requestID, Status: desktopExecStatusFailed, FinishedAt: &finished,
 					}, "not_picked_up")
-					return "", fmt.Errorf("local operation was not picked up: %s", reason)
+					err := agent.NewExecutorUnavailable(payload.NodeID, workstationTargetID(payload.NodeID), "", true)
+					err.Message = fmt.Sprintf("local operation was not picked up: the desktop app did not pick up the local operation — "+
+						"workstation %q is unavailable (open the Temporality desktop app so it can execute local operations). "+
+						"Server tools remain available; history and state are preserved.", payload.NodeID)
+					return "", err
 				}
 			}
 			if time.Now().After(deadline) {
@@ -433,6 +550,62 @@ func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.Operation
 				return "", fmt.Errorf("local tool timed out on the execution node")
 			}
 		}
+	}
+}
+
+// failNodeLost — узел стал недоступным, пока запрос находился в работе (§7.2,
+// §16.3). authorized — операция не начала исполняться: запрос закрывается failed,
+// агенту возвращается retryable-отказ. running — исход неизвестен: запрос
+// остаётся нетерминальным (поздний результат узла будет принят), событие
+// операции несёт outcome=unknown, агенту — не повторять автоматически.
+func (x *desktopLocalExec) failNodeLost(
+	ctx context.Context,
+	opCtx execstream.OperationContext,
+	payload desktopToolRequestPayload,
+	status, reason string,
+) error {
+	at := time.Now().UTC()
+	detail := map[string]any{
+		"request_id": payload.RequestID, "node_id": payload.NodeID,
+		"reason": reason, "code": agent.ExecutorUnavailableCode,
+	}
+	name := payload.NodeID
+	if node, err := x.runtime.GetExecutionNode(ctx, payload.NodeID); err == nil {
+		if os := strings.TrimSpace(node.OS); os != "" {
+			name = payload.NodeID + "/" + os
+		}
+	}
+	if status == desktopExecStatusRunning {
+		// §16.3: сервер отправил команду, соединение оборвалось — успела ли она
+		// исполниться, неизвестно. Не считаем операцию гарантированно невыполненной.
+		detail["outcome"] = "unknown"
+		detail["request_status"] = status
+		emitExecutionEvent(ctx, nil, execstream.OperationFailed(at, opCtx, agent.ExecutorUnavailableCode, detail))
+		x.auditExecutorUnavailable(ctx, opCtx.User, payload, reason, "unknown")
+		return agent.NewExecutorUnavailable(payload.NodeID, workstationTargetID(payload.NodeID), name, false)
+	}
+	// Запрос не подхвачен — исполнения не было, побочных эффектов нет.
+	_, _ = x.runtime.UpdateToolRequestStatus(context.Background(), payload.RequestID,
+		desktopExecStatusFailed, &at, nil)
+	detail["request_status"] = desktopExecStatusFailed
+	emitExecutionEvent(ctx, nil, execstream.OperationFailed(at, opCtx, agent.ExecutorUnavailableCode, detail))
+	emitLocalToolFacts(at, opCtx, payload, workspace.DesktopToolRequest{
+		RequestID: payload.RequestID, Status: desktopExecStatusFailed, FinishedAt: &at,
+	}, agent.ExecutorUnavailableCode)
+	x.auditExecutorUnavailable(ctx, opCtx.User, payload, reason, "not_started")
+	return agent.NewExecutorUnavailable(payload.NodeID, workstationTargetID(payload.NodeID), name, true)
+}
+
+// auditExecutorUnavailable — журнал доступа: отказ по недоступности среды.
+// Поверхность опциональна (тестовые фейки её не несут).
+func (x *desktopLocalExec) auditExecutorUnavailable(ctx context.Context, actor string, payload desktopToolRequestPayload, reason, outcome string) {
+	sink, ok := x.runtime.(executionAuditSink)
+	if !ok {
+		return
+	}
+	if err := sink.RecordAccessAudit(ctx, actor, "execution.executor_unavailable", "execution_node", payload.NodeID,
+		map[string]any{"request_id": payload.RequestID, "tool_id": payload.ToolID, "reason": reason, "outcome": outcome}); err != nil {
+		slog.Warn("local exec: executor_unavailable audit failed", "node", payload.NodeID, "err", err)
 	}
 }
 

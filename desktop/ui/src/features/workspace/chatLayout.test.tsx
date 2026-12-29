@@ -65,7 +65,19 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 8; i += 1) {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 15));
-    });
+    }
+);
+  }
+}
+
+/** Сессия открывается на «Обзоре» (§4.2 ТЗ) — диалог открываем вкладкой. */
+async function openDialogTab(): Promise<void> {
+  const tab = [...container.querySelectorAll('[role="tab"]')].find(
+    (el) => el.textContent?.trim() === "Диалог",
+  );
+  if (tab !== undefined) {
+    await act(async () => (tab as HTMLElement).click());
+    await settle();
   }
 }
 
@@ -116,6 +128,7 @@ async function send(value: string): Promise<void> {
 describe("диалог занимает всю ширину", () => {
   it("чат — единственное содержимое первой вкладки, рядом ничего нет", async () => {
     await render("/Users/dev/Projects/backend");
+    await openDialogTab();
     expect(container.querySelector(".ws__dialog"), "диалог на всю ширину").not.toBeNull();
     expect(container.querySelector(".chat")).not.toBeNull();
     expect(container.querySelector(".changes"), "изменения не висят рядом с разговором").toBeNull();
@@ -124,6 +137,7 @@ describe("диалог занимает всю ширину", () => {
 
   it("изменения открываются своей вкладкой", async () => {
     await render("/Users/dev/Projects/backend");
+    await openDialogTab();
     expect(container.querySelector(".gitdiff"), "diff не показан в диалоге").toBeNull();
     await act(async () => {
       buttons("Изменения")[0]!.click();
@@ -137,6 +151,7 @@ describe("диалог занимает всю ширину", () => {
 describe("фрагменты кода в ответе агента", () => {
   it("упоминания файлов подсвечены прямо в тексте ответа", async () => {
     await render("/Users/dev/Projects/backend");
+    await openDialogTab();
     await send("что изменилось");
     const fragments = [...container.querySelectorAll(".fragment-link")];
     expect(fragments.length, "агент назвал файлы — они подсвечены").toBeGreaterThan(0);
@@ -145,6 +160,7 @@ describe("фрагменты кода в ответе агента", () => {
 
   it("клик по фрагменту открывает вкладку изменений на этом файле", async () => {
     await render("/Users/dev/Projects/backend");
+    await openDialogTab();
     await send("что изменилось");
     const fragment = [...container.querySelectorAll(".fragment-link")].find((node) =>
       node.textContent?.includes("auth/session.ts"),

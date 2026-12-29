@@ -20,7 +20,7 @@ import type { WorkSession } from "../../api/types";
 import { linksOfKind } from "../session/sessionsModel";
 
 /** Вкладки рабочего пространства (§8 ТЗ: диалог, изменения, терминалы). */
-export type WorkspaceTab = "dialog" | "changes" | "terminals";
+export type WorkspaceTab = "overview" | "dialog" | "changes" | "terminals";
 
 /** Персональное рабочее место человека в конкретной сессии. */
 export interface WorkspaceState {

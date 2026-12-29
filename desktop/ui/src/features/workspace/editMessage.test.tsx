@@ -54,7 +54,19 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 8; i += 1) {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 15));
-    });
+    }
+);
+  }
+}
+
+/** Сессия открывается на «Обзоре» (§4.2 ТЗ) — диалог открываем вкладкой. */
+async function openDialogTab(): Promise<void> {
+  const tab = [...container.querySelectorAll('[role="tab"]')].find(
+    (el) => el.textContent?.trim() === "Диалог",
+  );
+  if (tab !== undefined) {
+    await act(async () => (tab as HTMLElement).click());
+    await settle();
   }
 }
 
@@ -110,6 +122,7 @@ function editButtonFor(text: string): HTMLElement {
 describe("правка сообщения и перезапуск разговора", () => {
   it("своё сообщение можно исправить, и разговор идёт с этого шага заново", async () => {
     await render();
+    await openDialogTab();
     await sendMessage("первый вопрос");
     await sendMessage("второй вопрос");
     expect(text()).toContain("первый вопрос");
@@ -148,6 +161,7 @@ describe("правка сообщения и перезапуск разгово
 
   it("правка отменяется и ничего не меняет", async () => {
     await render();
+    await openDialogTab();
     await sendMessage("первый вопрос");
     await sendMessage("второй вопрос");
 
@@ -172,6 +186,7 @@ describe("правка сообщения и перезапуск разгово
 
   it("ответ агента исправить нельзя — кнопки правки на нём нет", async () => {
     await render();
+    await openDialogTab();
     await sendMessage("вопрос");
     const buttons = editButtons();
     // Кнопка есть только на сообщениях человека.
@@ -183,6 +198,7 @@ describe("правка сообщения и перезапуск разгово
 
   it("подсказка в редакторе говорит, что разговор пойдёт заново", async () => {
     await render();
+    await openDialogTab();
     await sendMessage("вопрос");
     await act(async () => {
       editButtonFor("вопрос").click();

@@ -1229,7 +1229,7 @@ func (x *executionRemote) targetsList(ctx context.Context, call agent.RemoteTool
 				continue
 			}
 			seen[target.ID] = true
-			card := executionTargetCard(target)
+			card := x.executionTargetCard(ctx, target)
 			// §9.1: настройки подключения агенту не отдаются — только факт их
 			// наличия, чтобы ненастроенная ssh-среда не выглядела готовой.
 			if isSSHTarget(target) {
@@ -1247,7 +1247,7 @@ func (x *executionRemote) targetCard(ctx context.Context, call agent.RemoteToolC
 		return "", err
 	}
 	if call.ToolName == agent.ExecutionToolTargetsInspect {
-		card := executionTargetCard(target)
+		card := x.executionTargetCard(ctx, target)
 		workspaces, err := x.store.ListExecutionWorkspaces(ctx, target.ID)
 		if err == nil {
 			card["workspaces_count"] = len(workspaces)
@@ -1391,6 +1391,60 @@ func executionTargetCard(target workspace.ExecutionTarget) map[string]any {
 		card["host_home"] = target.HostHome
 	}
 	return card
+}
+
+// executionNodeLookup — опциональная поверхность чтения узла реестра:
+// *workspace.Store её несёт, тестовые фейки — не обязательно.
+type executionNodeLookup interface {
+	GetExecutionNode(ctx context.Context, id string) (workspace.DesktopExecutionNode, error)
+}
+
+// executionTargetCard — карточка цели с состоянием доступности (§5.3
+// universal-workstation-model): агент видит, какая машина сейчас на связи,
+// ещё до вызова инструмента. availability — то же множество, что в реестре
+// Desktop (online/unavailable/degraded/disabled/revoked, §15.4); для целей
+// без узла (ssh/native) состояние выводится из enabled/revoked.
+func (x *executionRemote) executionTargetCard(ctx context.Context, target workspace.ExecutionTarget) map[string]any {
+	card := executionTargetCard(target)
+	availability, reason := x.targetAvailability(ctx, target)
+	card["availability"] = availability
+	if reason != "" {
+		card["availability_reason"] = reason
+	}
+	return card
+}
+
+// targetAvailability — производное состояние доступности цели. Причина
+// недоступности сообщается только если известна (§7.2: не придумывать).
+func (x *executionRemote) targetAvailability(ctx context.Context, target workspace.ExecutionTarget) (string, string) {
+	if target.RevokedAt != nil {
+		return desktopTargetStateRevoked, "registration_revoked"
+	}
+	if !target.Enabled {
+		return desktopTargetStateDisabled, "disabled_by_user"
+	}
+	if target.Type != workspace.TargetTypeWorkstation {
+		return desktopTargetStateOnline, ""
+	}
+	lookup, ok := x.store.(executionNodeLookup)
+	if !ok || target.NodeID == "" {
+		// Узел недоступен для чтения — честно «неизвестно», а не «онлайн».
+		return desktopTargetStateUnavailable, "node_unknown"
+	}
+	node, err := lookup.GetExecutionNode(ctx, target.NodeID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return desktopTargetStateUnavailable, "node_not_registered"
+	}
+	if err != nil {
+		return desktopTargetStateUnavailable, "node_lookup_failed"
+	}
+	if reason := executionNodeUnavailableReason(node, x.now()); reason != "" {
+		return desktopTargetStateUnavailable, reason
+	}
+	if status := strings.TrimSpace(node.SecurityStatus); status != "" && status != "ok" {
+		return desktopTargetStateDegraded, "security_status:" + status
+	}
+	return desktopTargetStateOnline, ""
 }
 
 func executionWorkspaceCard(w workspace.ExecutionWorkspace) map[string]any {
@@ -2624,8 +2678,17 @@ func (x *executionRemote) runOnWorkstation(
 		AgentID:     call.AgentID,
 		OperationID: call.OperationID,
 		RunID:       call.RunID,
+		// Явный узел цели (§6.3): операция для ws-A исполняется на узле A,
+		// а не на самом свежем узле владельца. Скрытого failover нет (§6.4).
+		NodeID: target.NodeID,
 	})
 	if err != nil {
+		// Недоступная среда (§7.3): структурный результат агенту, а не текст
+		// ошибки — ход продолжается доступными инструментами (§7.5). Строка
+		// handle мандата не добавляется: операция не выполнялась.
+		if unavail, ok := agent.AsExecutorUnavailable(err); ok {
+			return unavail.Result(), nil
+		}
 		return "", err
 	}
 	return out + executionHandleLine(mandateID), nil

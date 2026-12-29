@@ -39,6 +39,7 @@ import (
 // реестра и liveness привязанного узла.
 const (
 	desktopTargetStateOnline      = "online"
+	desktopTargetStateDegraded    = "degraded"
 	desktopTargetStateUnavailable = "unavailable"
 	desktopTargetStateDisabled    = "disabled"
 	desktopTargetStateRevoked     = "revoked"
@@ -197,6 +198,8 @@ func sharedExecutionTargets(items []workspace.ExecutionTarget, owners map[string
 // отзыв и отключение — факты строки реестра; доступность workstation
 // выводится из привязанного узла (отозванный или протухший heartbeat →
 // unavailable). Состояние доступности не является состоянием авторизации.
+// degraded (§15.4 universal-workstation-model): соединение есть, но узел
+// сообщает не-ok security status — часть операций может быть недоступна.
 func desktopTargetConnectionState(t workspace.ExecutionTarget, node *workspace.DesktopExecutionNode, now time.Time) string {
 	if t.RevokedAt != nil {
 		return desktopTargetStateRevoked
@@ -208,6 +211,9 @@ func desktopTargetConnectionState(t workspace.ExecutionTarget, node *workspace.D
 		if node == nil || node.RevokedAt != nil || node.LastSeenAt == nil ||
 			now.Sub(*node.LastSeenAt) > desktopNodeStaleAfter {
 			return desktopTargetStateUnavailable
+		}
+		if status := strings.TrimSpace(node.SecurityStatus); status != "" && status != "ok" {
+			return desktopTargetStateDegraded
 		}
 	}
 	return desktopTargetStateOnline

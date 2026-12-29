@@ -394,6 +394,9 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 		}
 		rt := d.desktopRuntime()
 		nodeRevoked := false
+		// Был ли узел недоступен до этой регистрации (протухший heartbeat):
+		// тогда подключение — восстановление, а не рядовой refresh (§8.1).
+		wasStale := false
 		if existing, err := rt.GetExecutionNode(req.Context(), node.ID); err == nil {
 			if existing.Owner != userID {
 				writeError(w, http.StatusConflict, &desktopAPIError{
@@ -404,6 +407,7 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			// Отзыв узла переживает переподключения (§3.5): регистрация
 			// обновляет liveness, но не снимает отзыв и не воссоздаёт среду.
 			nodeRevoked = existing.RevokedAt != nil
+			wasStale = executionNodeUnavailableReason(existing, time.Now().UTC()) == "heartbeat_stale"
 		} else if !errors.Is(err, workspace.ErrNotFound) {
 			writeError(w, http.StatusInternalServerError, err)
 			return
@@ -455,6 +459,12 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			"available_tools": node.AvailableTools,
 			"security_status": node.SecurityStatus,
 		})
+		// Возвращение машины на связь (§8.1): событие восстановления — агент
+		// узнаёт, что инструменты среды снова работают. Нового Run не создаётся,
+		// полномочия не выдаются, история не трогается.
+		if wasStale && !nodeRevoked {
+			d.emitNodeRestored(req.Context(), userID, node)
+		}
 		status := http.StatusCreated
 		if existed {
 			status = http.StatusOK
@@ -586,13 +596,38 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			return
 		}
 		now := time.Now().UTC()
+		// Heartbeat после протухания — возвращение машины на связь (§8.1), а не
+		// рядовое подтверждение: агент получает событие восстановления.
+		wasStale := executionNodeUnavailableReason(workspace.DesktopExecutionNode{
+			LastSeenAt: node.LastSeenAt, RevokedAt: nil,
+		}, now) == "heartbeat_stale"
 		if err := d.desktopRuntime().TouchNodeHeartbeat(req.Context(), nodeID, now); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
 		node.LastSeenAt = &now
 		node.ConnectionState = desktopNodeConnected
+		if wasStale {
+			d.emitNodeRestored(req.Context(), userID, node)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"node": node})
+	})
+}
+
+// emitNodeRestored — машина снова на связи после недоступности (§8.1
+// universal-workstation-model): аудит, событие desktop-потока и обновление
+// состояния workstation-цели в реестре (оно эмитит target.online).
+func (d *desktopAPI) emitNodeRestored(ctx context.Context, userID string, node desktopExecutionNode) {
+	if err := d.store.RecordAccessAudit(ctx, userID, "execution_node.restored",
+		"execution_node", node.ID, map[string]any{"os": node.OS, "client_version": node.ClientVersion}); err != nil {
+		d.log.Warn("desktop: node audit failed", "node", node.ID, "err", err)
+	}
+	d.syncWorkstationTarget(ctx, node, false)
+	d.emitDesktopEvent(ctx, userID, "execution.node_restored", node.ID, map[string]any{
+		"node_id":         node.ID,
+		"os":              node.OS,
+		"available_tools": node.AvailableTools,
+		"security_status": node.SecurityStatus,
 	})
 }
 

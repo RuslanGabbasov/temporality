@@ -1871,6 +1871,12 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 			RunID:       request.RunID,
 		})
 		if err != nil {
+			// Недоступность среды (§7.3 universal-workstation-model): структурный
+			// результат с кодом, а не текст «error: …» — агент видит причину и
+			// признак временности, ход продолжается доступными инструментами.
+			if unavail, ok := AsExecutorUnavailable(err); ok {
+				return ToolResult{Content: unavail.Result()}, nil
+			}
 			return ToolResult{Content: "error: " + err.Error()}, nil
 		}
 		return ToolResult{Content: out}, nil

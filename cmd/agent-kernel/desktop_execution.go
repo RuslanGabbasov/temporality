@@ -1099,6 +1099,18 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 			})
 			return
 		}
+		// Недоступный узел (протухший heartbeat, §7.2): запрос не создаётся —
+		// иначе он висел бы в очереди до pickup-timeout. Код тот же, что агент
+		// получает из моста (executor_unavailable, §7.3).
+		if reason := executionNodeUnavailableReason(workspace.DesktopExecutionNode{
+			LastSeenAt: node.LastSeenAt,
+		}, now); reason == "heartbeat_stale" {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: agent.ExecutorUnavailableCode,
+				Message: "execution node is unavailable: heartbeat is stale; the desktop app is not connected",
+			})
+			return
+		}
 		if !desktopExecCanManage(node.Owner, actorID) {
 			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
 				Code: "node_forbidden", Message: "node belongs to another user",

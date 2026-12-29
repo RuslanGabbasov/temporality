@@ -55,7 +55,19 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 8; i += 1) {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 15));
-    });
+    }
+);
+  }
+}
+
+/** Сессия открывается на «Обзоре» (§4.2 ТЗ) — диалог открываем вкладкой. */
+async function openDialogTab(): Promise<void> {
+  const tab = [...container.querySelectorAll('[role="tab"]')].find(
+    (el) => el.textContent?.trim() === "Диалог",
+  );
+  if (tab !== undefined) {
+    await act(async () => (tab as HTMLElement).click());
+    await settle();
   }
 }
 
@@ -94,6 +106,7 @@ function bodies(): string[] {
 describe("лента диалога", () => {
   it("сообщение и ответ не дублируются, сколько бы раз лента ни перечиталась", async () => {
     await render();
+    await openDialogTab();
     await send("один вопрос");
     const afterFirst = bodies();
     expect(afterFirst.filter((text) => text === "один вопрос")).toHaveLength(1);
@@ -110,6 +123,7 @@ describe("лента диалога", () => {
 
   it("ключи сообщений в ленте уникальны", async () => {
     await render();
+    await openDialogTab();
     await send("вопрос");
     await send("ещё вопрос");
     const articles = [...container.querySelectorAll(".msg")];

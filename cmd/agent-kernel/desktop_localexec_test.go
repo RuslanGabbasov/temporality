@@ -30,7 +30,12 @@ func (f *fakeLocalExecStore) UpsertExecutionNode(context.Context, workspace.Desk
 	return false, nil
 }
 
-func (f *fakeLocalExecStore) GetExecutionNode(context.Context, string) (workspace.DesktopExecutionNode, error) {
+func (f *fakeLocalExecStore) GetExecutionNode(_ context.Context, id string) (workspace.DesktopExecutionNode, error) {
+	for _, node := range f.nodes {
+		if node.ID == id {
+			return node, nil
+		}
+	}
 	return workspace.DesktopExecutionNode{}, workspace.ErrNotFound
 }
 
@@ -78,9 +83,12 @@ func (f *fakeLocalExecStore) UpdateToolRequestStatus(_ context.Context, _, statu
 }
 
 func localExecFixture() *fakeLocalExecStore {
+	// Свежий heartbeat: узел на связи (как после POST /nodes — доступность
+	// проверяется до создания запроса, §7.2).
+	seen := time.Now().UTC()
 	return &fakeLocalExecStore{
 		nodes: []workspace.DesktopExecutionNode{
-			{ID: "node-1", Owner: "alice"},
+			{ID: "node-1", Owner: "alice", OS: "macos", LastSeenAt: &seen},
 		},
 		status: desktopExecStatusCompleted,
 		result: &workspace.DesktopToolResult{Status: desktopExecStatusCompleted, ExitCode: localIntPtr(0), Output: "hello"},

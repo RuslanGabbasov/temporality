@@ -70,7 +70,19 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 8; i += 1) {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 15));
-    });
+    }
+);
+  }
+}
+
+/** Сессия открывается на «Обзоре» (§4.2 ТЗ) — диалог открываем вкладкой. */
+async function openDialogTab(): Promise<void> {
+  const tab = [...container.querySelectorAll('[role="tab"]')].find(
+    (el) => el.textContent?.trim() === "Диалог",
+  );
+  if (tab !== undefined) {
+    await act(async () => (tab as HTMLElement).click());
+    await settle();
   }
 }
 
@@ -106,6 +118,7 @@ function buttons(label: string): HTMLElement[] {
 describe("рабочее место разработчика (§5, §8)", () => {
   it("диалог занимает всю ширину, а не делит экран с изменениями", async () => {
     await render(sessionA);
+    await openDialogTab();
     // Держать в одном окне и разговор, и дифф смысла нет: они разной природы
     // и мешают друг другу. Диалог — единственное содержимое первой вкладки.
     expect(container.querySelector(".chat"), "диалог с агентом на экране").not.toBeNull();
@@ -116,6 +129,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
 
   it("diff открывается во вкладке «Изменения», а не рядом с разговором (§8.3)", async () => {
     await render(sessionA);
+    await openDialogTab();
     await act(async () => {
       buttons("Изменения")[0]!.click();
     });
@@ -128,10 +142,12 @@ describe("рабочее место разработчика (§5, §8)", () => 
 
   it("не смешивает контексты двух сессий (§6)", async () => {
     await render(sessionA);
+    await openDialogTab();
     expect(text()).toContain("Исправление авторизации");
     const dialogA = container.querySelector(".chat__dialog-title")?.textContent ?? container.querySelector(".chat__dialog-select")?.textContent;
 
     await render(sessionB);
+    await openDialogTab();
     expect(text()).toContain("Переработка интерфейса");
     // Работа сессии A не подмешивается в сессию B.
     expect(text()).not.toContain("Исправление авторизации");
@@ -152,6 +168,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
 
   it("отправка сообщения уходит агенту и появляется в ленте (§8.1)", async () => {
     await render(sessionA);
+    await openDialogTab();
     const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
     expect(input, "поле ввода агенту есть на экране").not.toBeNull();
     const before = container.querySelectorAll(".msg").length;
@@ -175,6 +192,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
 
   it("черновик сообщения переживает переключение сессий (§4.4)", async () => {
     await render(sessionA);
+    await openDialogTab();
     const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
@@ -184,6 +202,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
     await settle();
 
     await render(sessionB);
+    await openDialogTab();
     await render(sessionA);
     const restored = container.querySelector(".chat__input") as HTMLTextAreaElement;
     expect(restored.value).toBe("недописанная мысль");
@@ -191,6 +210,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
 
   it("вкладки переключают представление, не теряя сессию", async () => {
     await render(sessionA);
+    await openDialogTab();
     await act(async () => {
       buttons("Терминалы")[0]!.click();
     });
@@ -216,6 +236,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
       links: [],
     } as unknown as WorkSession;
     await render(emptySession);
+    await openDialogTab();
     const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
     expect(input, "поле ввода есть и без диалогов").not.toBeNull();
 
@@ -237,6 +258,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
 
   it("каталог, названный в чате, появляется в папках сессии", async () => {
     await render(sessionB);
+    await openDialogTab();
     const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
@@ -254,6 +276,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
 
   it("имя сессии задаётся кликом по заголовку (§5.1)", async () => {
     await render(sessionA);
+    await openDialogTab();
     expect(container.querySelector(".ws__rename")).not.toBeNull();
 
     await act(async () => {
@@ -282,6 +305,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
 
   it("Escape в переименовании возвращает прежнее имя", async () => {
     await render(sessionA);
+    await openDialogTab();
     const before = container.querySelector(".ws__title h1")?.textContent;
     await act(async () => {
       (container.querySelector(".ws__rename") as HTMLElement).click();
@@ -306,6 +330,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
   // блокирующий путь интерфейса».
   it("без каталога работа не блокируется — чат занимает всё место", async () => {
     await render(sessionB);
+    await openDialogTab();
     // Ни заглушки на пол-экрана, ни требования сначала указать папку.
     expect(text()).not.toContain("Рабочая копия не выбрана");
     expect(container.querySelector(".ws__dialog"), "диалог занимает всю ширину").not.toBeNull();
