@@ -1215,13 +1215,14 @@ impl ServerApiClient {
         cmd: &protocol::api::HITLDecisionCommand,
     ) -> Result<(), ServerApiError> {
         let body = to_value(cmd)?;
-        let path = format!("/v1/desktop/hitl/{}/decision", cmd.decision.request_id.as_str());
-        match self.fire("POST", &path, Some(&body)).await {
-            Err(ServerApiError::NotFound(_)) => {
-                self.fire("POST", "/v1/desktop/hitl.decide", Some(&body)).await
-            }
-            other => other,
-        }
+        // id запроса кодируется, как и везде в путях: он приходит от ядра
+        // составным — «trigger-…/turn/26/call_…» — и слэши в нём без
+        // кодирования превращали путь в несколько сегментов. Маршрут
+        // /v1/desktop/hitl/{id}/decision на такой путь не отвечал, сервер
+        // отдавал текстовый 404, а клиент принимал его за обрыв связи и
+        // сообщал «ответ уйдёт при восстановлении связи» — при живой связи.
+        let path = format!("/v1/desktop/hitl/{}/decision", encode_query(cmd.decision.request_id.as_str()));
+        self.fire("POST", &path, Some(&body)).await
     }
 
     /// `GET /v1/desktop/workspaces` — workspace владельца/участника.
@@ -2427,6 +2428,12 @@ fn decode_list<T: DeserializeOwned>(value: Value, keys: &[&str]) -> Result<Vec<T
     )))
 }
 
+/// Обёртка для тестов: классификация ответа по коду снаружи модуля.
+#[cfg(test)]
+pub(crate) fn status_error_for_tests(status: u16, value: &Value) -> ServerApiError {
+    status_error(status, value)
+}
+
 fn status_error(status: u16, value: &Value) -> ServerApiError {
     let code = value.get("code").and_then(Value::as_str).unwrap_or_default();
     let message = value
@@ -2634,6 +2641,69 @@ mod tests {
         let request = requests.lock().unwrap()[0].clone();
         assert!(request.starts_with("POST /v1/desktop/tasks HTTP/1.1"), "{request}");
         assert!(request.contains("\"text\":\"Из сервера\""), "{request}");
+    }
+
+    #[tokio::test]
+    async fn hitl_decision_encodes_request_id_in_the_path() {
+        // Ядро отдаёт составной id: «trigger-…/turn/26/call_…». Без
+        // кодирования слэшей путь распадался на несколько сегментов, маршрут
+        // /v1/desktop/hitl/{id}/decision не совпадал, и сервер отвечал
+        // текстовым 404. Клиент принимал это за обрыв связи и сообщал «ответ
+        // уйдёт при восстановлении связи» — при живой связи.
+        let (port, requests) = fake_server(vec![response("200 OK", r#"{"ok":true}"#)]).await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        let request_id = "trigger-azure-pr-update-20261021-120934-be5050a4f388/turn/26/call_499fcf26f8174a64a75cbc15";
+        let cmd = protocol::api::HITLDecisionCommand {
+            decision: protocol::hitl::HITLDecision {
+                request_id: protocol::ids::ApprovalId::new(request_id),
+                decision: protocol::hitl::HITLDecisionKind::Approve,
+                decided_by: "user".into(),
+                decided_at: chrono::Utc::now(),
+                comment: None,
+                granted_mandate_id: None,
+                requested_changes: None,
+                response: Some("−5 остаётся: добавить тесты".into()),
+            },
+        };
+        api.hitl_decision(&cmd).await.expect("решение должно уйти");
+
+        let request = requests.lock().unwrap()[0].clone();
+        assert!(
+            request.starts_with(
+                "POST /v1/desktop/hitl/trigger-azure-pr-update-20261021-120934-be5050a4f388%2Fturn%2F26%2Fcall_499fcf26f8174a64a75cbc15/decision HTTP/1.1"
+            ),
+            "слэши в id должны быть закодированы: {request}",
+        );
+    }
+
+    #[tokio::test]
+    async fn hitl_decision_with_slashes_is_not_reported_as_offline() {
+        // Даже когда сервер отвечает текстовым 404, решение не должно
+        // превращаться в «нет связи»: ответ получен.
+        let (port, _requests) =
+            fake_server(vec![response("404 Not Found", "404 page not found")]).await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        let cmd = protocol::api::HITLDecisionCommand {
+            decision: protocol::hitl::HITLDecision {
+                request_id: protocol::ids::ApprovalId::new("a/b"),
+                decision: protocol::hitl::HITLDecisionKind::Reject,
+                decided_by: "user".into(),
+                decided_at: chrono::Utc::now(),
+                comment: None,
+                granted_mandate_id: None,
+                requested_changes: None,
+                response: None,
+            },
+        };
+        let error = api.hitl_decision(&cmd).await.expect_err("404 — это отказ");
+        assert!(
+            !error.is_offline(),
+            "полученный ответ сервера не означает отсутствие связи: {error:?}",
+        );
+        assert!(
+            matches!(error, ServerApiError::NotFound(_)),
+            "текстовый 404 — это «не найдено»: {error:?}",
+        );
     }
 
     #[tokio::test]

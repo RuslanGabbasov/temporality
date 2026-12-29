@@ -109,6 +109,8 @@ export interface DecisionDraft {
   comment?: string;
   requested_changes?: string;
   granted_mandate_id?: MandateId;
+  /** Выбранный вариант ответа на вопрос агента (H-05): уходит в Response. */
+  response?: string;
 }
 
 /** Построить решение пользователя для отправки командой `decide_hitl`. */
@@ -125,6 +127,7 @@ export function makeDecision(
     decided_by: decidedBy,
     decided_at: decidedAt.toISOString(),
     comment: draft.comment,
+    response: draft.response,
     granted_mandate_id: draft.granted_mandate_id,
     requested_changes: draft.requested_changes,
   };

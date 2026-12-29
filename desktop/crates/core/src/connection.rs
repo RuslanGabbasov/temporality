@@ -33,6 +33,11 @@ pub enum ConnectionError {
     Auth(String),
     #[error("transport: {0}")]
     Transport(String),
+    /// Ответ получен, но разобрать его не удалось: нарушение протокола, а не
+    /// отсутствие связи. Раньше такие ответы шли в Transport и означали
+    /// «сервер недоступен», хотя связь была.
+    #[error("protocol: {0}")]
+    Protocol(String),
     #[error("api: {code}: {message}", code = .0.code, message = .0.message)]
     Api(protocol::api::ApiError),
 }

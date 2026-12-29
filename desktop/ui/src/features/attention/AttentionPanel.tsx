@@ -78,8 +78,8 @@ export function AttentionPanel({ onClose, onOpenSession }: AttentionPanelProps) 
     setExpandedId((prev) => (prev === id ? undefined : id));
   };
 
-  const decide = (item: WaitingItem, kind: HITLDecisionKind): void => {
-    void waitingStore.decide(item, kind, {}, "user");
+  const decide = (item: WaitingItem, kind: HITLDecisionKind, response?: string): void => {
+    void waitingStore.decide(item, kind, response === undefined ? {} : { response }, "user");
   };
 
   // Артефакт и задача решаются тем же стором, что и запрос к человеку:
@@ -135,6 +135,27 @@ export function AttentionPanel({ onClose, onOpenSession }: AttentionPanelProps) 
                     </span>
                   </span>
                 </button>
+                {/* Вопрос агента: варианты ответа видны сразу, без раскрытия
+                    строки. Отвечать на вопрос — основное действие карточки, и
+                    прятать варианты под спойлер значило заставлять человека
+                    делать лишний клик каждый раз. Нажатие отправляет агенту
+                    выбранный вариант. */}
+                {item.kind === "hitl" && item.request !== undefined && (item.request.affected_resources ?? []).length > 0 && (
+                  <div className="attention__quick-options" role="group" aria-label={t("attention.options")}>
+                    <span className="attention__quick-label">{t("attention.options")}</span>
+                    {(item.request.affected_resources ?? []).map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        className="attention__option"
+                        disabled={item.submitting === true}
+                        onClick={() => decide(item, "approve", option)}
+                      >
+                        {option}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="attention__row-actions">
                   {/* §5.3: быстрый ответ прямо из очереди, без открытия сессии. */}
                   {item.kind === "hitl" && item.request !== undefined && (

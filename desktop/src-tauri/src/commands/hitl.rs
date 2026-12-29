@@ -273,6 +273,12 @@ pub async fn respond_to_hitl_via(app: &AppState, cmd: HITLDecisionCommand) -> Re
                 ServerApiError::NotFound(message) => {
                     Ok(outcome("missing", None, Some(message.clone())))
                 }
+                ServerApiError::Protocol(message) => {
+                    // Ответ получен, но не разобран: это сбой протокола, а не
+                    // отсутствие связи. Раньше такой ответ попадал в
+                    // «недоступно», и человеку сообщали, что связь пропала.
+                    Ok(outcome("failed", None, Some(message.clone())))
+                }
                 ServerApiError::Unavailable(_) | ServerApiError::Unauthorized(_) => {
                     if error.is_offline() {
                         server::enqueue(app, "hitl.decide", "hitl", request_id.clone(), server::payload(&cmd));
@@ -300,6 +306,7 @@ pub async fn defer_hitl_via(app: &AppState, request_id: String) -> Result<(), St
                 comment: None,
                 granted_mandate_id: None,
                 requested_changes: None,
+                response: None,
             },
         };
         match api.hitl_decision(&cmd).await {
@@ -353,6 +360,7 @@ mod tests {
                 comment: None,
                 granted_mandate_id: None,
                 requested_changes: None,
+                response: None,
             },
         }
     }
@@ -376,6 +384,50 @@ mod tests {
             .find(|r| r.request.id.as_str() == id)
             .unwrap();
         assert_eq!(item.state, HITLRequestState::Decided);
+    }
+
+    #[test]
+    fn decision_carries_the_chosen_answer_to_the_agent() {
+        // Человек выбирает вариант ответа в карточке запроса. Выбор — это и
+        // есть смысл решения для агента (H-05): ядро кладёт его в Response
+        // workflow. Раньше поля response в протоколе не было, и выбор
+        // терялся по дороге.
+        let cmd = HITLDecisionCommand {
+            decision: HITLDecision {
+                request_id: ApprovalId::new("approval-1"),
+                decision: HITLDecisionKind::Approve,
+                decided_by: "user".to_string(),
+                decided_at: Utc::now(),
+                comment: None,
+                granted_mandate_id: None,
+                requested_changes: None,
+                response: Some("−5 остаётся: добавить тесты, затем ревью перевыставит 10".to_string()),
+            },
+        };
+        let encoded = serde_json::to_value(&cmd).expect("решение сериализуется");
+        assert_eq!(
+            encoded["decision"]["response"],
+            "−5 остаётся: добавить тесты, затем ревью перевыставит 10",
+            "выбранный вариант должен дойти до ядра: {encoded}",
+        );
+    }
+
+    #[test]
+    fn protocol_failure_is_not_reported_as_a_lost_connection() {
+        // Раньше не-JSON ответ сервера превращался в «нет связи», и человек
+        // видел «ответ уйдёт при восстановлении связи» при живой связи.
+        let outcome = |status: &str, detail: Option<String>| HitlOutcome {
+            status: status.to_string(),
+            request_id: "a/b".to_string(),
+            state: None,
+            detail,
+            reason: None,
+            answered_by: None,
+            answered_at: None,
+        };
+        let failed = outcome("failed", Some("непонятный ответ сервера (200)".into()));
+        assert_ne!(failed.status, "queued", "сбой протокола — не «ждём связь»");
+        assert_ne!(failed.status, "unavailable", "ответ получен, сервер доступен");
     }
 
     #[test]

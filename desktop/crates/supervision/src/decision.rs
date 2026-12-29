@@ -359,6 +359,7 @@ mod tests {
             comment: None,
             granted_mandate_id: None,
             requested_changes: None,
+            response: None,
         }
     }
 

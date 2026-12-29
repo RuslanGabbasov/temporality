@@ -1,8 +1,13 @@
 /**
  * Подробности запроса к человеку (§5.3 ТЗ next-ux-refactoring2).
  *
- * Раскрывается по требованию прямо в очереди: кто спрашивает, зачем, что
- * произойдёт и чем грозит отказ. Отдельной «страницы согласования» нет.
+ * «Неудобно отвечать на HITL-запросы агента: варианты ответов скрыты под
+ * спойлером, а когда его разворачиваешь, текст дублируется дважды.»
+ *
+ * Поэтому здесь только то, чего нет в строке очереди: кто спрашивает, чем
+ * грозит отказ и каков риск. Варианты ответа показаны прямо в строке, сразу
+ * и без раскрытия, — повторять их в карточке значило бы вернуть то самое
+ * дублирование, на которое человек и жаловался.
  */
 
 import type { HITLDecisionKind } from "../../api/types";
@@ -12,40 +17,18 @@ import type { WaitingItem } from "./aggregate";
 
 export interface AttentionCardProps {
   item: WaitingItem;
-  onDecide: (kind: HITLDecisionKind) => void;
+  onDecide: (kind: HITLDecisionKind, response?: string) => void;
 }
 
-export function AttentionCard({ item, onDecide }: AttentionCardProps) {
+export function AttentionCard({ item }: AttentionCardProps) {
   const { t } = useLocale();
   const request = item.request;
   if (request === undefined) return null;
-  const options = request.affected_resources ?? [];
   return (
     <div className="attention__card">
       <dl className="kv">
         <dt>{t("attention.who")}</dt>
         <dd>{request.requester}</dd>
-        <dt>{t("attention.why")}</dt>
-        <dd>{request.reason}</dd>
-        <dt>{t("attention.effect")}</dt>
-        <dd>{request.effect_summary}</dd>
-        {options.length > 0 && (
-          <>
-            <dt>{t("attention.options")}</dt>
-            <dd className="attention__options">
-              {options.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  className="attention__option"
-                  onClick={() => onDecide("approve")}
-                >
-                  {option}
-                </button>
-              ))}
-            </dd>
-          </>
-        )}
         <dt>{t("attention.risk")}</dt>
         <dd>
           <Badge tone={request.critical ? "danger" : "neutral"}>{request.risk}</Badge>

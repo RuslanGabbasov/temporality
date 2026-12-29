@@ -242,6 +242,7 @@ mod tests {
             comment: Some("approved for task-1".into()),
             granted_mandate_id: None,
             requested_changes: None,
+            response: None,
         });
         log.append(entry, Utc::now());
         let stored = &log.entries()[0].record;

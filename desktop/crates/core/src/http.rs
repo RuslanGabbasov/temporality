@@ -304,31 +304,40 @@ fn parse_response(raw: &[u8]) -> Result<(u16, Value), ConnectionError> {
     let value = if body.is_empty() {
         Value::Null
     } else {
-        serde_json::from_slice(&body).map_err(|e| {
-            // HTML вместо JSON — обычно URL указывает на веб-интерфейс (debugger),
-            // а не на API: в docker-compose API живёт по пути /kernel-api.
-            let preview = String::from_utf8_lossy(&body[..body.len().min(120)]).trim().to_string();
-            if preview.starts_with('<') {
-                ConnectionError::Transport(format!(
-                    "сервер вернул HTML вместо JSON: URL указывает на веб-интерфейс, а не на API; для agent-kernel через debugger добавьте путь /kernel-api (иначе — порт 8090). Фрагмент ответа: {preview}"
-                ))
-            } else if status == 404 {
-                // «404 page not found» — обычный текст, а не JSON. Раньше это
-                // превращалось в «invalid http body: trailing characters at
-                // line 1 column 5», и человек видел бессмыслицу вместо
-                // понятного «сервер этого не умеет». Так отвечает старое ядро,
-                // в котором нужного маршрута ещё нет.
-                ConnectionError::Transport(
-                    "сервер не знает эту операцию (404): похоже, на сервере старая версия ядра — обновите её. Ответ сервера: ".to_string()
-                        + &preview,
-                )
-            } else {
-                // Любой другой не-JSON ответ показываем вместе с его текстом:
-                // «trailing characters at line 1 column 5» без фрагмента
-                // ответа не говорит человеку ничего.
-                ConnectionError::Transport(format!("непонятный ответ сервера ({status}): {preview} ({e})"))
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(value) => value,
+            Err(error) => {
+                // Тело не JSON. Это НЕ обрыв связи: ответ получен, и код
+                // ответа известен. Раньше любой такой ответ становился
+                // Transport-ошибкой, то есть «сервер недоступен», и человек
+                // видел «ответ уйдёт при восстановлении связи» при живой
+                // связи.
+                let preview = String::from_utf8_lossy(&body[..body.len().min(120)]).trim().to_string();
+                if (200..300).contains(&status) {
+                    // Успешный ответ, который не разобрать, — нарушение
+                    // протокола, а не успешное выполнение.
+                    return Err(ConnectionError::Protocol(if preview.starts_with('<') {
+                        // HTML вместо JSON — обычно URL указывает на
+                        // веб-интерфейс (debugger), а не на API: в
+                        // docker-compose API живёт по пути /kernel-api.
+                        format!(
+                            "сервер вернул HTML вместо JSON: URL указывает на веб-интерфейс, а не на API; для agent-kernel через debugger добавьте путь /kernel-api (иначе — порт 8090). Фрагмент ответа: {preview}"
+                        )
+                    } else {
+                        format!("непонятный ответ сервера ({status}): {preview} ({error})")
+                    }));
+                }
+                // Не-2xx: классификацию делает код ответа, а текст тела
+                // уходит в message. «404 page not found» так и остаётся 404,
+                // а не превращается в «нет связи».
+                let message = if preview.is_empty() {
+                    format!("пустой ответ сервера ({status}): {error}")
+                } else {
+                    preview
+                };
+                serde_json::json!({ "message": message })
             }
-        })?
+        }
     };
     Ok((status, value))
 }
@@ -598,37 +607,58 @@ mod tests {
         assert_eq!(value["a"], 1);
     }
 
-    /// «404 page not found» — обычный текст, а не JSON. Раньше клиент
-    /// показывал человеку «invalid http body: trailing characters at line 1
-    /// column 5» вместо понятного «сервер не знает эту операцию». Именно так
-    /// отвечает старое ядро, в котором нужного маршрута ещё нет.
+    /// «404 page not found» — обычный текст, а не JSON. Раньше клиент показывал
+    /// человеку «invalid http body: trailing characters at line 1 column 5»
+    /// вместо понятного «сервер не знает эту операцию». Важно и то, чем такой
+    /// ответ НЕ является: он не означает обрыв связи. Ответ получен, код
+    /// известен — классификацию делает код, а не формат тела.
     #[test]
-    fn plain_text_404_is_reported_in_human_words() {
+    fn plain_text_404_is_classified_by_status_not_as_connection_loss() {
         let raw = b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 19\r\n\r\n404 page not found";
-        let error = parse_response(raw).expect_err("не-JSON ответ — это ошибка");
+        let (status, value) = parse_response(raw).expect("ответ получен — это не ошибка транспорта");
+        assert_eq!(status, 404);
+        assert_eq!(value["message"], "404 page not found");
+
+        // Дальше классифицирует код ответа: 404 — «не найдено», а не «нет связи».
+        let error = crate::serverapi::status_error_for_tests(status, &value);
+        assert!(
+            matches!(error, crate::serverapi::ServerApiError::NotFound(_)),
+            "текстовый 404 должен быть «не найдено», а не обрывом связи: {error:?}",
+        );
+        assert!(!error.is_offline(), "полученный ответ не означает потерю связи");
+    }
+
+    /// Успешный ответ с HTML — это неверный адрес (веб-интерфейс вместо API),
+    /// и тем более не обрыв связи.
+    #[test]
+    fn html_in_successful_response_is_a_protocol_error_not_connection_loss() {
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 22\r\n\r\n<html>debugger</html>";
+        let error = parse_response(raw).expect_err("HTML вместо JSON на 200 — ошибка протокола");
+        assert!(
+            matches!(error, ConnectionError::Protocol(_)),
+            "должно быть Protocol, а не Transport: {error:?}",
+        );
         let message = error.to_string();
+        assert!(message.contains("kernel-api"), "человеку нужен путь до API: {message}");
         assert!(
-            message.contains("не знает эту операцию"),
-            "человеку нужно понятное объяснение, а не разбор JSON: {message}",
-        );
-        assert!(
-            message.contains("404 page not found"),
-            "в ответе должен быть виден и сам ответ сервера: {message}",
-        );
-        assert!(
-            !message.contains("trailing characters"),
-            "внутренности разбора JSON человеку показывать не нужно: {message}",
+            !matches!(error, ConnectionError::Transport(_)),
+            "и тем более не «связи нет»",
         );
     }
 
-    /// Любой другой не-JSON ответ тоже показывается с его текстом, а не голым
-    /// сообщением разбора.
+    /// Не-JSON тело ошибки классифицируется по коду ответа и сохраняет свой текст.
     #[test]
-    fn non_json_response_keeps_its_text() {
+    fn non_json_error_body_is_classified_by_status_and_keeps_its_text() {
         let raw = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 11\r\n\r\nbad gateway";
-        let message = parse_response(raw).expect_err("не-JSON — ошибка").to_string();
+        let (status, value) = parse_response(raw).expect("ответ получен");
+        assert_eq!(status, 502);
+        assert_eq!(value["message"], "bad gateway");
+
+        let error = crate::serverapi::status_error_for_tests(status, &value);
+        let message = error.to_string();
         assert!(message.contains("bad gateway"), "{message}");
         assert!(message.contains("502"), "{message}");
+        assert!(!error.is_offline(), "502 — это ответ сервера, а не отсутствие связи");
     }
 
     #[test]

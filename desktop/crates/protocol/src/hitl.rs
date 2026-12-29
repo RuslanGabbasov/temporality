@@ -76,6 +76,12 @@ pub struct HITLDecision {
     pub decided_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// Ответ на вопрос агента: выбранный вариант или свободный текст (H-05).
+    /// Сервер кладёт его в Response workflow и считает основным смыслом
+    /// решения («ответ на вопрос — основной смысл решения»). Без этого поля
+    /// выбор варианта в карточке запроса терялся по дороге в ядро.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<String>,
     /// Мандат, выданный при GrantScopedPermission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted_mandate_id: Option<MandateId>,

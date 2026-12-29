@@ -129,6 +129,7 @@ pub fn defer(request: &HITLRequest, ctx: &DeferContext, decided_by: &str) -> HIT
             .map(|alt| format!("safe alternative while waiting: {alt}")),
         granted_mandate_id: None,
         requested_changes: None,
+        response: None,
     }
 }
 
@@ -222,6 +223,7 @@ mod tests {
             comment: None,
             granted_mandate_id: None,
             requested_changes: None,
+            response: None,
         }
     }
 
