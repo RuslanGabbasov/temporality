@@ -565,6 +565,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Цвета — это escape-последовательности в потоке вывода: если PTY или
+    /// чтение их теряют, терминал остаётся бесцветным без единой ошибки.
+    #[test]
+    fn keeps_ansi_color_sequences_in_the_output() {
+        let registry = TerminalRegistry::new();
+        let dir = temp_dir("ansi");
+        let (sink, rx) = collecting_sink();
+
+        let info = registry
+            .open("wsess-a", &dir.to_string_lossy(), 80, 24, sink)
+            .expect("терминал открывается");
+        registry
+            .write(&info.id, "printf '\\033[31mansi-red\\033[0m\\n'\n")
+            .expect("ввод принимается");
+        assert!(
+            wait_for(&rx, "\u{1b}[31mansi-red\u{1b}[0m"),
+            "оболочка отдаёт цвета как есть: ESC, а не заменённый символ"
+        );
+
+        // Цвет включают только те инструменты, которым виден настоящий терминал:
+        // без TERM=xterm-256color в окружении запущенного из Finder приложения
+        // git и ls молча печатают чёрным по белому.
+        registry
+            .write(&info.id, "printf 'TERM=%s\\n' \"$TERM\"\n")
+            .expect("ввод принимается");
+        assert!(wait_for(&rx, "TERM=xterm-256color"), "оболочка видит TERM=xterm-256color");
+
+        registry.close_session("wsess-a");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Несуществующий каталог — честный отказ, а не молчаливый запуск в корне.
     #[test]
     fn refuses_a_missing_working_directory() {
