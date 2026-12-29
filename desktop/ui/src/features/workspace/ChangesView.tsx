@@ -21,6 +21,7 @@ import { checkoutDiff, inspectCheckout } from "../environment/repos/api";
 import { GitDiff } from "./GitDiff";
 import { FolderPicker } from "./FolderPicker";
 import { loadWorkspaceState, saveWorkspaceState } from "./model";
+import type { FragmentRef } from "./fragments";
 
 export interface ChangesViewProps {
   sessionId: string;
@@ -28,9 +29,14 @@ export interface ChangesViewProps {
   checkouts: RepositoryCheckout[];
   /** Каталоги сессии, выбранные человеком: их может не быть вовсе. */
   folders: string[];
-  /** Компактный вид для вкладки «Диалог»: один файл и его diff. */
+  /** Компактный вид: один файл и его diff. */
   compact?: boolean;
   onAttach: (path: string) => void;
+  /**
+   * Фрагмент кода, открытый из чата: вкладка сразу показывает этот файл и
+   * прокручивает к названной строке, а не открывает всё подряд.
+   */
+  focusFragment?: FragmentRef;
   /**
    * Есть ли что показывать. Каталог может быть указан, но git в нём не быть —
    * тогда панель изменений показывает только извинение, и держать ради неё
@@ -39,7 +45,7 @@ export interface ChangesViewProps {
   onAvailabilityChange?: (available: boolean) => void;
 }
 
-export function ChangesView({ sessionId, checkouts, folders, compact = false, onAttach, onAvailabilityChange }: ChangesViewProps) {
+export function ChangesView({ sessionId, checkouts, folders, compact = false, onAttach, onAvailabilityChange, focusFragment }: ChangesViewProps) {
   const { t } = useLocale();
   const [states, setStates] = useState<Record<string, CheckoutGitState>>({});
   const [selectedPath, setSelectedPath] = useState<string | undefined>(
@@ -113,6 +119,33 @@ export function ChangesView({ sessionId, checkouts, folders, compact = false, on
     },
     [sessionId],
   );
+
+  // Фрагмент, открытый из чата, ведёт прямо к своему файлу: человек кликнул
+  // по «auth/session.ts:42» в ответе агента и должен увидеть именно этот файл,
+  // а не список изменений с начала.
+  useEffect(() => {
+    if (focusFragment === undefined) return;
+    const wanted = focusFragment.path;
+    if (wanted === "") return;
+    setSelectedFile(wanted);
+    saveWorkspaceState(sessionId, { file: wanted });
+    // Если такого файла в текущем каталоге нет, он мог быть изменён в другой
+    // рабочей копии сессии — откроем её.
+    const owner = paths.find((entry) => files.includes(wanted) && entry.path === selectedPath);
+    if (owner === undefined) {
+      const withFile = paths.find((entry) => entry.path === wanted || wanted.startsWith(`${entry.path}/`));
+      if (withFile !== undefined && withFile.path !== selectedPath) setSelectedPath(withFile.path);
+    }
+    // Прокрутка к строке — после того как diff отрисуется.
+    if (focusFragment.line !== undefined) {
+      const line = focusFragment.line;
+      window.setTimeout(() => {
+        const node = document.querySelector(`[data-line="${line}"]`);
+        node?.scrollIntoView({ block: "center" });
+      }, 60);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusFragment?.path, focusFragment?.line]);
 
   useEffect(() => {
     if (selectedPath === undefined) return;

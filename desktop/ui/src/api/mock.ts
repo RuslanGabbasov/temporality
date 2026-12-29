@@ -1060,6 +1060,8 @@ export class MockDesktopClient implements DesktopClient {
             "Что сделано:",
             "",
             `- Проверил каталог \`${folderFor(dialogId)}\`.`,
+            "- Посмотрел auth/session.ts — время истечения сравнивалось в секундах, а возвращалось как есть.",
+            "- Исправил сравнение в src/sync.rs:42 и добавил тест в auth/session.test.ts.",
             "- Прочитал `git status` — есть незакоммиченные правки.",
             "",
             "```sh",

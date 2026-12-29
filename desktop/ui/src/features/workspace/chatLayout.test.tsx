@@ -1,18 +1,16 @@
 // @vitest-environment jsdom
 /**
- * Диалог с агентом: ширина чата и разметка ответов.
+ * Диалог с агентом и переход от разговора к коду.
  *
- * Две жалобы человека: «очень узкое окошко для чата» и «не поддерживается
- * рендер маркдауна».
+ * «Не имеет смысла держать на одном окне и чат и изменения. В самом чате
+ * подсветил небольшой фрагмент, над которым работал агент, и по клику
+ * открываешь соседнюю вкладку в нужном месте.»
  *
- * Ширина. Раньше доля чата была жёстко задана в css, и он получал треть
- * экрана, а рядом стояла панель изменений, в которой при каталоге без git
- * было одно извинение «изменения кода здесь показать не получится».
- * Теперь граница перетаскивается и запоминается, а если показывать в панели
- * нечего — чат занимает всю ширину.
- *
- * Разметка. Ответ агента приходит markdown-ом, а показывался как текст, и
- * «**Что произошло**» было видно вместе со звёздочками.
+ * Отсюда два правила, которые здесь закреплены:
+ * 1. Диалог занимает всю ширину своей вкладки. Изменения — отдельная вкладка.
+ * 2. Упоминания файлов в ответе агента становятся небольшими подсвеченными
+ *    фрагментами, и клик по ним открывает вкладку «Изменения» на нужном файле
+ *    и строке.
  */
 
 import { act } from "react";
@@ -24,11 +22,15 @@ import { setDesktopClient } from "../../api/client";
 import { setLocale } from "../../i18n";
 import { SessionWorkspace } from "./SessionWorkspace";
 import type { WorkSession } from "../../api/types";
+import {
+  fragmentHref,
+  linkFragmentsInMarkdown,
+  parseFragmentRef,
+  splitFragments,
+} from "./fragments";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 Element.prototype.scrollIntoView = Element.prototype.scrollIntoView ?? (() => undefined);
-
-const RATIO_KEY = "temporality.desktop.workspace.chat-ratio";
 
 let client: MockDesktopClient;
 let root: Root;
@@ -68,9 +70,6 @@ async function settle(): Promise<void> {
 }
 
 async function render(folder?: string): Promise<void> {
-  // Каталог сессии задаётся через хранилище окружения — так же, как это делает
-  // приложение при выборе папки. Читается он один раз при монтировании,
-  // поэтому задаём до рендера, а не после.
   if (folder !== undefined) {
     globalThis.localStorage?.setItem(
       "temporality.desktop.workspace.environment",
@@ -95,113 +94,115 @@ function text(): string {
   return container.textContent ?? "";
 }
 
-describe("ширина диалога", () => {
-  it("каталог без git не отнимает у чата пол-экрана", async () => {
-    // «~/Projects/workspace» — обычная папка, git в ней нет.
-    await render("~/Projects/workspace");
-    const split = container.querySelector(".ws__split")!;
-    expect(split.classList.contains("ws__split--full"), "чат занимает всю ширину").toBe(true);
-    expect(container.querySelector(".ws__resizer"), "границы нет — делить нечего").toBeNull();
-    // И панель с одним извинением не показывается: она скрыта, а не просто
-    // сдвинута за край — читалки и поиск по странице её тоже не видят.
-    const main = container.querySelector(".ws__split-main") as HTMLElement | null;
-    expect(main === null || main.hidden, "панель изменений скрыта").toBe(true);
-    // Чат при этом на месте и работает.
-    expect(container.querySelector(".chat__input"), "написать агенту можно сразу").not.toBeNull();
+function buttons(label: string): HTMLElement[] {
+  return [...container.querySelectorAll("button")].filter(
+    (el) => el.textContent?.includes(label) || el.getAttribute("aria-label") === label,
+  ) as HTMLElement[];
+}
+
+async function send(value: string): Promise<void> {
+  const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await settle();
+  await act(async () => {
+    (container.querySelector(".chat__send") as HTMLElement).click();
+  });
+  await settle();
+}
+
+describe("диалог занимает всю ширину", () => {
+  it("чат — единственное содержимое первой вкладки, рядом ничего нет", async () => {
+    await render("/Users/dev/Projects/backend");
+    expect(container.querySelector(".ws__dialog"), "диалог на всю ширину").not.toBeNull();
+    expect(container.querySelector(".chat")).not.toBeNull();
+    expect(container.querySelector(".changes"), "изменения не висят рядом с разговором").toBeNull();
+    expect(container.querySelector(".ws__resizer"), "делить нечего").toBeNull();
   });
 
-  it("там, где git есть, граница между панелями перетаскивается", async () => {
+  it("изменения открываются своей вкладкой", async () => {
     await render("/Users/dev/Projects/backend");
-    const resizer = container.querySelector(".ws__resizer");
-    expect(resizer, "граница между изменениями и диалогом есть").not.toBeNull();
-    expect(resizer!.getAttribute("role")).toBe("separator");
-
-    const split = container.querySelector(".ws__split") as HTMLElement;
-    const before = split.style.gridTemplateColumns;
-
-    // Перетаскиваем границу: ширина чата должна измениться.
+    expect(container.querySelector(".gitdiff"), "diff не показан в диалоге").toBeNull();
     await act(async () => {
-      (resizer as HTMLElement).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    });
-    await act(async () => {
-      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 400 }));
-    });
-    await act(async () => {
-      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      buttons("Изменения")[0]!.click();
     });
     await settle();
-
-    const after = split.style.gridTemplateColumns;
-    expect(after).not.toBe(before);
-    // Положение запоминается — рабочее место настроено под человека.
-    expect(globalThis.localStorage?.getItem(RATIO_KEY)).not.toBeNull();
-  });
-
-  it("запомненная ширина применяется при следующем открытии", async () => {
-    globalThis.localStorage?.setItem(RATIO_KEY, "0.62");
-    await render("/Users/dev/Projects/backend");
-    const split = container.querySelector(".ws__split") as HTMLElement;
-    expect(split.style.gridTemplateColumns).toContain("0.62fr");
-  });
-
-  it("двойной щелчок по границе возвращает ширину по умолчанию", async () => {
-    globalThis.localStorage?.setItem(RATIO_KEY, "0.7");
-    await render("/Users/dev/Projects/backend");
-    const resizer = container.querySelector(".ws__resizer") as HTMLElement;
-    await act(async () => {
-      resizer.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    });
-    await settle();
-    expect(globalThis.localStorage?.getItem(RATIO_KEY)).toBe("0.48");
+    expect(container.querySelector(".changes"), "изменения в своей вкладке").not.toBeNull();
+    expect(text()).toContain("auth/session.ts");
   });
 });
 
-describe("разметка в ответах агента", () => {
-  it("ответ агента рисуется markdown-ом, а не текстом со звёздочками", async () => {
+describe("фрагменты кода в ответе агента", () => {
+  it("упоминания файлов подсвечены прямо в тексте ответа", async () => {
     await render("/Users/dev/Projects/backend");
-    const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, "покажи разметку");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await settle();
-    await act(async () => {
-      (container.querySelector(".chat__send") as HTMLElement).click();
-    });
-    await settle();
-
-    // Последний ответ агента — тот, что пришёл на только что отправленное
-    // сообщение; первые в ленте — заранее засеянные, они без разметки.
-    const blocks = [...container.querySelectorAll(".msg__markdown")];
-    const markdown = blocks[blocks.length - 1];
-    expect(markdown, "ответ агента размечен").not.toBeNull();
-    expect(markdown!.querySelector("strong"), "жирный текст стал жирным").not.toBeNull();
-    expect(markdown!.querySelector("code"), "код стал кодом").not.toBeNull();
-    expect(markdown!.querySelector("li"), "список стал списком").not.toBeNull();
-    // Главное: звёздочки больше не видны как текст.
-    expect(text()).not.toContain("**");
+    await send("что изменилось");
+    const fragments = [...container.querySelectorAll(".fragment-link")];
+    expect(fragments.length, "агент назвал файлы — они подсвечены").toBeGreaterThan(0);
+    expect(fragments.some((node) => node.textContent?.includes("auth/session.ts"))).toBe(true);
   });
 
-  it("своё сообщение человека показывается как набрано", async () => {
+  it("клик по фрагменту открывает вкладку изменений на этом файле", async () => {
     await render("/Users/dev/Projects/backend");
-    const input = container.querySelector(".chat__input") as HTMLTextAreaElement;
-    const typed = "посмотри `*.ts` и --флаг в путь_с_подчёркиванием";
+    await send("что изменилось");
+    const fragment = [...container.querySelectorAll(".fragment-link")].find((node) =>
+      node.textContent?.includes("auth/session.ts"),
+    ) as HTMLElement;
+    expect(fragment, "фрагмент найден в ответе агента").not.toBeUndefined();
+
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, typed);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await settle();
-    await act(async () => {
-      (container.querySelector(".chat__send") as HTMLElement).click();
+      fragment.click();
     });
     await settle();
 
-    const userBodies = [...container.querySelectorAll(".msg--user .msg__body")];
-    const own = userBodies[userBodies.length - 1]!;
-    // В набранном человеком не должно появиться ни курсива от подчёркиваний,
-    // ни кода от обратных кавычек: он видит ровно то, что написал.
-    expect(own.textContent).toBe(typed);
-    expect(own.querySelector("em")).toBeNull();
-    expect(own.querySelector("code")).toBeNull();
+    // Открылась соседняя вкладка, и в ней именно этот файл.
+    expect(container.querySelector(".changes"), "открылась вкладка изменений").not.toBeNull();
+    const active = container.querySelector(".changes__file-item--active");
+    expect(active?.textContent ?? text()).toContain("auth/session.ts");
+  });
+
+  it("фрагмент со строкой ведёт и к строке", async () => {
+    expect(parseFragmentRef(fragmentHref({ path: "src/sync.rs", line: 42 }))).toEqual({
+      path: "src/sync.rs",
+      line: 42,
+    });
+    expect(parseFragmentRef(fragmentHref({ path: "auth/session.ts" }))).toEqual({ path: "auth/session.ts" });
+    expect(parseFragmentRef("https://example.com"), "чужие ссылки не наши").toBeNull();
+    expect(parseFragmentRef(undefined)).toBeNull();
+  });
+
+  it("разбор находит файлы и строки, но не путает их с командами", () => {
+    const segments = splitFragments("Посмотрел auth/session.ts и src/sync.rs:42, потом запустил git status");
+    const fragments = segments.filter((s) => s.kind === "fragment");
+    expect(fragments.map((s) => (s.kind === "fragment" ? s.ref.path : ""))).toEqual(["auth/session.ts", "src/sync.rs"]);
+    expect(fragments[1]!.kind === "fragment" ? fragments[1]!.ref.line : null).toBe(42);
+  });
+
+  it("имя с двумя точками не обрезается до середины расширения", () => {
+    // «auth/session.test.ts» раньше разбиралось как «auth/session.test»:
+    // расширением считалось «.test», начинающееся с буквы.
+    const fragments = splitFragments("добавил тест в auth/session.test.ts и tools/build.sh").filter((s) => s.kind === "fragment");
+    expect(fragments.map((s) => (s.kind === "fragment" ? s.ref.path : ""))).toEqual([
+      "auth/session.test.ts",
+      "tools/build.sh",
+    ]);
+  });
+
+  it("версии и числа с точками не считаются файлами", () => {
+    const fragments = splitFragments("версия 1.2.3 и порт 127.0.0.1, а вот main.go — файл").filter((s) => s.kind === "fragment");
+    expect(fragments.map((s) => (s.kind === "fragment" ? s.ref.path : ""))).toEqual(["main.go"]);
+  });
+
+  it("код в кавычках не превращается в ссылки", () => {
+    const out = linkFragmentsInMarkdown("Запусти `src/sync.rs` и посмотри auth/session.ts");
+    expect(out, "внутри кавычек путь остаётся кодом").toContain("`src/sync.rs`");
+    expect(out).toContain("[auth/session.ts](fragment:");
+  });
+
+  it("блоки кода не трогаются", () => {
+    const out = linkFragmentsInMarkdown("```ts\nimport x from 'src/sync.rs'\n```\nГотово в auth/session.ts");
+    expect(out, "внутри блока кода ссылок нет").toContain("import x from 'src/sync.rs'");
+    expect(out).toContain("[auth/session.ts](fragment:");
   });
 });

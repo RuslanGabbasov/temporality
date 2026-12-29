@@ -20,6 +20,7 @@ import type {
   WorkSession,
 } from "../../api/types";
 import { Button, Icon, Markdown, cx } from "../../design";
+import { linkFragmentsInMarkdown, type FragmentRef } from "./fragments";
 import { useLocale } from "../../i18n";
 import { loadDialog, sendMessage, editMessage } from "../agent/api";
 import { loadDraft, saveDraft } from "../agent/drafts";
@@ -44,6 +45,8 @@ export interface AgentChatProps {
   onCreateDialog: (dialogId: string, firstText: string) => Promise<void>;
   /** Каталог назван в чате — он становится каталогом этой сессии. */
   onFolderMentioned: (path: string) => void;
+  /** Открыть фрагмент кода, над которым работал агент, во вкладке изменений. */
+  onOpenFragment?: (ref: FragmentRef) => void;
   onChanged: () => void;
 }
 
@@ -58,6 +61,7 @@ export function AgentChat({
   onSelectDialog,
   onCreateDialog,
   onFolderMentioned,
+  onOpenFragment,
   onChanged,
 }: AgentChatProps) {
   const { t } = useLocale();
@@ -351,7 +355,11 @@ export function AgentChat({
                   {message.role === "user" ? (
                     message.content
                   ) : (
-                    <Markdown content={message.content} className="msg__markdown" />
+                    <Markdown
+                      content={linkFragmentsInMarkdown(message.content)}
+                      className="msg__markdown"
+                      onFragmentRef={onOpenFragment}
+                    />
                   )}
                 </div>
                 {message.role === "user" && (

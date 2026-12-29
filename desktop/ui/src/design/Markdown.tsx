@@ -14,6 +14,7 @@ import {
 import { cx } from "./cx";
 import { highlightCode, languageFromClassName } from "./highlight";
 import { MermaidDiagram } from "./MermaidDiagram";
+import { parseFragmentRef, type FragmentRef } from "./fragmentRef";
 import "./markdown.css";
 
 export interface MarkdownProps {
@@ -21,6 +22,11 @@ export interface MarkdownProps {
   className?: string;
   /** Ссылка на другой артефакт (`artifact:<id>`) — открыть его в приложении. */
   onArtifactRef?: (artifactId: string) => void;
+  /**
+   * Ссылка на фрагмент кода (`fragment:<путь>#L<строка>`) — открыть вкладку
+   * изменений сразу на нужном месте. Так ответ агента ведёт от разговора к коду.
+   */
+  onFragmentRef?: (ref: FragmentRef) => void;
 }
 
 // Окружение сегментов: общий MarkdownBody вызывает слоты Text/Mermaid без
@@ -29,6 +35,7 @@ export interface MarkdownProps {
 interface MarkdownEnv {
   rootRef: React.RefObject<HTMLDivElement | null>;
   onArtifactRef?: (artifactId: string) => void;
+  onFragmentRef?: (ref: FragmentRef) => void;
 }
 
 const MarkdownEnvContext = createContext<MarkdownEnv>({ rootRef: { current: null } });
@@ -42,9 +49,9 @@ const MarkdownEnvContext = createContext<MarkdownEnv>({ rootRef: { current: null
  * прокручивают к разделу. Внешние ссылки открываются в браузере; javascript:
  * URL отбрасываются встроенной защитой react-markdown.
  */
-export const Markdown = memo(function Markdown({ content, className, onArtifactRef }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ content, className, onArtifactRef, onFragmentRef }: MarkdownProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const env = useMemo<MarkdownEnv>(() => ({ rootRef, onArtifactRef }), [onArtifactRef]);
+  const env = useMemo<MarkdownEnv>(() => ({ rootRef, onArtifactRef, onFragmentRef }), [onArtifactRef, onFragmentRef]);
   return (
     <MarkdownEnvContext.Provider value={env}>
       <MarkdownBody content={content} slots={MARKDOWN_SLOTS} className={cx("markdown", className)} rootRef={rootRef} />
@@ -55,11 +62,17 @@ export const Markdown = memo(function Markdown({ content, className, onArtifactR
 const MARKDOWN_SLOTS: MarkdownBodySlots = { Text: MarkdownSegment, Mermaid: MermaidDiagram };
 
 function MarkdownSegment({ content }: MarkdownTextProps) {
-  const { rootRef, onArtifactRef } = useContext(MarkdownEnvContext);
+  const { rootRef, onArtifactRef, onFragmentRef } = useContext(MarkdownEnvContext);
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkBreaks]}
-      urlTransform={(url) => (parseArtifactRef(url) !== null ? url : defaultUrlTransform(url))}
+      // Свои схемы ссылок react-markdown по умолчанию вырезает: он пропускает
+      // только http, https, mailto и подобные. artifact: и fragment: — наши,
+      // и их нужно вернуть как есть, иначе ссылка на фрагмент кода исчезает
+      // ещё до отрисовки.
+      urlTransform={(url) =>
+        parseArtifactRef(url) !== null || parseFragmentRef(url) !== null ? url : defaultUrlTransform(url)
+      }
       components={{
         a: (props) => {
           const { href, children, ...rest } = omitNode(props) as {
@@ -75,6 +88,24 @@ function MarkdownSegment({ content }: MarkdownTextProps) {
                 onClick={(event) => {
                   event.preventDefault();
                   onArtifactRef?.(artifactId);
+                }}
+              >
+                {children}
+              </a>
+            );
+          }
+          const fragment = parseFragmentRef(href);
+          if (fragment !== null) {
+            // Фрагмент кода, над которым работал агент: небольшой подсвеченный
+            // кусочек прямо в тексте, по клику — открыть его в изменениях.
+            return (
+              <a
+                href={href}
+                {...rest}
+                className={cx("fragment-link", (rest as { className?: string }).className)}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onFragmentRef?.(fragment);
                 }}
               >
                 {children}

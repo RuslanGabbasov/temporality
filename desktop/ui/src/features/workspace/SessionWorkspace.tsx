@@ -44,6 +44,7 @@ import {
 import { addWorkSessionLink } from "../session/api";
 import { listCheckouts } from "../environment/repos/api";
 import { sessionTitleParts } from "./title";
+import type { FragmentRef } from "./fragments";
 
 export interface SessionWorkspaceProps {
   session: WorkSession;
@@ -232,51 +233,19 @@ export function SessionWorkspace({
     [dialogs],
   );
   const folder = folders[0] ?? environment.checkoutPath ?? checkouts[0]?.path;
-  // Панель изменений показывается, только если ей есть что показать: каталог
-  // указан, но git в нём не бывает — тогда в панели одно извинение, а чат
-  // из-за неё сжат в узкую колонку. Пока ChangesView не подтвердил, что
-  // показывать есть что, чат занимает всю ширину.
-  const hasFolder = folders.length > 0 || checkouts.length > 0;
-  const [changesHaveContent, setChangesHaveContent] = useState(false);
-  const hasChanges = hasFolder && changesHaveContent;
-  // Доля ширины чата. Раньше она была жёстко задана в css и чат получал чуть
-  // больше трети экрана — в нём неудобно читать ответы и править код в диффе.
-  const [chatRatio, setChatRatio] = useState(() => loadChatRatio());
-  const splitRef = useRef<HTMLDivElement | null>(null);
+  // Фрагмент кода, который человек открыл из чата: по нему вкладка «Изменения»
+  // открывает нужный файл на нужной строке, а не показывает всё подряд.
+  const [fragment, setFragment] = useState<FragmentRef | undefined>();
   const shown = savedTitle === undefined ? session : { ...session, title: savedTitle };
   const title = sessionTitleParts(shown);
   const projectName = projects.find((project) => project.id === session.project_id)?.name;
 
-  // Перетаскивание границы между изменениями и диалогом. Ширина запоминается:
-  // человек настроил рабочее место под себя, и оно не должно сбрасываться при
-  // каждом открытии сессии.
-  const startResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const split = splitRef.current;
-    if (split === null) return;
-    const bounds = split.getBoundingClientRect();
-    const move = (moveEvent: PointerEvent): void => {
-      // Доля чата считается от правого края: тащим влево — чат шире.
-      const next = (bounds.right - moveEvent.clientX) / bounds.width;
-      const clamped = Math.min(0.75, Math.max(0.25, next));
-      setChatRatio(clamped);
-    };
-    const stop = (): void => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      setChatRatio((current) => {
-        saveChatRatio(current);
-        return current;
-      });
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-  }, []);
-
-  const resetResize = useCallback(() => {
-    setChatRatio(DEFAULT_CHAT_RATIO);
-    saveChatRatio(DEFAULT_CHAT_RATIO);
-  }, []);
+  // Переход из чата в изменения: агент написал, над чем работал, — по клику на
+  // этот фрагмент открываем вкладку «Изменения» сразу на нужном месте.
+  const openFragment = useCallback((ref: FragmentRef) => {
+    setFragment(ref);
+    patch({ tab: "changes" });
+  }, [patch]);
 
   return (
     <section className="ws">
@@ -403,46 +372,11 @@ export function SessionWorkspace({
 
       <div className="ws__body">
         {tab === "dialog" && (
-          /* Показывать панель изменений есть смысл только тогда, когда в ней
-             действительно что-то есть: без git там одно извинение, а чат
-             из-за неё сжат в узкую колонку. Граница между панелями
-             перетаскивается, и её положение запоминается. */
-          <div
-            ref={splitRef}
-            className={cx("ws__split", !hasChanges && "ws__split--full")}
-            style={hasChanges ? { gridTemplateColumns: `minmax(0, ${1 - chatRatio}fr) 10px minmax(360px, ${chatRatio}fr)` } : undefined}
-          >
-            {/* Панель отрисовывается, только если каталог есть: именно она
-                выясняет, есть ли в нём git. Без каталога показывать нечего, и
-                пустая панель «укажите каталог» отнимала бы у чата пол-экрана.
-                Если каталог есть, но git в нём нет — панель скрыта, а чат
-                занимает всю ширину. */}
-            {hasFolder && (
-              <div className="ws__split-main" hidden={!hasChanges}>
-                <ChangesView
-                  sessionId={session.id}
-                  checkouts={checkouts}
-                  folders={folders}
-                  compact
-                  onAvailabilityChange={setChangesHaveContent}
-                  onAttach={(path) => {
-                    attach(path);
-                    void reload();
-                  }}
-                />
-              </div>
-            )}
-            {hasChanges && (
-              <div
-                className="ws__resizer"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t("ws.resizeSplit")}
-                title={t("ws.resizeSplitHint")}
-                onPointerDown={startResize}
-                onDoubleClick={resetResize}
-              />
-            )}
+          /* Диалог занимает всю ширину: держать в одном окне и разговор, и
+             дифф смысла нет — они разной природы и мешают друг другу.
+             Изменения живут в своей вкладке, а из чата в них ведут ссылки на
+             конкретные фрагменты кода, над которыми работал агент. */
+          <div className="ws__dialog">
             <AgentChat
               session={session}
               dialogs={dialogs}
@@ -454,6 +388,7 @@ export function SessionWorkspace({
               onSelectDialog={(dialogId) => patch({ dialogId })}
               onCreateDialog={createDialog}
               onFolderMentioned={attach}
+              onOpenFragment={openFragment}
               onChanged={() => {
                 onSessionChanged();
                 void reload();
@@ -466,6 +401,7 @@ export function SessionWorkspace({
             sessionId={session.id}
             checkouts={checkouts}
             folders={folders}
+            focusFragment={fragment}
             onAttach={(path) => {
               attach(path);
               void reload();
@@ -496,38 +432,4 @@ function dialogTitle(text: string, fallback: string): string {
   if (cleaned === "") return fallback;
   const line = cleaned.split("\n")[0] ?? cleaned;
   return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line;
-}
-
-// --- Ширина чата в рабочем месте ------------------------------------------
-//
-// Раньше доля чата была жёстко задана в css, и он получал чуть больше трети
-// экрана: ответы агента переносились через слово, а дифф рядом занимал место,
-// даже когда показывать было нечего. Теперь граница перетаскивается, а
-// положение запоминается — это настройка рабочего места, а не сессии, поэтому
-// она общая для всех сессий и переживает перезапуск.
-
-const CHAT_RATIO_KEY = "temporality.desktop.workspace.chat-ratio";
-/** По умолчанию чату достаётся почти половина ширины. */
-const DEFAULT_CHAT_RATIO = 0.48;
-const MIN_CHAT_RATIO = 0.25;
-const MAX_CHAT_RATIO = 0.75;
-
-function loadChatRatio(): number {
-  try {
-    const raw = globalThis.localStorage?.getItem(CHAT_RATIO_KEY);
-    if (raw === null || raw === undefined) return DEFAULT_CHAT_RATIO;
-    const parsed = Number.parseFloat(raw);
-    if (!Number.isFinite(parsed)) return DEFAULT_CHAT_RATIO;
-    return Math.min(MAX_CHAT_RATIO, Math.max(MIN_CHAT_RATIO, parsed));
-  } catch {
-    return DEFAULT_CHAT_RATIO;
-  }
-}
-
-function saveChatRatio(ratio: number): void {
-  try {
-    globalThis.localStorage?.setItem(CHAT_RATIO_KEY, String(ratio));
-  } catch {
-    // Недоступное хранилище не мешает работе: ширина проживёт сеанс.
-  }
 }

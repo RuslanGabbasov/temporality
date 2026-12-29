@@ -104,17 +104,22 @@ function buttons(label: string): HTMLElement[] {
 }
 
 describe("рабочее место разработчика (§5, §8)", () => {
-  it("сессия открывается сразу в работу, а не на страницу со сводкой", async () => {
+  it("диалог занимает всю ширину, а не делит экран с изменениями", async () => {
     await render(sessionA);
-    // Диалог и изменения видны одновременно (§8 «приоритет диалогу и
-    // изменениям кода»).
+    // Держать в одном окне и разговор, и дифф смысла нет: они разной природы
+    // и мешают друг другу. Диалог — единственное содержимое первой вкладки.
     expect(container.querySelector(".chat"), "диалог с агентом на экране").not.toBeNull();
-    expect(container.querySelector(".changes"), "изменения кода на экране").not.toBeNull();
+    expect(container.querySelector(".changes"), "изменения не висят рядом с чатом").toBeNull();
+    expect(container.querySelector(".ws__resizer"), "делить нечего — границы нет").toBeNull();
     expect(text()).toContain("Исправление авторизации");
   });
 
-  it("показывает diff рабочей копии прямо в рабочем пространстве (§8.3)", async () => {
+  it("diff открывается во вкладке «Изменения», а не рядом с разговором (§8.3)", async () => {
     await render(sessionA);
+    await act(async () => {
+      buttons("Изменения")[0]!.click();
+    });
+    await settle();
     expect(text()).toContain("auth/session.ts");
     // Подсветка добавленного и удалённого — diff читается как в редакторе.
     expect(container.querySelector(".gitdiff__line--add")).not.toBeNull();
@@ -303,7 +308,7 @@ describe("рабочее место разработчика (§5, §8)", () => 
     await render(sessionB);
     // Ни заглушки на пол-экрана, ни требования сначала указать папку.
     expect(text()).not.toContain("Рабочая копия не выбрана");
-    expect(container.querySelector(".ws__split--full"), "чат занимает всю ширину").not.toBeNull();
+    expect(container.querySelector(".ws__dialog"), "диалог занимает всю ширину").not.toBeNull();
     expect(container.querySelector(".chat__input"), "написать агенту можно сразу").not.toBeNull();
   });
 });

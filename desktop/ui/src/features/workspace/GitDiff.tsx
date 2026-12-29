@@ -84,7 +84,14 @@ export function GitDiff({ diff }: GitDiffProps) {
           );
         }
         return (
-          <div key={index} className={cx("gitdiff__line", `gitdiff__line--${line.kind}`)} role="row">
+          <div
+            key={index}
+            className={cx("gitdiff__line", `gitdiff__line--${line.kind}`)}
+            // Номер строки в файле: по нему переход из чата открывает diff
+            // сразу на нужном месте, а не в начале.
+            data-line={line.newNumber ?? line.oldNumber ?? undefined}
+            role="row"
+          >
             <span className="gitdiff__num gitdiff__num--old">{line.oldNumber ?? ""}</span>
             <span className="gitdiff__num gitdiff__num--new">{line.newNumber ?? ""}</span>
             <span className="gitdiff__sign" aria-hidden="true">
