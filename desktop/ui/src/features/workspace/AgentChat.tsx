@@ -295,7 +295,7 @@ export function AgentChat({
           </div>
         )}
         {dedupeById(messages).map((message) => (
-          <article key={message.id} className={cx("msg", message.role === "user" ? "msg--user" : "msg--agent")}>
+          <article key={message.id} className={cx("msg", message.role === "user" ? "msg--user" : "msg--agent", editingId === message.id && "msg--editing")}>
             {message.role !== "user" && (
               <header className="msg__head">
                 <span className="msg__avatar" aria-hidden="true">

@@ -312,8 +312,21 @@ fn parse_response(raw: &[u8]) -> Result<(u16, Value), ConnectionError> {
                 ConnectionError::Transport(format!(
                     "сервер вернул HTML вместо JSON: URL указывает на веб-интерфейс, а не на API; для agent-kernel через debugger добавьте путь /kernel-api (иначе — порт 8090). Фрагмент ответа: {preview}"
                 ))
+            } else if status == 404 {
+                // «404 page not found» — обычный текст, а не JSON. Раньше это
+                // превращалось в «invalid http body: trailing characters at
+                // line 1 column 5», и человек видел бессмыслицу вместо
+                // понятного «сервер этого не умеет». Так отвечает старое ядро,
+                // в котором нужного маршрута ещё нет.
+                ConnectionError::Transport(
+                    "сервер не знает эту операцию (404): похоже, на сервере старая версия ядра — обновите её. Ответ сервера: ".to_string()
+                        + &preview,
+                )
             } else {
-                ConnectionError::Transport(format!("invalid http body: {e}"))
+                // Любой другой не-JSON ответ показываем вместе с его текстом:
+                // «trailing characters at line 1 column 5» без фрагмента
+                // ответа не говорит человеку ничего.
+                ConnectionError::Transport(format!("непонятный ответ сервера ({status}): {preview} ({e})"))
             }
         })?
     };
@@ -583,6 +596,39 @@ mod tests {
         let (status, value) = parse_response(raw).unwrap();
         assert_eq!(status, 200);
         assert_eq!(value["a"], 1);
+    }
+
+    /// «404 page not found» — обычный текст, а не JSON. Раньше клиент
+    /// показывал человеку «invalid http body: trailing characters at line 1
+    /// column 5» вместо понятного «сервер не знает эту операцию». Именно так
+    /// отвечает старое ядро, в котором нужного маршрута ещё нет.
+    #[test]
+    fn plain_text_404_is_reported_in_human_words() {
+        let raw = b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 19\r\n\r\n404 page not found";
+        let error = parse_response(raw).expect_err("не-JSON ответ — это ошибка");
+        let message = error.to_string();
+        assert!(
+            message.contains("не знает эту операцию"),
+            "человеку нужно понятное объяснение, а не разбор JSON: {message}",
+        );
+        assert!(
+            message.contains("404 page not found"),
+            "в ответе должен быть виден и сам ответ сервера: {message}",
+        );
+        assert!(
+            !message.contains("trailing characters"),
+            "внутренности разбора JSON человеку показывать не нужно: {message}",
+        );
+    }
+
+    /// Любой другой не-JSON ответ тоже показывается с его текстом, а не голым
+    /// сообщением разбора.
+    #[test]
+    fn non_json_response_keeps_its_text() {
+        let raw = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 11\r\n\r\nbad gateway";
+        let message = parse_response(raw).expect_err("не-JSON — ошибка").to_string();
+        assert!(message.contains("bad gateway"), "{message}");
+        assert!(message.contains("502"), "{message}");
     }
 
     #[test]

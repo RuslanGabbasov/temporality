@@ -474,6 +474,14 @@
   max-width: 82%;
 }
 
+/* Правка сообщения разворачивает пузырь на всю ширину ленты: в узком
+   облачке «Сохранить и перезапустить» не помещалось и вылезало за край. */
+.msg--editing,
+.msg--user.msg--editing {
+  align-self: stretch;
+  max-width: 100%;
+}
+
 .msg--user .msg__body {
   padding: 10px 14px;
   border-radius: 14px 14px 4px 14px;
@@ -557,10 +565,13 @@
   border: 1px solid var(--color-border);
   border-radius: 12px;
   background: var(--color-surface);
+  min-width: 0;
 }
 
 .msg__edit-input {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 8px 10px;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -583,10 +594,19 @@
   line-height: 1.45;
 }
 
+/* Кнопки переносятся, если не помещаются в строку: узкое окно или длинный
+   перевод не должны выносить «Сохранить и перезапустить» за край. */
 .msg__edit-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  align-items: center;
   gap: 8px;
+}
+
+.msg__edit-actions .btn {
+  max-width: 100%;
+  white-space: normal;
 }
 
 /* Композер: одно поле и одна кнопка отправки. */
