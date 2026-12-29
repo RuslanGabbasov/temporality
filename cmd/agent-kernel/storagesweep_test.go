@@ -710,7 +710,7 @@ func TestRunStorageSweepCycleDisabledByDefault(t *testing.T) {
 	)
 	store := newFakeStorageSweepStore() // no record → default policy, enabled=false
 	outbox := &captureProfileOutbox{}
-	runStorageSweepCycle(context.Background(), root, &storageSnapshotCache{}, store, outbox)
+	runStorageSweepCycle(context.Background(), root, &storageSnapshotCache{}, store, outbox, "")
 
 	// Auto-deletion is off: no events at all, no filesystem changes.
 	require.Empty(t, outbox.byType("storage.swept"))
@@ -735,7 +735,7 @@ func TestRunStorageSweepCycleSweepsEnabledPolicy(t *testing.T) {
 	require.NoError(t, store.SetSetting(context.Background(), storagePolicyKey,
 		`{"enabled":true,"cache_ttl_hours":1,"workspace_stale_hours":1,"quota_bytes":100}`))
 	outbox := &captureProfileOutbox{}
-	runStorageSweepCycle(context.Background(), root, &storageSnapshotCache{}, store, outbox)
+	runStorageSweepCycle(context.Background(), root, &storageSnapshotCache{}, store, outbox, "")
 
 	// Policy trimming: stale ordinary files go, fresh ones and uploads/ stay.
 	_, err := os.Stat(filepath.Join(root, "cache", "alpha", "old.bin"))
@@ -790,7 +790,7 @@ func TestRunStorageSweepCycleQuotaZeroEmitsNothing(t *testing.T) {
 	require.NoError(t, store.SetSetting(context.Background(), storagePolicyKey,
 		`{"enabled":true,"cache_ttl_hours":1,"workspace_stale_hours":0,"quota_bytes":0}`))
 	outbox := &captureProfileOutbox{}
-	runStorageSweepCycle(context.Background(), root, &storageSnapshotCache{}, store, outbox)
+	runStorageSweepCycle(context.Background(), root, &storageSnapshotCache{}, store, outbox, "")
 
 	// quota_bytes=0 means "no quota" — the sweep still runs, the warning
 	// never fires.
@@ -810,7 +810,7 @@ func TestStorageSweepNilJournalDeletesNothing(t *testing.T) {
 		`{"enabled":true,"cache_ttl_hours":1,"workspace_stale_hours":0,"quota_bytes":0}`))
 	// Without a journal the background cycle refuses to delete (docs §4:
 	// «ничего не удаляется молча»), even though the policy is on.
-	runStorageSweepCycle(context.Background(), root, &storageSnapshotCache{}, store, nil)
+	runStorageSweepCycle(context.Background(), root, &storageSnapshotCache{}, store, nil, "")
 	_, err := os.Stat(filepath.Join(root, "cache", "alpha", "old.bin"))
 	require.NoError(t, err)
 

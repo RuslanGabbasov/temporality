@@ -1728,6 +1728,13 @@ export interface StoragePolicies {
    *  the working tree around it. 0 (the default) disables it. Optional on
    *  older kernels. */
   workspace_artifact_ttl_hours?: number
+  /** Retention of FINISHED temporality-sandbox-* containers (writable layers
+   *  live outside the sandbox root). 0 = выкл, the default. Optional on
+   *  older kernels. */
+  docker_container_ttl_hours?: number
+  /** `docker builder prune --keep-duration`. 0 = выкл, the default. Optional
+   *  on older kernels. */
+  docker_build_cache_hours?: number
   quota_bytes: number
 }
 
@@ -1791,6 +1798,70 @@ export interface SystemHealth {
 
 export function systemHealth(): Promise<SystemHealth> {
   return request('/v1/system/health')
+}
+
+// ── Docker store (docs/sandbox-storage.md §3.5) ───────────────────────────
+
+/** One `docker system df` line: Images, Containers, Local Volumes, Build
+ *  Cache — sizes plus how much of each is reclaimable. */
+export interface DockerStoreRow {
+  type: string
+  count: number
+  size_bytes: number
+  reclaimable_bytes: number
+}
+
+/** One Temporality sandbox container in any state, with its writable layer
+ *  (the bytes `docker rm` frees) and exit time when known. */
+export interface DockerSandboxContainerInfo {
+  name: string
+  image: string
+  state: 'running' | 'exited' | 'created' | 'paused' | 'dead' | string
+  status: string
+  created_at?: string
+  finished_at?: string
+  size_rw_bytes: number
+}
+
+export interface DockerStoreInfo {
+  available: boolean
+  error?: string
+  rows?: DockerStoreRow[]
+  containers?: DockerSandboxContainerInfo[]
+  generated_at: string
+}
+
+/** Store accounting: what docker holds outside the sandbox root, and the
+ *  sandbox containers whose writable layers live there. */
+export function dockerStore(): Promise<DockerStoreInfo> {
+  return request('/v1/system/docker')
+}
+
+export interface DockerPruneBody {
+  dry_run: boolean
+  /** Finished temporality-sandbox-* containers past the TTL. */
+  containers: boolean
+  /** `docker builder prune --keep-duration`. */
+  build_cache: boolean
+  /** Absent = use the retention policy value. Explicit 0 is rejected. */
+  container_ttl_hours?: number
+  build_cache_ttl_hours?: number
+}
+
+export interface DockerPruneResult {
+  removed: number
+  freed_bytes: number
+  plan?: { kind: 'container' | 'build_cache' | string; name: string; bytes: number }[]
+  dry_run: boolean
+  /** true = удаление продолжается в фоне; итоги придут событием docker.pruned. */
+  async?: boolean
+}
+
+/** Dry-run first, then the real prune; operator rights enforced server-side.
+ *  The build cache row of a dry-run plan is an estimate (docker system df's
+ *  reclaimable) — the real prune reports actuals in the journal. */
+export function dockerPrune(body: DockerPruneBody): Promise<DockerPruneResult> {
+  return request('/v1/system/docker/prune', { method: 'POST', body: JSON.stringify(body) })
 }
 
 // Tool readiness (docs/onboarding-readiness): every background feature that

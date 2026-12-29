@@ -200,7 +200,7 @@ func TestRunStorageSweepCycleSweepsArtifactsWhenEnabled(t *testing.T) {
 	_, err := cache.get(context.Background(), root, true)
 	require.NoError(t, err)
 
-	runStorageSweepCycle(context.Background(), root, cache, store, outbox)
+	runStorageSweepCycle(context.Background(), root, cache, store, outbox, "")
 
 	_, err = os.Stat(filepath.Join(root, "projects", "alpha", "wt-a", "node_modules"))
 	require.True(t, os.IsNotExist(err), "enabled hygiene must remove stale build output")

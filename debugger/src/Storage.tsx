@@ -18,6 +18,8 @@ import {
   storageSweep,
   storageGetPolicies,
   storagePutPolicies,
+  dockerStore,
+  dockerPrune,
   storageFileHistory,
   storageRunFiles,
   storageDirSizes,
@@ -30,6 +32,9 @@ import {
   type StorageSweepResult,
   type StorageScratchRun,
   type StoragePolicies,
+  type DockerStoreInfo,
+  type DockerPruneBody,
+  type DockerPruneResult,
 } from './kernelApi'
 import { fmtBytes } from './format'
 import { highlightCode, languageForFile } from './syntax'
@@ -87,7 +92,22 @@ interface SweepState {
 
 interface PoliciesState {
   loading: boolean
-  form: { enabled: boolean; cache_ttl_hours: string; workspace_stale_hours: string; scratch_ttl_hours: string; workspace_artifact_ttl_hours: string; quota_bytes: string } | null
+  form: { enabled: boolean; cache_ttl_hours: string; workspace_stale_hours: string; scratch_ttl_hours: string; workspace_artifact_ttl_hours: string; docker_container_ttl_hours: string; docker_build_cache_hours: string; quota_bytes: string } | null
+  busy: boolean
+  err: string
+}
+
+// Docker store prune (docs/sandbox-storage.md §3.5): the same dry-run → plan
+// → real flow as the filesystem sweep, over finished sandbox containers and
+// the docker build cache — the stores outside KERNEL_SANDBOX_ROOT.
+interface DockerPruneState {
+  step: 'form' | 'plan' | 'done'
+  containers: boolean
+  buildCache: boolean
+  containerHours: string
+  buildCacheHours: string
+  plan: DockerPruneResult | null
+  result: DockerPruneResult | null
   busy: boolean
   err: string
 }
@@ -96,6 +116,13 @@ function message(error: unknown) { return error instanceof Error ? error.message
 
 function initialSweep(): SweepState {
   return { step: 'form', areas: { cache: true, workspace: false, scratch: false, artifacts: false }, age: '30d', plan: null, result: null, busy: false, err: '' }
+}
+
+function initialDockerPrune(): DockerPruneState {
+  // Conservative starting points, not defaults: a day for finished containers
+  // (their writable layer goes stale when the run ends), a week for the build
+  // cache. Everything is editable before the plan.
+  return { step: 'form', containers: true, buildCache: true, containerHours: '24', buildCacheHours: '168', plan: null, result: null, busy: false, err: '' }
 }
 
 /** Client-side ordering for the lazily loaded tree. Dirs always come first:
@@ -252,6 +279,12 @@ export default function Storage({ project }: { project: string }) {
   // ── Dialogs ──
   const [sweep, setSweep] = useState<SweepState | null>(null)
   const [policies, setPolicies] = useState<PoliciesState | null>(null)
+  // Docker store (outside the sandbox root): fetched best-effort — an
+  // unreachable daemon or an older kernel hides the section, never breaks the
+  // page.
+  const [docker, setDocker] = useState<DockerStoreInfo | null>(null)
+  const [dockerOpen, setDockerOpen] = useState(false)
+  const [dockerPruneState, setDockerPruneState] = useState<DockerPruneState | null>(null)
 
   const key = (area: AreaName, path: string) => `${area}:${path}`
   const searchMode = query.trim().length >= SEARCH_MIN_CHARS
@@ -350,6 +383,16 @@ export default function Storage({ project }: { project: string }) {
     await load()
     setRefreshTick((n) => n + 1)
   }, [load])
+
+  // Docker store accounting rides the same refresh cycle as the overview
+  // snapshot: after a prune, refreshAll re-fetches both.
+  useEffect(() => {
+    let alive = true
+    dockerStore()
+      .then((res) => { if (alive) setDocker(res) })
+      .catch(() => { if (alive) setDocker(null) })
+    return () => { alive = false }
+  }, [project, refreshTick])
 
   // ── Area header stats: workspace total + free disk from the hourly
   // snapshot; a failed fetch hides the numbers, never the page. ──
@@ -722,6 +765,8 @@ export default function Storage({ project }: { project: string }) {
           workspace_stale_hours: String(p.workspace_stale_hours),
           scratch_ttl_hours: String(p.scratch_ttl_hours ?? 72),
           workspace_artifact_ttl_hours: String(p.workspace_artifact_ttl_hours ?? 0),
+          docker_container_ttl_hours: String(p.docker_container_ttl_hours ?? 0),
+          docker_build_cache_hours: String(p.docker_build_cache_hours ?? 0),
           quota_bytes: String(p.quota_bytes),
         },
         busy: false, err: '',
@@ -738,18 +783,49 @@ export default function Storage({ project }: { project: string }) {
     const stale = Number(st.form.workspace_stale_hours)
     const scratchTtl = Number(st.form.scratch_ttl_hours)
     const artifactTtl = Number(st.form.workspace_artifact_ttl_hours)
+    const dockerContainers = Number(st.form.docker_container_ttl_hours)
+    const dockerBuildCache = Number(st.form.docker_build_cache_hours)
     const quota = Number(st.form.quota_bytes)
-    if (!Number.isInteger(cacheTtl) || cacheTtl < 0 || !Number.isInteger(stale) || stale < 0 || !Number.isInteger(scratchTtl) || scratchTtl < 0 || !Number.isInteger(artifactTtl) || artifactTtl < 0 || !Number.isInteger(quota) || quota < 0) {
+    if (!Number.isInteger(cacheTtl) || cacheTtl < 0 || !Number.isInteger(stale) || stale < 0 || !Number.isInteger(scratchTtl) || scratchTtl < 0 || !Number.isInteger(artifactTtl) || artifactTtl < 0 || !Number.isInteger(dockerContainers) || dockerContainers < 0 || !Number.isInteger(dockerBuildCache) || dockerBuildCache < 0 || !Number.isInteger(quota) || quota < 0) {
       setPolicies({ ...st, err: t('storage.policies_invalid') })
       return
     }
-    const body: StoragePolicies = { enabled: st.form.enabled, cache_ttl_hours: cacheTtl, workspace_stale_hours: stale, scratch_ttl_hours: scratchTtl, workspace_artifact_ttl_hours: artifactTtl, quota_bytes: quota }
+    const body: StoragePolicies = { enabled: st.form.enabled, cache_ttl_hours: cacheTtl, workspace_stale_hours: stale, scratch_ttl_hours: scratchTtl, workspace_artifact_ttl_hours: artifactTtl, docker_container_ttl_hours: dockerContainers, docker_build_cache_hours: dockerBuildCache, quota_bytes: quota }
     setPolicies({ ...st, busy: true, err: '' })
     try {
       await storagePutPolicies(body)
       setPolicies(null)
     } catch (f) {
       setPolicies((prev) => (prev ? { ...prev, busy: false, err: message(f) } : prev))
+    }
+  }
+
+  // ── Docker store prune: same flow as the filesystem sweep. ──
+  const runDockerPrune = async (dryRun: boolean) => {
+    const st = dockerPruneState
+    if (!st) return
+    if (!st.containers && !st.buildCache) { setDockerPruneState({ ...st, err: t('storage.docker_need_target') }); return }
+    const containerHours = Number(st.containerHours)
+    const buildCacheHours = Number(st.buildCacheHours)
+    if (!Number.isInteger(containerHours) || containerHours < 1 || !Number.isInteger(buildCacheHours) || buildCacheHours < 1) {
+      setDockerPruneState({ ...st, err: t('storage.policies_invalid') })
+      return
+    }
+    const body: DockerPruneBody = { dry_run: dryRun, containers: st.containers, build_cache: st.buildCache, container_ttl_hours: containerHours, build_cache_ttl_hours: buildCacheHours }
+    setDockerPruneState({ ...st, busy: true, err: '' })
+    try {
+      const res = await dockerPrune(body)
+      setDockerPruneState((prev) => (prev ? {
+        ...prev,
+        busy: false,
+        err: '',
+        step: dryRun ? 'plan' : 'done',
+        plan: dryRun ? res : prev.plan,
+        result: dryRun ? prev.result : res,
+      } : prev))
+      if (!dryRun) void refreshAll()
+    } catch (f) {
+      setDockerPruneState((prev) => (prev ? { ...prev, busy: false, err: message(f) } : prev))
     }
   }
 
@@ -910,6 +986,99 @@ export default function Storage({ project }: { project: string }) {
           })}
         </>
       ))}
+    </div>
+  )
+
+  // ── Docker store (§3.5): the stores outside KERNEL_SANDBOX_ROOT — the
+  // writable layers of finished sandbox containers and the build cache. On a
+  // busy install this is most of the disk, while the .sandbox inventory above
+  // sees only a slice of it. Same subordinate rendering as scratch. ──
+  const dockerRowLabel = (type: string) =>
+    type === 'Images' ? t('storage.docker_row_images')
+    : type === 'Containers' ? t('storage.docker_row_containers')
+    : type === 'Local Volumes' ? t('storage.docker_row_volumes')
+    : type === 'Build Cache' ? t('storage.docker_row_build_cache')
+    : type
+  const dfRow = (type: string) => docker?.rows?.find((r) => r.type === type)
+  const dockerImages = dfRow('Images')
+  const dockerContainersRow = dfRow('Containers')
+  const dockerBuildCacheRow = dfRow('Build Cache')
+  const dockerStatsLine = docker?.available
+    ? t('storage.docker_stats', {
+        images: dockerImages ? fmtBytes(dockerImages.size_bytes) : '—',
+        containers: dockerContainersRow ? fmtBytes(dockerContainersRow.size_bytes) : '—',
+        build: dockerBuildCacheRow ? fmtBytes(dockerBuildCacheRow.size_bytes) : '—',
+      })
+    : docker
+      ? t('storage.docker_unavailable')
+      : ''
+  const dockerSection = docker && (
+    <div style={{ marginTop: '1rem', opacity: 0.85 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.15rem' }}>
+        <button
+          type="button"
+          onClick={() => setDockerOpen((open) => !open)}
+          title={t('storage.docker_toggle')}
+          style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', cursor: 'pointer', color: 'var(--tm-text-3)', display: 'flex', alignItems: 'center', gap: '0.2rem' }}
+        >
+          {dockerOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          <span style={{ fontSize: '0.66rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{t('storage.docker_title')}</span>
+        </button>
+        <span style={{ marginLeft: 'auto', fontSize: '0.64rem', color: docker.available ? 'var(--tm-text-3)' : 'var(--tm-warning)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {dockerStatsLine}
+        </span>
+      </div>
+      {dockerOpen && (
+        <div style={{ padding: '0.15rem 0.3rem 0.15rem 1.1rem' }}>
+          {!docker.available && (
+            <div style={{ fontSize: '0.68rem', color: 'var(--tm-muted)', padding: '0.1rem 0' }}>
+              {docker.error ? `${t('storage.docker_unavailable')}: ${docker.error}` : t('storage.docker_unavailable')}
+            </div>
+          )}
+          {docker.available && (
+            <>
+              {(docker.rows ?? []).map((r) => (
+                <div key={r.type} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.1rem 0', fontSize: '0.7rem', color: 'var(--tm-text-3)' }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>{dockerRowLabel(r.type)}</span>
+                  <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{fmtBytes(r.size_bytes)}</span>
+                  <span style={{ whiteSpace: 'nowrap', flexShrink: 0, color: r.reclaimable_bytes > 0 ? 'var(--tm-warning)' : 'var(--tm-text-3)', minWidth: '7rem', textAlign: 'right' }}>
+                    {r.reclaimable_bytes > 0 ? t('storage.docker_reclaimable', { size: fmtBytes(r.reclaimable_bytes) }) : ''}
+                  </span>
+                </div>
+              ))}
+              <div style={{ fontSize: '0.64rem', color: 'var(--tm-text-3)', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '0.5rem 0 0.15rem' }}>{t('storage.docker_containers_title')}</div>
+              {(docker.containers ?? []).length === 0 ? (
+                <div style={{ fontSize: '0.68rem', color: 'var(--tm-muted)', padding: '0.1rem 0' }}>{t('storage.docker_containers_empty')}</div>
+              ) : (
+                (docker.containers ?? []).map((c) => {
+                  const finishedMs = c.finished_at ? Date.parse(c.finished_at) : NaN
+                  return (
+                    <div
+                      key={c.name}
+                      title={`${c.name} · ${c.status}`}
+                      style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.1rem 0', fontSize: '0.7rem', color: 'var(--tm-text-3)' }}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>{c.name}</span>
+                      <span style={{ whiteSpace: 'nowrap', flexShrink: 0, color: c.state === 'running' ? 'var(--tm-success)' : undefined }}>{c.state}</span>
+                      <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{fmtBytes(c.size_rw_bytes)}</span>
+                      <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                        {Number.isFinite(finishedMs)
+                          ? t('storage.scratch_run_ago', { age: formatDuration(Date.now() - finishedMs, t) })
+                          : ''}
+                      </span>
+                    </div>
+                  )
+                })
+              )}
+              <div style={{ marginTop: '0.5rem' }}>
+                <Button size="sm" kind="ghost" renderIcon={TrashCan} disabled={busy} onClick={() => setDockerPruneState(initialDockerPrune())}>
+                  {t('storage.docker_prune_open')}
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 
@@ -1259,6 +1428,126 @@ export default function Storage({ project }: { project: string }) {
     </AppModal>
   )
 
+  const dockerPruneDialog = dockerPruneState && (
+    <AppModal onClose={() => setDockerPruneState(null)} panelStyle={{ width: '540px' }}>
+      <h2 style={dialogTitleStyle}>{t('storage.docker_prune_title')}</h2>
+      {dockerPruneState.step === 'form' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+          <div>
+            <Checkbox
+              id="docker-prune-containers" labelText={t('storage.docker_prune_containers')}
+              checked={dockerPruneState.containers}
+              onChange={(_, { checked }) => setDockerPruneState({ ...dockerPruneState, containers: checked, err: '' })}
+            />
+            {dockerPruneState.containers && (
+              <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)', marginTop: '0.25rem' }}>{t('storage.docker_prune_containers_hint')}</div>
+            )}
+          </div>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
+            {t('storage.docker_ttl_hours')}
+            <input
+              id="docker-prune-container-hours"
+              type="number" min={1} step={1} value={dockerPruneState.containerHours} style={inputStyle}
+              disabled={!dockerPruneState.containers}
+              onChange={(e) => setDockerPruneState({ ...dockerPruneState, containerHours: e.target.value, err: '' })}
+            />
+          </label>
+          <div>
+            <Checkbox
+              id="docker-prune-buildcache" labelText={t('storage.docker_prune_build_cache')}
+              checked={dockerPruneState.buildCache}
+              onChange={(_, { checked }) => setDockerPruneState({ ...dockerPruneState, buildCache: checked, err: '' })}
+            />
+            {dockerPruneState.buildCache && (
+              <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)', marginTop: '0.25rem' }}>{t('storage.docker_prune_build_cache_hint')}</div>
+            )}
+          </div>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
+            {t('storage.docker_ttl_hours')}
+            <input
+              id="docker-prune-buildcache-hours"
+              type="number" min={1} step={1} value={dockerPruneState.buildCacheHours} style={inputStyle}
+              disabled={!dockerPruneState.buildCache}
+              onChange={(e) => setDockerPruneState({ ...dockerPruneState, buildCacheHours: e.target.value, err: '' })}
+            />
+          </label>
+          {dockerPruneState.err && <div style={{ fontSize: '0.75rem', color: 'var(--tm-danger)' }}>{dockerPruneState.err}</div>}
+          <div className="form-actions" style={{ marginTop: 0 }}>
+            <Button size="sm" kind="secondary" onClick={() => setDockerPruneState(null)}>{t('action.cancel')}</Button>
+            <Button size="sm" kind="primary" disabled={dockerPruneState.busy} onClick={() => void runDockerPrune(true)}>
+              {dockerPruneState.busy ? '…' : t('storage.sweep_plan_btn')}
+            </Button>
+          </div>
+        </div>
+      )}
+      {dockerPruneState.step === 'plan' && dockerPruneState.plan && (() => {
+        const plan = dockerPruneState.plan
+        const entries = plan.plan ?? []
+        const shown = Math.min(entries.length, SWEEP_PLAN_SHOWN)
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            <div style={fieldLabelStyle}>{t('storage.docker_prune_plan_title')}</div>
+            {plan.removed === 0 ? (
+              <div style={{ fontSize: '0.78rem', color: 'var(--tm-muted)' }}>{t('storage.sweep_nothing')}</div>
+            ) : (
+              <>
+                <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_objects', { n: plan.removed.toLocaleString() })}</div>
+                <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_freed', { size: fmtBytes(plan.freed_bytes) })}</div>
+                <div style={{ maxHeight: '200px', overflowY: 'auto', border: '1px solid var(--tm-border)', borderRadius: '4px', padding: '0.4rem 0.5rem', fontSize: '0.72rem', background: 'var(--tm-surface)' }}>
+                  {entries.slice(0, shown).map((e) => (
+                    <div key={`${e.kind}:${e.name}`} style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem' }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.name}</span>
+                      <span style={{ color: 'var(--tm-text-3)', flexShrink: 0 }}>{fmtBytes(e.bytes)}</span>
+                    </div>
+                  ))}
+                </div>
+                {entries.length > shown && (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)' }}>{t('storage.sweep_more', { n: (entries.length - shown).toLocaleString() })}</div>
+                )}
+                {(dockerPruneState.plan.plan ?? []).some((e) => e.kind === 'build_cache') && (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)' }}>{t('storage.docker_prune_estimate')}</div>
+                )}
+              </>
+            )}
+            {dockerPruneState.err && <div style={{ fontSize: '0.75rem', color: 'var(--tm-danger)' }}>{dockerPruneState.err}</div>}
+            <div className="form-actions" style={{ marginTop: 0 }}>
+              <Button size="sm" kind="secondary" disabled={dockerPruneState.busy} onClick={() => setDockerPruneState({ ...dockerPruneState, step: 'form', plan: null, err: '' })}>
+                {t('storage.sweep_back')}
+              </Button>
+              <Button size="sm" kind="danger" disabled={dockerPruneState.busy || plan.removed === 0} onClick={() => void runDockerPrune(false)}>
+                {dockerPruneState.busy ? '…' : t('storage.sweep_apply')}
+              </Button>
+              <Button size="sm" kind="secondary" disabled={dockerPruneState.busy} onClick={() => setDockerPruneState(null)}>{t('action.close')}</Button>
+            </div>
+          </div>
+        )
+      })()}
+      {dockerPruneState.step === 'done' && dockerPruneState.result && (() => {
+        const r = dockerPruneState.result
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            {r.async ? (
+              <>
+                <div style={{ fontSize: '0.8rem', color: 'var(--tm-success)' }}>{t('storage.docker_prune_async_title')}</div>
+                <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_async_planned', { n: r.removed.toLocaleString(), size: fmtBytes(r.freed_bytes) })}</div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)' }}>{t('storage.docker_prune_async_hint')}</div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: '0.8rem', color: 'var(--tm-success)' }}>{t('storage.docker_prune_done_title')}</div>
+                <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_removed', { n: r.removed.toLocaleString() })}</div>
+                <div style={{ fontSize: '0.8rem' }}>{t('storage.sweep_freed_actual', { size: fmtBytes(r.freed_bytes) })}</div>
+              </>
+            )}
+            <div className="form-actions" style={{ marginTop: 0 }}>
+              <Button size="sm" kind="primary" onClick={() => setDockerPruneState(null)}>{t('action.close')}</Button>
+            </div>
+          </div>
+        )
+      })()}
+    </AppModal>
+  )
+
   const policiesDialog = policies && (
     <AppModal onClose={() => setPolicies(null)} panelStyle={{ width: '460px' }}>
       <h2 style={dialogTitleStyle}>{t('storage.policies_title')}</h2>
@@ -1313,6 +1602,22 @@ export default function Storage({ project }: { project: string }) {
               <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_artifact_ttl_hint')}</span>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
+              {t('storage.policies_docker_containers')}
+              <input
+                type="number" min={0} step={1} value={form.docker_container_ttl_hours} style={inputStyle}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, docker_container_ttl_hours: e.target.value }, err: '' })}
+              />
+              <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_docker_containers_hint')}</span>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
+              {t('storage.policies_docker_build_cache')}
+              <input
+                type="number" min={0} step={1} value={form.docker_build_cache_hours} style={inputStyle}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, docker_build_cache_hours: e.target.value }, err: '' })}
+              />
+              <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_docker_build_cache_hint')}</span>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
               {t('storage.policies_quota')}
               <input
                 type="number" min={0} step={1} value={form.quota_bytes} style={inputStyle}
@@ -1341,6 +1646,7 @@ export default function Storage({ project }: { project: string }) {
     <div data-learn="page.storage" style={{ padding: '1rem', height: 'calc(100vh - 3rem)', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
       {confirmDialogNode}
       {sweepDialog}
+      {dockerPruneDialog}
       {policiesDialog}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexShrink: 0, gap: '0.5rem', flexWrap: 'wrap' }}>
         <div>
@@ -1408,6 +1714,7 @@ export default function Storage({ project }: { project: string }) {
               {areaSection('workspace')}
               {areaSection('cache')}
               {scratchSection}
+              {dockerSection}
             </>
           )}
         </div>

@@ -87,8 +87,16 @@ type storagePolicy struct {
 	// directory itself, not the working tree around it — see
 	// kernel/storage/hygiene.go for why that distinction is the whole point.
 	// Zero (the default) disables it, like every other area except run scratch.
-	WorkspaceArtifactTTLHours int   `json:"workspace_artifact_ttl_hours"`
-	QuotaBytes                int64 `json:"quota_bytes"`
+	WorkspaceArtifactTTLHours int `json:"workspace_artifact_ttl_hours"`
+	// DockerContainerTTLHours ages FINISHED temporality-sandbox-* containers:
+	// a container whose writable layer was last useful when its run ended. The
+	// sweeper removes only state==exited entries past this age and never a
+	// running one. Zero (the default) disables it.
+	DockerContainerTTLHours int `json:"docker_container_ttl_hours"`
+	// DockerBuildCacheHours is the build cache keep-duration handed to
+	// `docker builder prune`. Zero (the default) disables it.
+	DockerBuildCacheHours int   `json:"docker_build_cache_hours"`
+	QuotaBytes            int64 `json:"quota_bytes"`
 }
 
 // defaultStoragePolicy is what GET answers before any record exists: auto-
@@ -102,6 +110,8 @@ func defaultStoragePolicy() storagePolicy {
 		WorkspaceStaleHours:       0,
 		ScratchTTLHours:           defaultScratchTTLHours(),
 		WorkspaceArtifactTTLHours: 0,
+		DockerContainerTTLHours:   0,
+		DockerBuildCacheHours:     0,
 		QuotaBytes:                0,
 	}
 }
@@ -1037,8 +1047,10 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 		if policy.CacheTTLHours < 0 || policy.CacheTTLHours > storagePolicyMaxHours ||
 			policy.WorkspaceStaleHours < 0 || policy.WorkspaceStaleHours > storagePolicyMaxHours ||
 			policy.ScratchTTLHours < 0 || policy.ScratchTTLHours > storagePolicyMaxHours ||
-			policy.WorkspaceArtifactTTLHours < 0 || policy.WorkspaceArtifactTTLHours > storagePolicyMaxHours {
-			writeError(w, 422, fmt.Errorf("cache_ttl_hours, workspace_stale_hours, scratch_ttl_hours and workspace_artifact_ttl_hours must be between 0 and %d", storagePolicyMaxHours))
+			policy.WorkspaceArtifactTTLHours < 0 || policy.WorkspaceArtifactTTLHours > storagePolicyMaxHours ||
+			policy.DockerContainerTTLHours < 0 || policy.DockerContainerTTLHours > storagePolicyMaxHours ||
+			policy.DockerBuildCacheHours < 0 || policy.DockerBuildCacheHours > storagePolicyMaxHours {
+			writeError(w, 422, fmt.Errorf("cache_ttl_hours, workspace_stale_hours, scratch_ttl_hours, workspace_artifact_ttl_hours, docker_container_ttl_hours and docker_build_cache_hours must be between 0 and %d", storagePolicyMaxHours))
 			return
 		}
 		if policy.QuotaBytes < 0 {
@@ -1060,9 +1072,11 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 			"workspace_stale_hours":        policy.WorkspaceStaleHours,
 			"scratch_ttl_hours":            policy.ScratchTTLHours,
 			"workspace_artifact_ttl_hours": policy.WorkspaceArtifactTTLHours,
+			"docker_container_ttl_hours":   policy.DockerContainerTTLHours,
+			"docker_build_cache_hours":     policy.DockerBuildCacheHours,
 			"quota_bytes":                  policy.QuotaBytes,
 		})
-		slog.Info("storage policy updated", "actor", requestUserID(r), "enabled", policy.Enabled, "cache_ttl_hours", policy.CacheTTLHours, "workspace_stale_hours", policy.WorkspaceStaleHours, "scratch_ttl_hours", policy.ScratchTTLHours, "workspace_artifact_ttl_hours", policy.WorkspaceArtifactTTLHours, "quota_bytes", policy.QuotaBytes)
+		slog.Info("storage policy updated", "actor", requestUserID(r), "enabled", policy.Enabled, "cache_ttl_hours", policy.CacheTTLHours, "workspace_stale_hours", policy.WorkspaceStaleHours, "scratch_ttl_hours", policy.ScratchTTLHours, "workspace_artifact_ttl_hours", policy.WorkspaceArtifactTTLHours, "docker_container_ttl_hours", policy.DockerContainerTTLHours, "docker_build_cache_hours", policy.DockerBuildCacheHours, "quota_bytes", policy.QuotaBytes)
 		writeJSON(w, 200, policy)
 	})
 }
@@ -1074,7 +1088,7 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 // sweep waits one full tick: a fresh boot is the worst moment to start
 // unlinking, and an operator who wants bytes freed now has the manual
 // endpoint.
-func startStorageSweeper(root string, cache *storageSnapshotCache, ws storageSweepStore, events sandboxProfileOutbox) {
+func startStorageSweeper(root string, cache *storageSnapshotCache, ws storageSweepStore, events sandboxProfileOutbox, dockerBinary string) {
 	if root == "" || ws == nil || !storageSweeperEnabled() {
 		return
 	}
@@ -1082,18 +1096,18 @@ func startStorageSweeper(root string, cache *storageSnapshotCache, ws storageSwe
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {
-			runStorageSweepCycle(context.Background(), root, cache, ws, events)
+			runStorageSweepCycle(context.Background(), root, cache, ws, events, dockerBinary)
 		}
 	}()
 }
 
 // runStorageSweepCycle is one background pass in the documented order:
 // snapshot → quotas (storage.quota_exceeded) → cache age → workspace age →
-// storage.swept. Every project failure is logged and skipped so one broken
-// tree cannot stall the rest of the cycle (docs §6), and the cycle journals
-// its summary even when it removed nothing — that is how an operator sees
-// the sweeper is alive.
-func runStorageSweepCycle(ctx context.Context, root string, cache *storageSnapshotCache, ws storageSweepStore, events sandboxProfileOutbox) {
+// docker store (finished sandbox containers, build cache) → storage.swept.
+// Every project failure is logged and skipped so one broken tree cannot stall
+// the rest of the cycle (docs §6), and the cycle journals its summary even
+// when it removed nothing — that is how an operator sees the sweeper is alive.
+func runStorageSweepCycle(ctx context.Context, root string, cache *storageSnapshotCache, ws storageSweepStore, events sandboxProfileOutbox, dockerBinary string) {
 	if root == "" || ws == nil || cache == nil || events == nil {
 		// Unattended deletion without a journal would break the docs §4
 		// invariant («ничего не удаляется молча») — a nil outbox is a
@@ -1166,6 +1180,13 @@ func runStorageSweepCycle(ctx context.Context, root string, cache *storageSnapsh
 	// where agents create a worktree per task run and install dependencies
 	// into every copy.
 	sweep(storage.AreaArtifacts, policy.WorkspaceArtifactTTLHours, "workspace_artifact_ttl_hours")
+	// The docker store is outside the sandbox root the areas above walk — on
+	// the live install it is where most of the disk actually goes (writable
+	// layers of finished sandboxes, the build cache). Policy-gated like every
+	// other area, off by default; every removal lands in the same journal.
+	dockerRemoved, dockerFreed := sweepDockerStore(ctx, dockerBinary, policy, journal, state)
+	removed += dockerRemoved
+	freed += dockerFreed
 	emitStorageSweptEvent(ctx, events, observation.Context{Actor: journal.actor}, map[string]any{
 		"trigger":            "background",
 		"dry_run":            false,

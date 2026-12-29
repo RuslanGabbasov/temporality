@@ -3649,6 +3649,11 @@ func main() {
 	registerStorageSweep(mux, gate, func(r *http.Request) (map[string][]string, error) {
 		return overviewVisibleProjects(r, ws)
 	}, storageRoot, ws, events)
+	// Docker store audit + prune (docs/sandbox-storage.md §3.5): the kernel
+	// sees only its sandbox root, while the writable layers of finished
+	// sandbox containers and the docker build cache live outside it and were
+	// invisible to both the dashboard and the sweeper.
+	registerDockerStoreRoutes(mux, gate, sandboxDockerBinary(), ws, events)
 	// File attribution (docs/sandbox-storage.md §7.2, stage 2): which run
 	// touched a path and which paths a run touched — file.changed history
 	// read back through the journal.
@@ -7723,7 +7728,7 @@ func main() {
 	// Retention sweeper (docs/sandbox-storage.md §6, phase 2): hourly,
 	// enabled only by the storage.policy setting — deletions always journal
 	// storage.evicted/storage.swept, never happen silently.
-	startStorageSweeper(storageRoot, storageSnapshots, ws, events)
+	startStorageSweeper(storageRoot, storageSnapshots, ws, events, sandboxDockerBinary())
 
 	// Schedule trigger loop: polls all enabled schedule triggers every minute.
 	go func() {
