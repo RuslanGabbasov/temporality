@@ -176,10 +176,19 @@ describe("диалоги сессии не исчезают, если их не�
 });
 
 describe("dialogTaskFromHistory — восстановление диалога по переписке", () => {
-  it("имя даёт первое сообщение человека без служебных упоминаний", () => {
+  it("имя даёт первое осмысленное сообщение человека, а не «@»", () => {
     const task = dialogTaskFromHistory(
       "dialog-x",
       [
+        {
+          id: "dm-0",
+          role: "user",
+          content: "@",
+          created_at: "2026-12-29T10:15:00Z",
+          done: true,
+          attachment_ids: [],
+          linked_task_ids: [],
+        },
         {
           id: "dm-1",
           role: "user",
@@ -195,6 +204,25 @@ describe("dialogTaskFromHistory — восстановление диалога 
     expect(task?.id).toBe("dialog-x");
     expect(task?.title).toBe("изучи документацию");
     expect(task?.status).toBe("idle");
+  });
+
+  it("когда осмысленного сообщения нет, остаётся запасное имя", () => {
+    const task = dialogTaskFromHistory(
+      "dialog-y",
+      [
+        {
+          id: "dm-0",
+          role: "user",
+          content: "@",
+          created_at: "2026-12-29T10:15:00Z",
+          done: true,
+          attachment_ids: [],
+          linked_task_ids: [],
+        },
+      ],
+      "Новый диалог",
+    );
+    expect(task?.title).toBe("Новый диалог");
   });
 
   it("пустая переписка диалога не даёт", () => {

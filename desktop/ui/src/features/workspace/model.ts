@@ -182,9 +182,17 @@ export function dialogTitle(text: string, fallback: string): string {
     .replace(/@folder:[^\s]+/gi, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (cleaned === "") return fallback;
+  if (!meaningfulTitle(cleaned)) return fallback;
   const line = cleaned.split("\n")[0] ?? cleaned;
   return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line;
+}
+
+/**
+ * Осмысленно ли имя: «@», «.» или «-» — это не название разговора, а след
+ * неудачной отправки. Таким именем диалог называть нельзя.
+ */
+function meaningfulTitle(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text);
 }
 
 /**
@@ -207,10 +215,17 @@ export function dialogTaskFromHistory(
   if (history.length === 0) return undefined;
   const first = history.find((message) => message.role === "user") ?? history[0];
   const last = history[history.length - 1];
+  // Имя даёт первое осмысленное сообщение человека: «@» вместо названия —
+  // это не имя разговора, а след неудачной отправки.
+  const title =
+    history
+      .filter((message) => message.role === "user")
+      .map((message) => dialogTitle(message.content, ""))
+      .find((candidate) => candidate !== "") ?? fallbackTitle;
   return {
     id: dialogId,
     agent_id: "",
-    title: dialogTitle(first.content, fallbackTitle),
+    title,
     status: "idle",
     artifact_ids: [],
     created_at: first.created_at,
