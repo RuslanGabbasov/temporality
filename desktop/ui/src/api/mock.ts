@@ -141,6 +141,16 @@ function mockRunTrace(title: string): AgentRunTraceEntry[] {
       turn: 1,
     },
     {
+      // Превью картинки в dev-стенде: у view_image тела нет, строка
+      // раскрывается в картинку, которую агент видел (см. TracePreview).
+      occurred_at: at(3),
+      event: "tool.completed",
+      text: "view_image",
+      preview: { run: "mock-run", tool: "view_image", arguments: '{"path":"shots/preview.svg"}' },
+      duration_ms: 80,
+      turn: 1,
+    },
+    {
       // Минифицированный JSON одной строкой — как отвечает реестр целей на
       // стенде. Раньше он печатался серым текстом в одну строку.
       occurred_at: at(3),
@@ -197,6 +207,22 @@ function mockShellAnswer(command: string, cwd: string): string {
   if (command === "clear") return "\u001b[2J\u001b[H";
   return `выполнено в ${cwd}: ${command}\r\n`;
 }
+
+/**
+ * Маленькая SVG-картинка для превью трассы в dev-режиме: настоящие команды
+ * `trace_image` и `storage_read_file` отдают mime + base64, здесь — та же
+ * форма ответа, но картинка своя (оригиналов у рана в браузере без сервера
+ * нет). Unicode уходит через TextEncoder: btoa напрямую не переносит
+ * кириллицу, а data-URL должен быть валидным base64.
+ */
+const MOCK_PREVIEW_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160">' +
+  '<rect x="2" y="2" width="316" height="156" rx="10" fill="#e7f3f1" stroke="#0f766e" stroke-width="3"/>' +
+  '<text x="160" y="76" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#0f766e">view_image</text>' +
+  '<text x="160" y="104" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#3f6f68">dev-стенд</text>' +
+  "</svg>";
+const MOCK_PREVIEW_BYTES = new TextEncoder().encode(MOCK_PREVIEW_SVG);
+const MOCK_PREVIEW_BASE64 = btoa(String.fromCharCode(...MOCK_PREVIEW_BYTES));
 
 export class MockDesktopClient implements DesktopClient {
   private handlers = new Set<EventHandler>();
@@ -2207,6 +2233,18 @@ export class MockDesktopClient implements DesktopClient {
         return [] as T;
       case "ecp_list_watches":
         return [] as T;
+      // Превью трассы (TracePreview): ответ — как у настоящих команд
+      // (mime + base64; у storage_read_file ещё path и size), но картинка
+      // своя — в dev-стенде originals не хранятся.
+      case "trace_image":
+        return { mime_type: "image/svg+xml", base64: MOCK_PREVIEW_BASE64 } as T;
+      case "storage_read_file":
+        return {
+          path: String(args.path ?? ""),
+          mime_type: "image/svg+xml",
+          size: MOCK_PREVIEW_BYTES.length,
+          base64: MOCK_PREVIEW_BASE64,
+        } as T;
       default:
         throw new Error(`MockDesktopClient: command not implemented: ${cmd}`);
     }

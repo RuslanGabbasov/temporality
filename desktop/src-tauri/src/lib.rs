@@ -152,6 +152,7 @@ pub fn run() {
             commands::storage::storage_list_dir,
             commands::storage::storage_search,
             commands::storage::storage_read_file,
+            commands::storage::trace_image,
             commands::storage::storage_save_file,
             commands::storage::storage_download_archive,
             commands::storage::storage_delete_file,

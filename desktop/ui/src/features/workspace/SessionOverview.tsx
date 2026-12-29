@@ -297,7 +297,7 @@ function RunOutcome({ run, detail }: { run: AgentRun; detail: AgentRunDetail | n
       {trace.length === 0 ? (
         <p className="muted">{t("overview.runNoSteps")}</p>
       ) : (
-        <RunTraceList trace={trace} truncated={detail?.trace_truncated} />
+        <RunTraceList trace={trace} truncated={detail?.trace_truncated} project={run.project} />
       )}
     </div>
   );

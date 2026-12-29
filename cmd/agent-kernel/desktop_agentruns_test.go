@@ -7,8 +7,10 @@ package main
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/observation"
@@ -173,7 +175,7 @@ func TestDesktopAgentRunDetailTraceMerge(t *testing.T) {
 		desktopRunEvent("hint.progress", "run-x", "alice", "rd", "task-x", base.Add(9*time.Minute), map[string]any{"text": "прогресс"}),
 	}
 	// Журнал отдаёт страницы в asc-порядке — как в проде (пагинация карточки).
-	entries, _ := desktopRunTrace(asc, asc[0], desktopAgentRunTraceLimit)
+	entries, _ := desktopRunTrace(asc, asc[0], "run-x", desktopAgentRunTraceLimit)
 
 	var texts []string
 	for _, entry := range entries {
@@ -230,7 +232,7 @@ func TestDesktopRunTraceTailCap(t *testing.T) {
 			base.Add(time.Duration(i+1)*time.Second), map[string]any{"text": strconv.Itoa(i)}))
 	}
 
-	entries, truncated := desktopRunTrace(asc, started, desktopAgentRunTraceLimit)
+	entries, truncated := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
 	require.True(t, truncated)
 	require.Len(t, entries, desktopAgentRunTraceLimit)
 	// run.started добавлен явно и выживает, самая старая hint-строка выпала:
@@ -269,7 +271,7 @@ func TestDesktopRunTraceTurnAlignedCut(t *testing.T) {
 	}
 
 	const limit = 100
-	entries, truncated := desktopRunTrace(asc, started, limit)
+	entries, truncated := desktopRunTrace(asc, started, "run-x", limit)
 	require.True(t, truncated)
 	// run.started закреплён первым, окно шире лимита не более чем на ход.
 	require.Equal(t, "run.started", entries[0].Event)
@@ -314,7 +316,7 @@ func TestDesktopRunTraceTurnWindowMidTurn(t *testing.T) {
 		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(11*time.Second), map[string]any{"tool": "read_file", "operation_id": "op-2", "output": "data"}),
 	}
 
-	entries, _ := desktopRunTrace(asc, started, desktopAgentRunTraceLimit)
+	entries, _ := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
 
 	var turns []int
 	for _, entry := range entries {
@@ -343,7 +345,7 @@ func TestDesktopRunTraceTurnLabelsSync(t *testing.T) {
 		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(6*time.Second), map[string]any{"tool": "run_command", "operation_id": "op-1", "output": "ok"}),
 	}
 
-	entries, _ := desktopRunTrace(asc, asc[0], desktopAgentRunTraceLimit)
+	entries, _ := desktopRunTrace(asc, asc[0], "run-x", desktopAgentRunTraceLimit)
 
 	var turns []int
 	for _, entry := range entries {
@@ -352,6 +354,137 @@ func TestDesktopRunTraceTurnLabelsSync(t *testing.T) {
 	// Без data.turn счётчик даёт 1; data.turn=7 пересинхронизировал,
 	// tool-запись наследует 7, а не «2» от счётчика.
 	require.Equal(t, []int{0, 1, 7, 7}, turns)
+}
+
+// TestDesktopAgentRunTracePreviewImages — превью картинок: ссылки originals из
+// data.images (name + mime_type) доходят до записи tool.completed как есть,
+// run берётся из контекста события.
+func TestDesktopAgentRunTracePreviewImages(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{
+		started,
+		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(time.Minute), map[string]any{
+			"tool": "view_image",
+			"images": []any{
+				map[string]any{"name": "one.png", "mime_type": "image/png"},
+				map[string]any{"name": "two.png", "mime_type": "image/jpeg"},
+			},
+		}),
+	}
+
+	entries, _ := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
+
+	preview := entries[1].Preview
+	require.NotNil(t, preview)
+	require.Equal(t, "run-x", preview.Run)
+	require.Len(t, preview.Images, 2)
+	require.Equal(t, "one.png", preview.Images[0].Name)
+	require.Equal(t, "image/png", preview.Images[0].MIMEType)
+	require.Equal(t, "two.png", preview.Images[1].Name)
+	require.Equal(t, "image/jpeg", preview.Images[1].MIMEType)
+}
+
+// TestDesktopAgentRunTracePreviewArguments — превью фрагмента файла: аргументы
+// вызова view_image (сырая JSON-строка, как в журнале) доходят в записи,
+// остаются валидным JSON, tool берётся из события.
+func TestDesktopAgentRunTracePreviewArguments(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{
+		started,
+		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(time.Minute), map[string]any{
+			"tool":      "view_image",
+			"arguments": `{"path":"shots/one.png"}`,
+		}),
+	}
+
+	entries, _ := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
+
+	preview := entries[1].Preview
+	require.NotNil(t, preview)
+	require.Equal(t, "view_image", preview.Tool)
+	require.NotEmpty(t, preview.Arguments)
+	var arguments map[string]any
+	require.NoError(t, json.Unmarshal([]byte(preview.Arguments), &arguments), "превью — валидный JSON: %s", preview.Arguments)
+	require.Equal(t, "shots/one.png", arguments["path"])
+}
+
+// TestDesktopAgentRunTracePreviewArgumentsClip — защита размера ответа:
+// content write_file длиннее лимита усекается до desktopAgentRunTraceDetailLimit
+// рун (кириллица — по границе руны, не байта), а превью остаётся валидным JSON
+// и не теряет остальные поля. Проверка через json.Unmarshal в map, а не
+// строковый contains: contains не поймал бы ни невалидный JSON, ни перерост.
+func TestDesktopAgentRunTracePreviewArgumentsClip(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	long := strings.Repeat("а", desktopAgentRunTraceDetailLimit+100)
+	asc := []observation.Event{
+		started,
+		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(time.Minute), map[string]any{
+			"tool":      "write_file",
+			"arguments": map[string]any{"path": "big.txt", "content": long},
+		}),
+	}
+
+	entries, _ := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
+
+	preview := entries[1].Preview
+	require.NotNil(t, preview)
+	var arguments map[string]any
+	require.NoError(t, json.Unmarshal([]byte(preview.Arguments), &arguments), "превью — валидный JSON: %s", preview.Arguments)
+	content, ok := arguments["content"].(string)
+	require.True(t, ok, "content остаётся строкой")
+	require.LessOrEqual(t, utf8.RuneCountInString(content), desktopAgentRunTraceDetailLimit,
+		"content усечён до лимита рун: %d", utf8.RuneCountInString(content))
+	require.Equal(t, "big.txt", arguments["path"], "прочие поля аргументов не тронуты")
+}
+
+// TestDesktopAgentRunTracePreviewNilForModel — превью только у tool-записей:
+// запись model.completed остаётся без preview (nil → omitempty убирает поле
+// из ответа), даже когда у события есть tool-поля.
+func TestDesktopAgentRunTracePreviewNilForModel(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{
+		started,
+		desktopRunEvent("model.completed", "run-x", "alice", "rd", "task-x", base.Add(time.Minute),
+			map[string]any{"turn": float64(1), "total_tokens": float64(10)}),
+	}
+
+	entries, _ := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
+
+	require.Len(t, entries, 2)
+	require.Nil(t, entries[1].Preview)
+}
+
+// TestDesktopAgentRunTracePreviewRunning — незакрытая операция: живая запись
+// tool.running тоже несёт превью, чтобы карточка показывала картинки и
+// фрагменты файлов уже во время вызова, а не только после завершения.
+func TestDesktopAgentRunTracePreviewRunning(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{
+		started,
+		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(time.Minute), map[string]any{
+			"tool":         "write_file",
+			"operation_id": "op-1",
+			"arguments":    map[string]any{"path": "a.txt", "new_string": "привет"},
+		}),
+	}
+
+	entries, _ := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
+
+	require.Len(t, entries, 2)
+	live := entries[1]
+	require.True(t, live.Running)
+	preview := live.Preview
+	require.NotNil(t, preview)
+	require.Equal(t, "run-x", preview.Run)
+	require.Equal(t, "write_file", preview.Tool)
+	var arguments map[string]any
+	require.NoError(t, json.Unmarshal([]byte(preview.Arguments), &arguments), "превью — валидный JSON: %s", preview.Arguments)
+	require.Equal(t, "привет", arguments["new_string"])
 }
 
 // desktopTurnJournal — журнал рана с turn.started+model.completed на каждый

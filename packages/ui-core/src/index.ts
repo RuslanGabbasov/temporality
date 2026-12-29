@@ -217,6 +217,20 @@ export {
   type EventGroupMeta,
   type EventMeta,
 } from "./trace/catalog";
+// Превью вызовов инструментов в трассе: общий маппинг «событие → картинка /
+// фрагмент файла» и общий рендер, у каждого клиента — свой загрузчик и лампа.
+export {
+  tracePreviewKey,
+  tracePreviewOf,
+  type TraceImageRef,
+  type TracePreviewEventLike,
+  type TracePreviewRequest,
+} from "./trace/preview";
+export {
+  TracePreviewView,
+  type TracePreviewLabels,
+  type TracePreviewViewProps,
+} from "./trace/previewView";
 export {
   ACTIVITY_FEED_FILTERS,
   ANNOTATION_TYPES,

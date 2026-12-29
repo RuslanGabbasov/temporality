@@ -516,3 +516,31 @@
   background: var(--color-surface);
   padding: 8px 10px;
 }
+
+/* --- Просмотрщик превью трассы (TracePreview): во весь экран -------------- */
+
+/* Картинка: центрирована, не шире модалки и не выше 80vh; клик — зум-назад,
+   тот же жест, что и в браузере. */
+.runs-preview-viewer__img {
+  display: block;
+  max-width: 100%;
+  max-height: 80vh;
+  margin: 0 auto;
+  cursor: zoom-out;
+}
+
+/* Полный текст фрагмента: прокручивается, если файл длиннее экрана. */
+.runs-preview-viewer__text {
+  margin: 0;
+  max-height: 80vh;
+  overflow: auto;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

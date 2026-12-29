@@ -192,7 +192,11 @@ export function RunsPanel({ onClose, onOpenDialog }: RunsPanelProps) {
                         {detail.trace.length === 0 ? (
                           <p className="muted">{t("runs.traceEmpty")}</p>
                         ) : (
-                          <RunTraceList trace={detail.trace} truncated={detail.trace_truncated} />
+                          <RunTraceList
+                            trace={detail.trace}
+                            truncated={detail.trace_truncated}
+                            project={detail.project}
+                          />
                         )}
                       </>
                     )}

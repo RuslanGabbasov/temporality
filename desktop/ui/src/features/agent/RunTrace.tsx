@@ -12,6 +12,7 @@ import { Icon, Markdown } from "../../design";
 import { useLocale } from "../../i18n";
 import { eventInfo } from "@temporality/ui-core";
 import { ToolOutput } from "./ToolOutputView";
+import { TracePreview, tracePreviewRequestOf } from "./TracePreview";
 
 type Translate = ReturnType<typeof useLocale>["t"];
 
@@ -154,9 +155,16 @@ export function RunTraceList({
   trace,
   truncated = false,
   focusStepKey,
+  project,
 }: {
   trace: AgentRunTraceEntry[];
   truncated?: boolean;
+  /**
+   * Проект рана: им адресуются endpoint'ы превью картинок (trace_image,
+   * storage_read_file). Без него превью не строится — строки остаются
+   * раскрытыми только по телу вызова.
+   */
+  project?: string;
   /**
    * Шаг, на который нужно попасть (§10.2): переход из сообщения или ошибки
    * агента должен открывать конкретный шаг, а не начало большого журнала.
@@ -204,8 +212,10 @@ export function RunTraceList({
   const renderRow = (entry: AgentRunTraceEntry) => {
     const index = cursor++;
     const body = entry.detail ?? "";
-    const open = body !== "" && expanded.has(index);
-    const expandable = body !== "";
+    // Раскрывается строка и по телу вызова, и по превью: картинку без вывода
+    // (view_image) раньше было нечем открыть — строка оставалась мёртвой.
+    const expandable = body !== "" || tracePreviewRequestOf(entry) !== null;
+    const open = expandable && expanded.has(index);
     const isFocus = focusStepKey !== undefined && traceStepKey(entry) === focusStepKey;
     const classes = expandable
       ? `${traceRowClass(entry)} runs-trace__row--expandable${isFocus ? " runs-trace__row--focused" : ""}`
@@ -245,14 +255,21 @@ export function RunTraceList({
             <Icon name={open ? "chevronDown" : "chevronRight"} size={13} className="runs-trace__chevron" />
           )}
         </button>
-        {open &&
-          (entry.markdown ? (
-            <Markdown content={body} className="runs-trace__body" />
-          ) : (
-            /* Тело вызова инструмента — консоль, JSON или документ: каждое
-               показывается так, как это читается, а не серым текстом. */
-            <ToolOutput text={body} />
-          ))}
+        {open && (
+          <>
+            {body !== "" &&
+              (entry.markdown ? (
+                <Markdown content={body} className="runs-trace__body" />
+              ) : (
+                /* Тело вызова инструмента — консоль, JSON или документ: каждое
+                   показывается так, как это читается, а не серым текстом. */
+                <ToolOutput text={body} />
+              ))}
+            {/* Превью под телом (или вместо него): картинка, которую агент
+                видел, и фрагмент записанного файла. */}
+            <TracePreview project={project} entry={entry} />
+          </>
+        )}
       </li>
     );
   };

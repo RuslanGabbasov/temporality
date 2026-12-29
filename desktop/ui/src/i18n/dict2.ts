@@ -86,6 +86,9 @@ export const ru2 = {
   "runs.traceEmpty": "В трассе этого запуска пока нет записей.",
   "agents.runs.consoleOutput": "Вывод консоли",
   "agents.runs.exitCode": "код выхода {code}",
+  "agents.runs.previewLoading": "загрузка…",
+  "agents.runs.previewFailed": "картинка недоступна: {error}",
+  "agents.runs.previewOpenFull": "открыть полностью…",
 
   // Диалог с агентом
   "chat.label": "Диалог с агентом",
@@ -413,6 +416,9 @@ export const en2 = {
   "runs.traceEmpty": "This run has no trace entries yet.",
   "agents.runs.consoleOutput": "Console output",
   "agents.runs.exitCode": "exit code {code}",
+  "agents.runs.previewLoading": "loading…",
+  "agents.runs.previewFailed": "image unavailable: {error}",
+  "agents.runs.previewOpenFull": "open fully…",
 
   "chat.label": "Dialog with the agent",
   "chat.loading": "Loading dialog…",

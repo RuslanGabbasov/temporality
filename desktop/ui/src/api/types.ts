@@ -663,6 +663,23 @@ export interface AgentRun {
 
 export type AgentRunStatus = "running" | "completed" | "failed" | "cancelled";
 
+/**
+ * Источник превью строки трейса: ядро кладёт его в каждую tool-запись
+ * (cmd/agent-kernel/desktop_agentruns.go), маппинг «событие → что показать»
+ * общий с вебом (packages/ui-core/src/trace/preview.ts — тот же tracePreviewOf,
+ * что в веб-дебаггере). Ключи — ровно как в JSON ядра.
+ */
+export interface AgentRunTracePreview {
+  /** id рана: адресует endpoint сохранённых originals-картинок. */
+  run?: string;
+  /** Имя инструмента (view_image, write_file) — по нему выбирается вид превью. */
+  tool?: string;
+  /** Аргументы вызова: строка JSON (обрезанный ядром фрагмент — не разбирается). */
+  arguments?: string;
+  /** Ссылки на сохранённые картинки originals — приоритетный источник превью. */
+  images?: { name: string; mime_type?: string }[];
+}
+
 /** Компактное событие трейса в карточке фонового рана. */
 export interface AgentRunTraceEntry {
   occurred_at: string;
@@ -680,6 +697,8 @@ export interface AgentRunTraceEntry {
   markdown?: boolean;
   /** Операция ещё выполняется (tool.started без терминала). */
   running?: boolean;
+  /** Источник превью (картинка/фрагмент файла), см. AgentRunTracePreview. */
+  preview?: AgentRunTracePreview;
 }
 
 /** Карточка фонового рана: статус, итог (agent.summary) и компактный трейс. */

@@ -13,6 +13,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"sort"
@@ -93,6 +94,26 @@ type desktopAgentRunTraceEntry struct {
 	ExitCode   int    `json:"exit_code,omitempty"`
 	Markdown   bool   `json:"markdown,omitempty"`
 	Running    bool   `json:"running,omitempty"`
+	// Превью вызова инструмента: nil, если показывать нечего.
+	Preview *desktopTracePreview `json:"preview,omitempty"`
+}
+
+// desktopTracePreview — источник превью для UI: картинки и фрагменты файлов
+// у вызова инструмента. Что именно показать, решает клиент (общий
+// tracePreviewOf в packages/ui-core/src/trace/preview.ts — тот же код в
+// веб-трейсе), ядро лишь пересылает поля события как есть.
+type desktopTracePreview struct {
+	Run       string                 `json:"run,omitempty"`
+	Tool      string                 `json:"tool,omitempty"`
+	Arguments string                 `json:"arguments,omitempty"`
+	Images    []desktopTraceImageRef `json:"images,omitempty"`
+}
+
+// desktopTraceImageRef — ссылка на сохранённую картинку (originals в
+// data.images): имя и тип, остальное клиент достаёт из журнала сами.
+type desktopTraceImageRef struct {
+	Name     string `json:"name"`
+	MIMEType string `json:"mime_type,omitempty"`
 }
 
 // desktopAgentRunDetail — карточка рана: итог работы + компактный трейс.
@@ -462,7 +483,7 @@ func (d *desktopAPI) collectAgentRunDetail(ctx context.Context, owners []string,
 	// модели — кумулятивный дельта хода); при переполнении — срез по границе
 	// хода и пометка trace_truncated.
 	var traceTruncated bool
-	detail.Trace, traceTruncated = desktopRunTrace(events, startedEvent, desktopAgentRunTraceLimit)
+	detail.Trace, traceTruncated = desktopRunTrace(events, startedEvent, runID, desktopAgentRunTraceLimit)
 	detail.TraceTruncated = rawTruncated || traceTruncated
 	return detail, true
 }
@@ -472,8 +493,10 @@ func (d *desktopAPI) collectAgentRunDetail(ctx context.Context, owners []string,
 // текста в карточку не попадают — они шум, ход читается по модельным записям
 // и времени. При переполнении лимита записей срез идёт по границе хода (как
 // turnAlignedWindow веба): окно, открывающееся в середине хода, рвёт секцию
-// «Ход N». Второй результат — признак урезанного трейса.
-func desktopRunTrace(events []observation.Event, startedEvent observation.Event, limit int) ([]desktopAgentRunTraceEntry, bool) {
+// «Ход N». Второй результат — признак урезанного трейса. runID — идентификатор
+// рана запроса: последний fallback для превью, когда у события и стартового
+// события контекст пуст.
+func desktopRunTrace(events []observation.Event, startedEvent observation.Event, runID string, limit int) ([]desktopAgentRunTraceEntry, bool) {
 	entries := []desktopAgentRunTraceEntry{{
 		OccurredAt: startedEvent.OccurredAt.Format(time.RFC3339Nano),
 		Event:      startedEvent.Type,
@@ -504,6 +527,11 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event,
 			return lastModelTurn
 		}
 		return turn
+	}
+	// Run для превью: контекст события → контекст стартового события → runID
+	// запроса (часть событий журнала приходит без контекста рана).
+	previewRun := func(ev observation.Event) string {
+		return firstNonEmptyText(firstNonEmptyText(ev.Context.Run, startedEvent.Context.Run), runID)
 	}
 	for _, ev := range events {
 		switch ev.Type {
@@ -561,23 +589,27 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event,
 			})
 		case "tool.started":
 			opID := desktopEventOpID(ev)
+			tool := desktopEventText(ev, "tool")
 			entries = append(entries, desktopAgentRunTraceEntry{
 				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
 				Event:      "tool.running",
-				Text:       desktopEventText(ev, "tool"),
+				Text:       tool,
 				Turn:       entryTurn(),
 				Running:    true,
+				Preview:    desktopTracePreviewOf(ev, previewRun(ev), tool),
 			})
-			ops[opID] = openOp{tool: desktopEventText(ev, "tool"), startedAt: ev.OccurredAt, liveAt: len(entries) - 1}
+			ops[opID] = openOp{tool: tool, startedAt: ev.OccurredAt, liveAt: len(entries) - 1}
 		case "tool.completed", "tool.failed", "tool.blocked", "operation.reconciled":
 			opID := desktopEventOpID(ev)
 			op, open := ops[opID]
 			delete(ops, opID)
+			tool := firstNonEmptyText(desktopEventText(ev, "tool"), op.tool)
 			entry := desktopAgentRunTraceEntry{
 				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
 				Event:      ev.Type,
-				Text:       firstNonEmptyText(desktopEventText(ev, "tool"), op.tool),
+				Text:       tool,
 				Turn:       entryTurn(),
+				Preview:    desktopTracePreviewOf(ev, previewRun(ev), tool),
 			}
 			if open {
 				entry.DurationMs = ev.OccurredAt.Sub(op.startedAt).Milliseconds()
@@ -673,6 +705,109 @@ func desktopTraceClip(text string) string {
 		clipped = clipped[1:]
 	}
 	return "…" + clipped
+}
+
+// desktopTracePreviewOf — источник превью для UI из tool-события: картинки
+// (data.images) и фрагменты файлов (data.arguments). Ядро не решает, что
+// показывать, — только пересылает поля события как есть (общий tracePreviewOf
+// в packages/ui-core/src/trace/preview.ts). Если непустого ни одного поля —
+// nil, чтобы omitempty убрал превью из ответа целиком.
+func desktopTracePreviewOf(ev observation.Event, run, tool string) *desktopTracePreview {
+	preview := &desktopTracePreview{
+		Run:       run,
+		Tool:      tool,
+		Arguments: desktopTracePreviewArguments(ev),
+		Images:    desktopTracePreviewImages(ev),
+	}
+	if preview.Run == "" && preview.Tool == "" && preview.Arguments == "" && len(preview.Images) == 0 {
+		return nil
+	}
+	return preview
+}
+
+// desktopTracePreviewArguments — data.arguments вызова: строка как есть,
+// объект — сериализацией; затем защита размера ответа (desktopTraceClipArguments).
+func desktopTracePreviewArguments(ev observation.Event) string {
+	switch value := ev.Data["arguments"].(type) {
+	case string:
+		return desktopTraceClipArguments(value)
+	case map[string]any:
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return ""
+		}
+		return desktopTraceClipArguments(string(encoded))
+	default:
+		return ""
+	}
+}
+
+// desktopTraceClipArguments — потолок размера аргументов в ответе: если это
+// JSON-объект, усекаются только строковые content/new_string (файловый
+// фрагмент — то, что и так длинное), объект сериализуется обратно и остаётся
+// валидным JSON. Если разбор не удался (сырой текст, массив, число) — усечению
+// подлежит сырая строка. Константа, не число-литерал: тот же потолок, что у
+// разворачиваемого тела записи.
+func desktopTraceClipArguments(text string) string {
+	var object map[string]any
+	if err := json.Unmarshal([]byte(text), &object); err != nil {
+		return desktopTraceClipRunes(text, desktopAgentRunTraceDetailLimit)
+	}
+	for _, key := range []string{"content", "new_string"} {
+		if value, ok := object[key].(string); ok {
+			object[key] = desktopTraceClipRunes(value, desktopAgentRunTraceDetailLimit)
+		}
+	}
+	encoded, err := json.Marshal(object)
+	if err != nil {
+		// Недостижимо: объект собран из JSON — но без надёжного фолбэка
+		// карточка получила бы пустое превью вместо усечённого.
+		return desktopTraceClipRunes(text, desktopAgentRunTraceDetailLimit)
+	}
+	return string(encoded)
+}
+
+// desktopTraceClipRunes — усечение до limit рун по границе руны: байтовое
+// сечение рвало бы многобайтовые символы (в контенте файла — кириллица).
+func desktopTraceClipRunes(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	runes := 0
+	for i := range text {
+		if runes == limit {
+			return text[:i]
+		}
+		runes++
+	}
+	return text
+}
+
+// desktopTracePreviewImages — ссылки на картинки originals из data.images:
+// только name (обязательный) и mime_type, если он строка; без пригодных
+// ссылок — nil, чтобы превью не появлялось с пустым списком.
+func desktopTracePreviewImages(ev observation.Event) []desktopTraceImageRef {
+	items, ok := ev.Data["images"].([]any)
+	if !ok {
+		return nil
+	}
+	var images []desktopTraceImageRef
+	for _, item := range items {
+		object, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, ok := object["name"].(string)
+		if !ok || name == "" {
+			continue
+		}
+		ref := desktopTraceImageRef{Name: name}
+		if mime, ok := object["mime_type"].(string); ok {
+			ref.MIMEType = mime
+		}
+		images = append(images, ref)
+	}
+	return images
 }
 
 // desktopRunTaskID — связанная задача: контекст рана, затем данные события.

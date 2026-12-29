@@ -25,6 +25,10 @@ const MAX_FILE_BYTES: usize = 64 << 20;
 /// Предел одного архива папки. Прототипы и отчёты помещаются с запасом;
 /// гигабайтные деревья — работа для git/rsync, а не для ответа команды.
 const MAX_ARCHIVE_BYTES: usize = 256 << 20;
+/// Предел одного превью трассы: скриншоты и кадры — мегабайты, а не
+/// гигабайты. Жёстче лимита файла: превью не бывают большими, а base64
+/// раздувает ответ в полтора раза — отсекаем до кодирования.
+const MAX_PREVIEW_BYTES: usize = 16 << 20;
 
 // -- команды -----------------------------------------------------------------
 
@@ -99,6 +103,35 @@ pub async fn storage_read_file(
         "path": path,
         "mime_type": guess_mime(&name),
         "size": bytes.len(),
+        "base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+    }))
+}
+
+/// Превью трассы: сохранённая картинка рана — `GET /v1/agent/runs/{run}/trace-images/{name}?project=`.
+/// Тот же маршрут, что открывает веб-дебаггер (debugger/kernelApi::runTraceImage);
+/// права и аудит — на ядре, здесь только пересказ ответа человеку, как у
+/// storage_read_file.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn trace_image(
+    state: State<'_, AppState>,
+    project_id: String,
+    run_id: String,
+    name: String,
+) -> Result<Value, String> {
+    let api = server::api(&state).ok_or("trace image previews require a server connection")?;
+    let route = trace_image_route(&run_id, &name, &project_id);
+    let (status, bytes) = api
+        .call_bytes("GET", &route, None)
+        .await
+        .map_err(|error| api_failure(&state, error))?;
+    if !(200..300).contains(&status) {
+        return Err(http_failure(status, &bytes));
+    }
+    if bytes.len() > MAX_PREVIEW_BYTES {
+        return Err(format!("preview is too large (limit is {MAX_PREVIEW_BYTES} bytes)"));
+    }
+    Ok(json!({
+        "mime_type": guess_mime(&name),
         "base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
     }))
 }
@@ -262,6 +295,18 @@ fn upload_route(project_id: &str, area: &str, path: &str, overwrite: bool) -> St
     )
 }
 
+/// Маршрут превью трассы: все три части кодируются — ядро ждёт
+/// percent-encoding и там, и в пути, и в query (веб-дебаггер делает то же
+/// самое через encodeURIComponent).
+fn trace_image_route(run_id: &str, name: &str, project_id: &str) -> String {
+    format!(
+        "/v1/agent/runs/{}/trace-images/{}?project={}",
+        encode(run_id),
+        encode(name),
+        encode(project_id),
+    )
+}
+
 /// Декодирование base64-тела из UI с проверкой предела размера: гигантский
 /// выбор файла отсекаем до похода в сеть и до чтения самого файла в UI.
 fn decode_upload(base64_body: &str, limit: usize) -> Result<Vec<u8>, String> {
@@ -400,5 +445,22 @@ mod tests {
         assert_eq!(decode_upload(" aGk= ", 8).unwrap(), b"hi");
         assert!(decode_upload("not-base64!!", 8).is_err());
         assert!(decode_upload("aGk=", 1).is_err());
+    }
+
+    #[test]
+    fn trace_image_route_encodes_all_parts_and_keeps_shape() {
+        // Спецсимволы в имени (пробел и кириллица) и в project_id должны
+        // уйти в query/путь закодированными — иначе ядро не найдёт файл.
+        assert_eq!(
+            trace_image_route("run 42", "кадр 1.png", "проект"),
+            "/v1/agent/runs/run%2042/trace-images/%D0%BA%D0%B0%D0%B4%D1%80%201.png?project=%D0%BF%D1%80%D0%BE%D0%B5%D0%BA%D1%82"
+        );
+        let plain = trace_image_route("run-42", "frame.png", "proj-a");
+        assert!(plain.starts_with("/v1/agent/runs/"));
+        assert!(plain.contains("/trace-images/"));
+        assert_eq!(
+            plain,
+            "/v1/agent/runs/run-42/trace-images/frame.png?project=proj-a"
+        );
     }
 }

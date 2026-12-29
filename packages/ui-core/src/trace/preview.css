@@ -1,0 +1,52 @@
+/* Превью трассы (@temporality/ui-core/trace): картинка инструмента или
+   фрагмент файла рядом с телом вызова. Подключает приложение:
+   `import "@temporality/ui-core/trace/preview.css"`.
+
+   Переменные с двойным запасом: сначала токены веб-темы (--tm-*), затем
+   токены десктопа (--color-*), затем литерал — компонент один, а темы две. */
+
+.tp-preview {
+  margin-top: 0.35rem;
+}
+
+.tp-preview__img {
+  display: block;
+  max-width: 100%;
+  max-height: 160px;
+  border: 1px solid var(--tm-border, var(--color-border, #d8d5cd));
+  border-radius: 4px;
+  cursor: zoom-in;
+}
+
+.tp-preview__loading,
+.tp-preview__error {
+  font-size: 0.7rem;
+  color: var(--tm-text-3, var(--color-text-muted, #6b7280));
+}
+
+.tp-preview__fragment {
+  position: relative;
+  margin: 0;
+  padding: 0.45rem 0.55rem;
+  max-height: 140px;
+  overflow: hidden;
+  border: 1px solid var(--tm-border, var(--color-border, #d8d5cd));
+  border-radius: 4px;
+  background: var(--tm-raised, var(--color-surface-2, #f3f4f6));
+  color: var(--tm-text, var(--color-text, #111827));
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 0.68rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: zoom-in;
+}
+
+.tp-preview__more {
+  padding: 0.15rem 0;
+  border: none;
+  background: none;
+  color: var(--tm-teal, var(--color-accent, #0f766e));
+  font-size: 0.68rem;
+  cursor: pointer;
+}

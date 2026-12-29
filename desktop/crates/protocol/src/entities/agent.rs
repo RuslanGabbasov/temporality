@@ -195,6 +195,33 @@ pub struct AgentRunTraceEntry {
     /// Операция ещё выполняется (tool.started без терминального события).
     #[serde(default)]
     pub running: bool,
+    /// Источник превью строки: картинки и аргументы вызова, чтобы клиент
+    /// показал «что агент увидел» (общий tracePreviewOf в ui-core).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<AgentRunTracePreview>,
+}
+
+/// Источник превью в строке трейса — поля события tool.* как есть: что
+/// показать картинкой, а что фрагментом файла, решает общий маппинг
+/// (packages/ui-core/src/trace/preview.ts), здесь только пересылка.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentRunTracePreview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<AgentRunTraceImageRef>,
+}
+
+/// Сохранённая картинка трассы (trace-images/<project>/<run>/<name>).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentRunTraceImageRef {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
 }
 
 /// Карточка фонового рана: статус, итог (agent.summary) и компактный трейс.
