@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/workspace"
@@ -49,8 +50,9 @@ func conversationProjectID(conv workspace.Conversation) string {
 // (shape owned by the UI): service-сообщения движка не показываются.
 func conversationTranscript(messages []workspace.ConversationMessage) []map[string]any {
 	out := make([]map[string]any, 0, len(messages))
+	hidden := hiddenConversationDuplicate(messages)
 	for _, message := range messages {
-		if message.SenderType == "system" {
+		if message.SenderType == "system" || hidden[message.ID] {
 			continue
 		}
 		role := "assistant"
@@ -67,6 +69,57 @@ func conversationTranscript(messages []workspace.ConversationMessage) []map[stri
 		})
 	}
 	return out
+}
+
+// matrixReplyReceiptKey — metadata-ключ квитанции Matrix-доставки ответа
+// разговора (recordMatrixReplyReceipt).
+const matrixReplyReceiptKey = "matrix_reply_receipt"
+
+// hiddenConversationDuplicate помечает записи, которые UI не должен рендерить
+// как отдельные реплики: это долговечные записи ТОГО ЖЕ текста, который уже
+// показан. БД не трогаем — квитанция нужна, чтобы обычный Reply на ответ бота
+// находил свой тред (conversation_outbox.go), а модель эти записи и так
+// пропускает (matrixTurnHistory).
+//
+//  1. квитанция Matrix-доставки ответа (agent, source matrix_thread, маркер
+//     matrix_reply_receipt) — текст лежит в conversation_turn;
+//  2. квитанция, записанная до появления маркера: agent из matrix_thread без
+//     metadata, чей контент байт-в-байт совпадает с conversation_turn той же
+//     выдачи (запись уведомления deliverMatrixNotice ответом не совпадает);
+//  3. доставка результата (workspace_chat с run_id), когда тот же run уже
+//     лежит в треде как task_result — его и видит модель.
+func hiddenConversationDuplicate(messages []workspace.ConversationMessage) map[string]bool {
+	hidden := make(map[string]bool)
+	turnTexts := make(map[string]bool)
+	resultRuns := make(map[string]bool)
+	for _, message := range messages {
+		switch message.Source {
+		case "conversation_turn":
+			if message.SenderType == "agent" {
+				turnTexts[string(message.Content)] = true
+			}
+		case "task_result":
+			resultRuns[message.SourceMessageID] = true
+		}
+	}
+	for _, message := range messages {
+		if message.SenderType != "agent" {
+			continue
+		}
+		var meta map[string]any
+		_ = json.Unmarshal(message.Metadata, &meta)
+		_, receipt := meta[matrixReplyReceiptKey]
+		runID, _ := meta["run_id"].(string)
+		switch {
+		case strings.HasPrefix(message.Source, "matrix_thread:") && receipt:
+			hidden[message.ID] = true
+		case strings.HasPrefix(message.Source, "matrix_thread:") && len(meta) == 0 && turnTexts[string(message.Content)]:
+			hidden[message.ID] = true
+		case message.Source == "workspace_chat" && resultRuns[runID]:
+			hidden[message.ID] = true
+		}
+	}
+	return hidden
 }
 
 // conversationTranscriptAttachments — id вложений в форме UploadedFile веба.

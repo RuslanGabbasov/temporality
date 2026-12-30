@@ -792,6 +792,17 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+		// Квитанции Matrix-доставки и повторная запись результата — те же
+		// реплики, что уже лежат в истории (hiddenConversationDuplicate).
+		if hidden := hiddenConversationDuplicate(messages); len(hidden) > 0 {
+			visible := messages[:0]
+			for _, message := range messages {
+				if !hidden[message.ID] {
+					visible = append(visible, message)
+				}
+			}
+			messages = visible
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"messages": messages})
 	})
 

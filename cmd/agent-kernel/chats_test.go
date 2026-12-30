@@ -381,3 +381,59 @@ func TestChatAdminListSkipsOwnerlessRows(t *testing.T) {
 	// The debugging escape still reaches everything.
 	require.ElementsMatch(t, []string{"mine-1", "legacy-1", "theirs-1"}, ids(list(true)))
 }
+
+// TestHiddenConversationDuplicate: the UI renders a Matrix thread's answer
+// once. The receipt of the delivered answer, its pre-marker twin and the
+// second copy of a run result are durable rows the model already skips — the
+// message list and the chat transcript must skip them too, while the notice
+// (the only trace of a background ask) and the seeded question stay visible.
+func TestHiddenConversationDuplicate(t *testing.T) {
+	answer := json.RawMessage(`{"text":"Работаю ✅"}`)
+	notice := json.RawMessage(`{"text":"Нужен доступ к стенде — подтвердить?"}`)
+	result := json.RawMessage(`{"text":"## Итоговый отчёт"}`)
+	msg := func(id, source string, meta json.RawMessage, extra ...string) workspace.ConversationMessage {
+		m := workspace.ConversationMessage{ID: id, SenderType: "agent", Source: source, Content: answer, Metadata: meta}
+		for i := 0; i+1 < len(extra); i += 2 {
+			switch extra[i] {
+			case "content":
+				m.Content = json.RawMessage(extra[i+1])
+			case "src_msg":
+				m.SourceMessageID = extra[i+1]
+			case "sender":
+				m.SenderType = extra[i+1]
+			}
+		}
+		return m
+	}
+	turn := msg("turn-1", "conversation_turn", nil, "src_msg", "human-1")
+	receipt := msg("rcpt-1", "matrix_thread:k", json.RawMessage(`{"matrix_reply_receipt":"human-1"}`), "src_msg", "$ev1")
+	legacyReceipt := msg("rcpt-old", "matrix_thread:k", nil, "src_msg", "$ev0")
+	noticeRow := msg("notice-1", "matrix_thread:k", nil, "content", string(notice), "src_msg", "$ev2")
+	seed := msg("seed-1", "matrix_thread:k", json.RawMessage(`{"matrix_ask_seed":"ask-1"}`), "content", string(notice))
+	human := msg("human-1", "matrix_thread:k", json.RawMessage(`{"matrix_sender":"@u:omni"}`), "sender", "human", "content", `{"text":"Тест"}`)
+
+	t.Run("matrix receipts are hidden, notices and seeds stay", func(t *testing.T) {
+		page := []workspace.ConversationMessage{human, turn, receipt, legacyReceipt, noticeRow, seed}
+		hidden := hiddenConversationDuplicate(page)
+		require.Equal(t, map[string]bool{"rcpt-1": true, "rcpt-old": true}, hidden)
+
+		transcript := conversationTranscript(page)
+		ids := make([]string, 0, len(transcript))
+		for _, row := range transcript {
+			ids = append(ids, row["id"].(string))
+		}
+		require.Equal(t, []string{"human-1", "turn-1", "notice-1", "seed-1"}, ids)
+	})
+
+	t.Run("a legacy receipt without its answer in the page is kept", func(t *testing.T) {
+		require.Empty(t, hiddenConversationDuplicate([]workspace.ConversationMessage{human, legacyReceipt}))
+	})
+
+	t.Run("run result is shown once when the thread also holds task_result", func(t *testing.T) {
+		taskResult := msg("res-outbox", "task_result", nil, "content", string(result), "src_msg", "bgtask-1-run", "sender", "lead")
+		delivery := msg("res-chat", "workspace_chat", json.RawMessage(`{"run_id":"bgtask-1-run"}`), "content", string(result))
+		require.Equal(t, map[string]bool{"res-chat": true}, hiddenConversationDuplicate([]workspace.ConversationMessage{taskResult, delivery}))
+		// A web chat has no outbox copy: the delivery is the only trace.
+		require.Empty(t, hiddenConversationDuplicate([]workspace.ConversationMessage{delivery}))
+	})
+}

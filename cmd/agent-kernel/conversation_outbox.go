@@ -1173,11 +1173,19 @@ func (l *channelInboundLoop) recordMatrixReplyReceipt(ctx context.Context, paylo
 	if err != nil {
 		return err
 	}
+	// Маркер отличает квитанцию от записи уведомления (deliverMatrixNotice):
+	// текст ответа уже лежит в истории как conversation_turn, и UI не должен
+	// показывать его дважды — matrixTurnHistory пропускает квитанцию и так.
+	marker, err := json.Marshal(map[string]string{matrixReplyReceiptKey: payload.SourceMessageID})
+	if err != nil {
+		return err
+	}
 	// Сохраняем выданный Matrix ID до завершения доставки, чтобы принять обычный Reply на ответ бота.
 	_, _, err = store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
 		ID: stableConversationMessageID("matrix-bot", conversationID, receipt), ConversationID: conversationID,
 		SenderType: "agent", SenderID: origin.BotID, Content: content, Status: "completed",
 		Source: matrixThreadSource(origin.BotID, origin.RoomID), SourceMessageID: receipt, SourceThreadID: origin.RootEventID,
+		Metadata: marker,
 	})
 	return err
 }
