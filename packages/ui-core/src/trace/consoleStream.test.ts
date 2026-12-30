@@ -1,3 +1,10 @@
+/**
+ * Модель консоли операции — контракт переехал сюда из debugger/src (там
+ * остался только транспорт): лимиты хвоста, сводка SSE-фреймов, сборка
+ * состояния из снапшота. Один файл на два клиента — иначе лимит или разбор
+ * `done` чинилось бы в двух местах.
+ */
+
 import { describe, expect, it } from 'vitest'
 import {
   CONSOLE_BYTE_LIMIT,
@@ -13,7 +20,7 @@ import {
   emptyConsoleState,
   emptyTailBuffer,
   type ConsoleState,
-} from './consoleStream'
+} from './console'
 
 describe('console:// addressing (DoD-5)', () => {
   it('builds the canonical console:// URI', () => {
@@ -120,6 +127,12 @@ describe('tail snapshot mapping (T1 contract)', () => {
     })
     expect(state.stdout.droppedLines).toBe(4)
     expect(consoleTailShort(state)).toBe(true)
+  })
+
+  it('keeps ANSI escapes in the snapshot — they become colors at render', () => {
+    const esc = String.fromCharCode(27)
+    const state = consoleStateFromTail('op-9', { stdout_tail: `a${esc}[31mb${esc}[0m\n` })
+    expect(state.stdout.text).toBe(`a${esc}[31mb${esc}[0m\n`)
   })
 })
 

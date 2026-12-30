@@ -258,6 +258,35 @@ export {
   type ToolOutputLabels,
   type ToolOutputViewProps,
 } from "./trace/toolOutputView";
+// Живая панель консоли run_command: модель (лимиты хвоста, сводка фреймов,
+// чистые решения) и общий рендер. Транспорт, подписи и буфер обмена приходят
+// с платформы — у неё своя сеть и свой язык.
+export {
+  CONSOLE_BYTE_LIMIT,
+  CONSOLE_LINE_LIMIT,
+  appendTail,
+  applyConsoleFrame,
+  consoleCopyText,
+  consoleDroppedBytes,
+  consoleDroppedLines,
+  consoleStateFromTail,
+  consoleTailShort,
+  consoleURI,
+  emptyConsoleState,
+  emptyTailBuffer,
+  shouldAutoScroll,
+  unescapeOnce,
+  type ConsoleFrame,
+  type ConsoleState,
+  type ConsoleTailPayload,
+  type ConsoleTransport,
+  type TailBuffer,
+} from "./trace/console";
+export {
+  ConsolePanel,
+  type ConsolePanelLabels,
+  type ConsolePanelProps,
+} from "./trace/consolePanel";
 export {
   ACTIVITY_FEED_FILTERS,
   ANNOTATION_TYPES,

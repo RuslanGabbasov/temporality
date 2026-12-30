@@ -90,6 +90,18 @@ export const ru2 = {
   "agents.runs.previewFailed": "картинка недоступна: {error}",
   "agents.runs.previewOpenFull": "открыть полностью…",
 
+  // Живая консоль run_command в трассе (общая панель из @temporality/ui-core)
+  "agents.console.live": "в эфире",
+  "agents.console.lost": "вывод недоступен",
+  "agents.console.exited": "код выхода {code}",
+  "agents.console.savedCopy": "копия из журнала",
+  "agents.console.waiting": "Ожидание вывода…",
+  "agents.console.empty": "(нет вывода)",
+  "agents.console.lostHint":
+    "вывод недоступен: воркер перезапустился во время команды — остаётся только код выхода, он придёт в уведомлении",
+  "agents.console.copy": "Копировать",
+  "agents.console.toTail": "к хвосту",
+
   // Диалог с агентом
   "chat.label": "Диалог с агентом",
   "chat.loading": "Загружаем диалог…",
@@ -419,6 +431,18 @@ export const en2 = {
   "agents.runs.previewLoading": "loading…",
   "agents.runs.previewFailed": "image unavailable: {error}",
   "agents.runs.previewOpenFull": "open fully…",
+
+  // Живая консоль run_command в трассе (общая панель из @temporality/ui-core)
+  "agents.console.live": "live",
+  "agents.console.lost": "output unavailable",
+  "agents.console.exited": "exit code {code}",
+  "agents.console.savedCopy": "saved copy",
+  "agents.console.waiting": "Waiting for output…",
+  "agents.console.empty": "(no output)",
+  "agents.console.lostHint":
+    "output unavailable: the worker restarted during the command — only the exit code remains, it arrives in the notification",
+  "agents.console.copy": "Copy",
+  "agents.console.toTail": "to tail",
 
   "chat.label": "Dialog with the agent",
   "chat.loading": "Loading dialog…",

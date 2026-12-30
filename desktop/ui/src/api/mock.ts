@@ -172,6 +172,16 @@ function mockRunTrace(title: string): AgentRunTraceEntry[] {
     },
     { occurred_at: at(5), event: "model.completed", turn: 2, tokens: 21377 },
     {
+      // Живая строка run_command: панель консоли берёт хвост из ecp_console_tail
+      // (done: false включает подписку на поток), тела у строки может не быть.
+      occurred_at: at(6),
+      event: "tool.running",
+      text: "local_shell",
+      operation_id: "op-mock",
+      running: true,
+      turn: 2,
+    },
+    {
       occurred_at: at(6),
       event: "tool.completed",
       text: "local_shell",
@@ -2195,6 +2205,9 @@ export class MockDesktopClient implements DesktopClient {
           operation_id: String(args.operation_id ?? "op-1"),
           stdout_tail: "running 3 tests\ntest result: ok",
           stderr_tail: "",
+          // Явный false: живая строка должна увидеть незакрытый снапшот
+          // и открыть подписку на поток (подписка мока — no-op).
+          done: false,
         } as T;
       case "ecp_console_stream_start":
       case "ecp_console_stream_stop":

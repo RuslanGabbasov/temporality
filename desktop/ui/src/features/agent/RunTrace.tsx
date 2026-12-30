@@ -11,6 +11,7 @@ import type { AgentRunTraceEntry } from "../../api/types";
 import { Icon, Markdown } from "../../design";
 import { useLocale } from "../../i18n";
 import { eventInfo } from "@temporality/ui-core";
+import { ConsolePanel } from "./ConsolePanel";
 import { ToolOutput } from "./ToolOutputView";
 import { TracePreview, tracePreviewRequestOf } from "./TracePreview";
 
@@ -212,9 +213,11 @@ export function RunTraceList({
   const renderRow = (entry: AgentRunTraceEntry) => {
     const index = cursor++;
     const body = entry.detail ?? "";
-    // Раскрывается строка и по телу вызова, и по превью: картинку без вывода
-    // (view_image) раньше было нечем открыть — строка оставалась мёртвой.
-    const expandable = body !== "" || tracePreviewRequestOf(entry) !== null;
+    // Раскрывается строка и по телу вызова, и по превью, и по живой консоли:
+    // у run_command с operation_id тела может не быть — панель сама дотянется
+    // до снапшота, и строка без операции была бы мёртвой.
+    const expandable =
+      body !== "" || tracePreviewRequestOf(entry) !== null || entry.operation_id !== undefined;
     const open = expandable && expanded.has(index);
     const isFocus = focusStepKey !== undefined && traceStepKey(entry) === focusStepKey;
     const classes = expandable
@@ -257,14 +260,21 @@ export function RunTraceList({
         </button>
         {open && (
           <>
-            {body !== "" &&
+            {entry.operation_id !== undefined ? (
+              /* У строки есть операция консоли: вывод живёт в панели (она сама
+                 возьмёт detail фолбэком и подключит поток, пока строка live),
+                 тело вызова дублировать не нужно. */
+              <ConsolePanel entry={entry} project={project} />
+            ) : (
+              body !== "" &&
               (entry.markdown ? (
                 <Markdown content={body} className="runs-trace__body" />
               ) : (
                 /* Тело вызова инструмента — консоль, JSON или документ: каждое
                    показывается так, как это читается, а не серым текстом. */
                 <ToolOutput text={body} />
-              ))}
+              ))
+            )}
             {/* Превью под телом (или вместо него): картинка, которую агент
                 видел, и фрагмент записанного файла. */}
             <TracePreview project={project} entry={entry} />

@@ -699,6 +699,8 @@ export interface AgentRunTraceEntry {
   running?: boolean;
   /** Источник превью (картинка/фрагмент файла), см. AgentRunTracePreview. */
   preview?: AgentRunTracePreview;
+  /** Идентификатор операции консоли run_command: по нему живой вывод. */
+  operation_id?: string;
 }
 
 /** Карточка фонового рана: статус, итог (agent.summary) и компактный трейс. */

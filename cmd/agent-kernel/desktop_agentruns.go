@@ -94,6 +94,9 @@ type desktopAgentRunTraceEntry struct {
 	ExitCode   int    `json:"exit_code,omitempty"`
 	Markdown   bool   `json:"markdown,omitempty"`
 	Running    bool   `json:"running,omitempty"`
+	// Идентификатор операции консоли: по нему клиент запрашивает живой
+	// вывод run_command (GET /v1/agent/console/{operationID}).
+	OperationID string `json:"operation_id,omitempty"`
 	// Превью вызова инструмента: nil, если показывать нечего.
 	Preview *desktopTracePreview `json:"preview,omitempty"`
 }
@@ -591,12 +594,13 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event,
 			opID := desktopEventOpID(ev)
 			tool := desktopEventText(ev, "tool")
 			entries = append(entries, desktopAgentRunTraceEntry{
-				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
-				Event:      "tool.running",
-				Text:       tool,
-				Turn:       entryTurn(),
-				Running:    true,
-				Preview:    desktopTracePreviewOf(ev, previewRun(ev), tool),
+				OccurredAt:  ev.OccurredAt.Format(time.RFC3339Nano),
+				Event:       "tool.running",
+				Text:        tool,
+				Turn:        entryTurn(),
+				Running:     true,
+				OperationID: desktopEventText(ev, "operation_id"),
+				Preview:     desktopTracePreviewOf(ev, previewRun(ev), tool),
 			})
 			ops[opID] = openOp{tool: tool, startedAt: ev.OccurredAt, liveAt: len(entries) - 1}
 		case "tool.completed", "tool.failed", "tool.blocked", "operation.reconciled":
@@ -605,11 +609,12 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event,
 			delete(ops, opID)
 			tool := firstNonEmptyText(desktopEventText(ev, "tool"), op.tool)
 			entry := desktopAgentRunTraceEntry{
-				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
-				Event:      ev.Type,
-				Text:       tool,
-				Turn:       entryTurn(),
-				Preview:    desktopTracePreviewOf(ev, previewRun(ev), tool),
+				OccurredAt:  ev.OccurredAt.Format(time.RFC3339Nano),
+				Event:       ev.Type,
+				Text:        tool,
+				Turn:        entryTurn(),
+				OperationID: desktopEventText(ev, "operation_id"),
+				Preview:     desktopTracePreviewOf(ev, previewRun(ev), tool),
 			}
 			if open {
 				entry.DurationMs = ev.OccurredAt.Sub(op.startedAt).Milliseconds()

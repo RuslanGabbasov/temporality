@@ -195,6 +195,10 @@ pub struct AgentRunTraceEntry {
     /// Операция ещё выполняется (tool.started без терминального события).
     #[serde(default)]
     pub running: bool,
+    /// Идентификатор операции консоли run_command: по нему клиент запрашивает
+    /// живой вывод (`GET /v1/agent/console/{operationID}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<String>,
     /// Источник превью строки: картинки и аргументы вызова, чтобы клиент
     /// показал «что агент увидел» (общий tracePreviewOf в ui-core).
     #[serde(default, skip_serializing_if = "Option::is_none")]

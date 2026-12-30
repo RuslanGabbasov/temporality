@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import ConsoleOutput, { consoleLines, shouldAutoScroll } from './ConsoleOutput'
+import ConsoleOutput from './ConsoleOutput'
+import { shouldAutoScroll } from '@temporality/ui-core'
 import { I18nProvider } from './i18n'
 import { CONSOLE_LINE_LIMIT } from './consoleStream'
 
@@ -245,14 +246,6 @@ describe('ConsoleOutput (§6, DoD-5)', () => {
 })
 
 describe('ConsoleOutput pure boundaries', () => {
-  it('consoleLines flags error lines and never invents a trailing empty line', () => {
-    const lines = consoleLines('ok\nerror: boom\nfatal: end\nplain\n')
-    expect(lines.map((line) => line.text)).toEqual(['ok', 'error: boom', 'fatal: end', 'plain'])
-    expect(lines.map((line) => line.isError)).toEqual([false, true, true, false])
-    expect(consoleLines('')).toEqual([])
-    expect(consoleLines('one')).toEqual([{ text: 'one', isError: false }])
-  })
-
   it('shouldAutoScroll follows within the threshold only', () => {
     expect(shouldAutoScroll(0)).toBe(true)
     expect(shouldAutoScroll(24)).toBe(true)

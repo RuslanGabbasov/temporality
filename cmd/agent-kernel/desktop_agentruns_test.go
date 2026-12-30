@@ -487,6 +487,67 @@ func TestDesktopAgentRunTracePreviewRunning(t *testing.T) {
 	require.Equal(t, "привет", arguments["new_string"])
 }
 
+// TestDesktopAgentRunTraceOperationIDCompleted — operation_id завершённой
+// tool-операции уходит в запись трейса: по нему панель консоли запрашивает
+// живой вывод run_command (GET /v1/agent/console/{operationID}).
+func TestDesktopAgentRunTraceOperationIDCompleted(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{
+		started,
+		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(time.Minute), map[string]any{
+			"tool":         "run_command",
+			"operation_id": "op-42",
+			"output":       "tests ok",
+			"exit_code":    float64(0),
+		}),
+	}
+
+	entries, _ := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
+
+	require.Len(t, entries, 2)
+	require.Equal(t, "op-42", entries[1].OperationID)
+}
+
+// TestDesktopAgentRunTraceOperationIDRunning — живая запись tool.running тоже
+// несёт operation_id: клиент подключается к потоку консоли уже во время
+// вызова, а не только после завершения.
+func TestDesktopAgentRunTraceOperationIDRunning(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{
+		started,
+		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(time.Minute), map[string]any{
+			"tool":         "run_command",
+			"operation_id": "op-42",
+		}),
+	}
+
+	entries, _ := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
+
+	require.Len(t, entries, 2)
+	require.True(t, entries[1].Running)
+	require.Equal(t, "op-42", entries[1].OperationID)
+}
+
+// TestDesktopAgentRunTraceOperationIDEmptyForModel — operation_id заполняется
+// только в tool-ветках: запись model.completed остаётся без него, даже если
+// поле случайно попало в data события (omitempty убирает его из ответа).
+func TestDesktopAgentRunTraceOperationIDEmptyForModel(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{
+		started,
+		desktopRunEvent("model.completed", "run-x", "alice", "rd", "task-x", base.Add(time.Minute),
+			map[string]any{"turn": float64(1), "total_tokens": float64(10), "operation_id": "op-42"}),
+	}
+
+	entries, _ := desktopRunTrace(asc, started, "run-x", desktopAgentRunTraceLimit)
+
+	require.Len(t, entries, 2)
+	require.Empty(t, entries[1].OperationID)
+}
+
 // desktopTurnJournal — журнал рана с turn.started+model.completed на каждый
 // ход (turnsTotal ходов) и терминальным завершением.
 func desktopTurnJournal(base time.Time, runID string, turnsTotal int) *desktopTestJournal {
