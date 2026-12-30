@@ -246,8 +246,8 @@ type RunInput struct {
 	// `@folder:` (docs/chat-mentions.md) — the agent works IN it: run_command
 	// starts there and relative file paths resolve against it. Empty = the
 	// workspace root, the pre-mention behavior.
-	WorkingFolder string        `json:"working_folder,omitempty"`
-	MCPServer     string        `json:"mcp_server,omitempty"`
+	WorkingFolder string `json:"working_folder,omitempty"`
+	MCPServer     string `json:"mcp_server,omitempty"`
 	// MCPServers selects registry servers for this run; empty keeps the
 	// legacy env server (docs: MCP server registry).
 	MCPServers []string `json:"mcp_servers,omitempty"`
@@ -435,6 +435,14 @@ const (
 	maxDynamicActivationTokens     = 6000
 	maxDynamicActivationTokensEach = 400
 	maxDynamicHintsEach            = 4
+
+	// maxToolCallsPerResponse ограничивает веер tool calls одного ответа
+	// модели: деградировавший ответ способен утащить за собой тысячи вызовов
+	// (ran 2026-12-29: 4006 knowledge_lookup в одном completion при
+	// finish_reason=length, 24 уникальных из них) — дедуп спасает исполнение,
+	// но не журнал (8k событий) и не счёт токенов. Реальные ходы отвечают
+	// несколькими вызовами, потолок ниже не бывает нужен.
+	maxToolCallsPerResponse = 100
 )
 
 type runtimeActivation struct {
@@ -548,8 +556,8 @@ type ToolRequest struct {
 	// WorkingFolder is the run's `@folder:` mention (workspace-relative).
 	// run_command starts in it; relative file paths resolve against it while
 	// containment is still checked against WorkspacePath.
-	WorkingFolder string             `json:"working_folder,omitempty"`
-	Project       string             `json:"project,omitempty"`
+	WorkingFolder string `json:"working_folder,omitempty"`
+	Project       string `json:"project,omitempty"`
 	// TaskID is the owning task of the run (docs/sagas.md): saga tools bind
 	// explicit sagas at the task level, so follow-up runs and delegated
 	// children inherit the binding automatically.
@@ -2436,6 +2444,26 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 			validCalls = append(validCalls, call)
 		}
 		completion.ToolCalls = validCalls
+		// Cap на веер вызовов одного ответа: первые maxToolCallsPerResponse
+		// остаются в истории и исполняются, остаток уходит и из цикла, и из
+		// истории, которую видит модель (следующий запрос не должен ни
+		// перечитывать тысячи хвостов, nor 400-ть на неотвеченных id). Один
+		// агрегированный tool.failed документирует обрезку; честное число
+		// вызовов уже в журнале — в model.completed этого хода. Обрезка
+		// детерминирована (первые N в порядке следования) — replay безопасен.
+		toolCallsRequested := len(completion.ToolCalls)
+		if dropped := capResponseToolCalls(&completion.ToolCalls, maxToolCallsPerResponse); dropped > 0 {
+			if err := emit(activityCtx, state, "tool.failed", map[string]any{
+				"operation_id": frame + "/tool_call_cap",
+				"tool":         "",
+				"error_type":   "tool_call_cap",
+				"effect":       "none",
+				"detail": fmt.Sprintf("the response carried %d tool calls; only the first %d are kept, the rest are dropped — re-issue what is still needed in the next turns (finish_reason=%s)",
+					toolCallsRequested, maxToolCallsPerResponse, completion.Finish),
+			}); err != nil {
+				return result, err
+			}
+		}
 		messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content, ToolCalls: completion.ToolCalls})
 		// Degenerate model responses emit the same call many times in one
 		// completion; live runs showed 10+ identical failing verifications per
@@ -4058,7 +4086,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 		if err := activateRuntimeCandidates(turnActivations, turn); err != nil {
 			return result, err
 		}
-		if err := emit(activityCtx, state, "turn.completed", map[string]any{"turn": turn, "tool_calls": len(completion.ToolCalls), "behavior_monitor": input.BehaviorMonitor}); err != nil {
+		if err := emit(activityCtx, state, "turn.completed", map[string]any{"turn": turn, "tool_calls": toolCallsRequested, "behavior_monitor": input.BehaviorMonitor}); err != nil {
 			return result, err
 		}
 		// Acceptance gate (docs/agent-delegation.md): a reviewer run ends with
@@ -5701,6 +5729,18 @@ var policySafeTools = map[string]bool{
 // effective policy demands approval for consequential tools.
 func policySafeTool(name string) bool {
 	return policySafeTools[name] || isReadOnlyTool(name)
+}
+
+// capResponseToolCalls обрезает веер tool calls одного ответа модели до cap
+// (детерминированно — первые cap по порядку следования) и возвращает число
+// отброшенных; 0 — обрезка не понадобилась, срез не тронут.
+func capResponseToolCalls(calls *[]llm.ToolCall, cap int) int {
+	if len(*calls) <= cap {
+		return 0
+	}
+	dropped := len(*calls) - cap
+	*calls = (*calls)[:cap]
+	return dropped
 }
 
 func toolFailureData(operationID, argumentsHash, tool string, args map[string]any, err error) map[string]any {
