@@ -401,6 +401,69 @@ func TestLaunchToolTimeoutReportsUnconfirmedOutcome(t *testing.T) {
 	require.Contains(t, result, "task_status", "the model is pointed at the task list before any retry")
 }
 
+// Инцидент 2026-12-30: модель напечатала тул-калл текстом
+// («…прямо сейчас.start_background_tasktitleКоммит…objective…»), а в
+// следующих ходах копировала этот пример из истории вместо вызова
+// инструмента. Для модели такая реплика — нейтральная заметка.
+func TestSanitizeAssistantHistoryCutsPrintedToolCalls(t *testing.T) {
+	incident := "Коммит — это выполнение в репозитории, поэтому передаю его в фоновую задачу прямо сейчас.start_background_tasktitleКоммит накопленных правок тестов в fix/flaky-e2e-port (без push)objectiveВ репозитории /workspace/ai-omni-autotests-clone"
+	cases := map[string]string{
+		"incident (name glued to title)":           incident,
+		"json braces":                             "Запускаю.start_background_task{\"title\": \"X\", \"objective\": \"Y\"}",
+		"parens":                                   "start_background_task(title=\"X\", objective=\"Y\")",
+		"continue glued":                          "Продолжаю.continue_background_tasktask_idabcinstruction Dodелать",
+		"add_run_instruction glued":               "add_run_instructionrun_idabcinstruction text",
+		"cancel glued":                            "cancel_background_tasktask_idabc",
+	}
+	for name, text := range cases {
+		require.Equal(t, assistantHistoryPlaceholder, sanitizeAssistantHistoryText(text), name)
+	}
+}
+
+// Обычное упоминание инструмента словами — не вызов: «task_status: 2 задачи»
+// остаётся в истории, чтобы модель видела нормальные реплики.
+func TestSanitizeAssistantHistoryKeepsOrdinaryMentions(t *testing.T) {
+	cases := map[string]string{
+		"colon list":        "Проверил через task_status: в списке 2 задачи, обе завершены.",
+		"plain word":        "Инструмент start_background_task недоступен без проекта.",
+		"in code backticks": "Используй `add_run_instruction` с явным run_id.",
+		"bgtask mention":    "Задача bgtask-64104b4158ab51a356f9f997dee82fdb завершена (REJECTED).",
+		"no tools":          "Ветка до PASSED не доведена: 2 дефекта из 5 закрыты.",
+	}
+	for name, text := range cases {
+		require.Equal(t, text, sanitizeAssistantHistoryText(text), name)
+	}
+	require.Equal(t, "", sanitizeAssistantHistoryText(""), "empty stays empty")
+	require.Equal(t, "   ", sanitizeAssistantHistoryText("   "), "whitespace-only is untouched")
+}
+
+// Директива сжата (инцидент 2026-12-30: ~3000 символов правил + дублирующий
+// инструмент сбивали модель на «описание» вызова вместо вызова). Потолок
+// держит её короткой; контракты инструментов живут в их Description.
+func TestAssistantDirectiveStaysCompact(t *testing.T) {
+	require.Less(t, len(conversationAssistantDirective), 2200, "directive must stay compact")
+	// Алиас amend_background_task больше не рекламируется модели: дубль с
+	// идентичной сигнатурой continue_background_task сбивал выбор.
+	require.NotContains(t, conversationAssistantDirective, "amend_background_task")
+}
+
+// В defs хода алиаса больше нет — только continue_background_task.
+func TestAssistantToolsAdvertiseNoAmendAlias(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "alice"}
+	origin := workspace.ConversationMessage{ID: "conv-1-m", ConversationID: "conv-1", SenderType: "human", SenderID: "alice"}
+	tools := []directTool{
+		buildAssistantStartBackgroundTaskTool(&stubLaunchStarter{}, conversation, origin),
+		buildAssistantContinueBackgroundTaskTool(&stubLaunchStarter{}, conversation, origin),
+		buildAssistantAddRunInstructionTool(&stubLaunchStarter{}, conversation, origin),
+	}
+	for _, tool := range tools {
+		require.NotEqual(t, "amend_background_task", tool.def.Name)
+	}
+	// Сам билдер алиаса жив (ретired-контракт, тесты §9.2 на него опираются).
+	alias := buildAssistantAmendBackgroundTaskTool(&stubLaunchStarter{}, conversation, origin)
+	require.Equal(t, "amend_background_task", alias.def.Name)
+}
+
 func TestDirectWorkspacePathRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "src"), 0o755))

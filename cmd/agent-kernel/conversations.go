@@ -1592,6 +1592,13 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		// all messages — the old matrix-only gate left channel attachments
 		// invisible to the turn, which is why files used to be declined.
 		text, images := conversationMessageForModel(ctx, store, message, i == trigger)
+		// История — пример для модели (инцидент 2026-12-30): agent-реплика с
+		// напечатанным текстом тул-каллом учит следующий ход «писать таску
+		// текстом» вместо вызова инструмента. Для модели такая реплика —
+		// нейтральная заметка; в хранилище история остаётся как есть.
+		if message.SenderType == "agent" {
+			text = sanitizeAssistantHistoryText(text)
+		}
 		if !matrixThread && len(text) > charsLeft {
 			text = text[len(text)-charsLeft:]
 		}

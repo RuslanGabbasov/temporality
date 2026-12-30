@@ -269,6 +269,63 @@ func isLaunchTool(name string) bool {
 	return false
 }
 
+// assistantToolMarkupNames — имена инструментов, которые модель иногда
+// «печатает» в текст ответа вместо структурированного вызова (инцидент
+// 2026-12-30: «передаю в фоновую задачу прямо сейчас.start_background_task
+// titleКоммит…objective…»). Это те же имена, что и в defs, поэтому список
+// держится рядом с реальными конструкторами.
+var assistantToolMarkupNames = []string{
+	"start_background_task", "continue_background_task", "amend_background_task",
+	"add_run_instruction", "cancel_background_task", "get_task_details", "task_status",
+}
+
+// assistantHistoryPlaceholder — чем для модели становится agent-сообщение с
+// напечатанным тул-каллом: нейтральная заметка, а не пример для копирования.
+const assistantHistoryPlaceholder = "[agent announced a background task launch in this earlier message; the actual Task/Run identifiers are in the conversation's task list, not in this text]"
+
+// sanitizeAssistantHistoryText вырезает из agent-сообщения истории
+// напечатанный текстом тул-калл. Модель учится на истории: увидев, что
+// «агент раньше писал таску текстом», она повторяет это вместо вызова
+// инструмента — каждая такая реплика становится примером для следующего
+// хода, и эффект самоподдерживается. Паттерн консервативен: срабатывает
+// только на явное имя инструмента, слитое с текстом аргумента (без пробела
+// или с «(»/«{"), и заменяет реплику целиком — в БД история не трогается.
+func sanitizeAssistantHistoryText(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return text
+	}
+	lower := strings.ToLower(trimmed)
+	for _, name := range assistantToolMarkupNames {
+		// Имя + сразу аргумент без разделителя: «start_background_tasktitleКоммит»,
+		// «start_background_task{…», «start_background_task(…».
+		for _, marker := range []string{name + "{", name + "("} {
+			if strings.Contains(lower, marker) {
+				return assistantHistoryPlaceholder
+			}
+		}
+		// Слитное имя и аргумент: за именем идёт буква/цифра/«_» — это не
+		// отдельное слово, а склеенный вызов.
+		for i := 0; i+len(name) < len(lower); i++ {
+			if lower[i:i+len(name)] != name {
+				continue
+			}
+			before := byte(' ')
+			if i > 0 {
+				before = lower[i-1]
+			}
+			after := lower[i+len(name)]
+			wordByte := func(b byte) bool { return b == '_' || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b >= 0x80 }
+			// Слово должно начинаться на границе слова и быть слито с аргументом
+			// (буква/цифра сразу после имени). «task_status: 2 задачи» остаётся.
+			if !wordByte(before) && wordByte(after) && after != '_' {
+				return assistantHistoryPlaceholder
+			}
+		}
+	}
+	return text
+}
+
 // resolveConversationTurnAnswerWithTools runs the direct-turn model loop with
 // the lightweight tier: model rounds may carry tool calls, the lookups
 // execute locally, and the phase budget converts into a demand to answer
