@@ -17,6 +17,7 @@ import { useEffect, useState } from "react";
 
 import type { AppSettings } from "../../api/types";
 import { getDesktopClient } from "../../api/client";
+import { updateAppSettings } from "../../api/settings";
 import { Badge, Button, Input, Modal, Select, Toggle } from "../../design";
 import { applyTheme, type ThemeSetting } from "../../design";
 import { resolveLocale, setLocale, storeLanguage, useLocale, type LanguageSetting } from "../../i18n";
@@ -98,7 +99,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     setBusy(true);
     say(t("settings.checking"), "info");
     try {
-      await getDesktopClient().invoke("update_settings", { settings: { ...settings, server_url: normalized } });
+      const saved = await updateAppSettings({ server_url: normalized });
+      setSettings(saved);
       const ping = await pingServer();
       say(t("settings.serverStatus", { info: ping.protocol_version }), "ok");
     } catch (err) {

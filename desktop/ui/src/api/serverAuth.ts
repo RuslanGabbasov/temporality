@@ -11,6 +11,7 @@
  */
 
 import { getDesktopClient } from "./client";
+import { updateAppSettings } from "./settings";
 
 export interface ServerAuthStatus {
   base_url: string;
@@ -50,9 +51,7 @@ export async function signIn(input: {
   login: string;
   password: string;
 }): Promise<LoginResult> {
-  await getDesktopClient().invoke("update_settings", {
-    settings: { server_url: input.serverUrl },
-  });
+  await updateAppSettings({ server_url: input.serverUrl });
   return getDesktopClient().invoke<LoginResult>("login_server", {
     login: input.login,
     password: input.password,
