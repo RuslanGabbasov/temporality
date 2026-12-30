@@ -153,8 +153,18 @@ export function AgentChat({
     return () => globalThis.clearInterval(timer);
   }, [awaitingSince]);
 
-  // Другой диалог — ожидание прошлого к нему не относится.
+  // Другой диалог — ожидание прошлого к нему не относится. Рождение диалога
+  // этим же сообщением сменой НЕ считаем: `onSelectDialog` в отправке меняет
+  // `dialog?.id` с undefined на созданный, и этот эффект гасит только что
+  // зажжённый индикатор «агент работает». В одном батче React эффект приходит
+  // уже после `setAwaitingSince` и всё сбрасывает — первое сообщение в новом
+  // разговоре оставалось бы без всякого признака работы. Гонка видна на тесте
+  // chatProgress: один и тот же код то проходит, то падает.
+  const previousDialogRef = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const previous = previousDialogRef.current;
+    previousDialogRef.current = dialog?.id;
+    if (previous === undefined || previous === dialog?.id) return;
     setAwaitingSince(undefined);
   }, [dialog?.id]);
 
