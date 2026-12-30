@@ -345,6 +345,62 @@ func TestDirectToolTimeoutIsReportedNotFatal(t *testing.T) {
 	require.Contains(t, result, "timed out", "a slow lookup degrades to text, the turn keeps going")
 }
 
+// Инцидент 2026-12-30: «Коммит — передаю его в фоновую задачу прямо сейчас»
+// — и задача не создалась. Лаунчер пишет задачу, run, доставку ответа и
+// делает Temporal-enqueue: его собственный RPC-предел (15 с) больше
+// assistantToolTimeout (8 с). Обрыв на 8-й секунде возвращал модели «the
+// lookup timed out — answer without it», и ход закрывался обещанием запуска.
+// Launch-инструменты — операции со своим бюджетом, и они обязаны пережить
+// предел lookup-таймаута.
+func TestLaunchToolsOutliveTheLookupTimeout(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "alice"}
+	origin := workspace.ConversationMessage{ID: "msg-1", ConversationID: "conv-1", SenderType: "human", SenderID: "alice"}
+	stub := &stubLaunchStarter{}
+	tools := []directTool{
+		buildAssistantStartBackgroundTaskTool(stub, conversation, origin),
+		buildAssistantContinueBackgroundTaskTool(stub, conversation, origin),
+		buildAssistantAmendBackgroundTaskAliasTool(stub, conversation, origin),
+		buildAssistantAddRunInstructionTool(stub, conversation, origin),
+	}
+	for _, tool := range tools {
+		require.Greater(t, tool.timeout, assistantToolTimeout,
+			"%s is an operation and must outlive the lookup timeout", tool.def.Name)
+		require.GreaterOrEqual(t, tool.timeout, defaultTemporalRPCTimeout,
+			"%s must give the launcher its own RPC budget", tool.def.Name)
+	}
+	// Медленный лаунчер: дольше lookup-предела, но в пределах операции.
+	stub.start = func(ctx context.Context) {
+		select {
+		case <-time.After(assistantToolTimeout + 150*time.Millisecond):
+		case <-ctx.Done():
+		}
+	}
+	started := time.Now()
+	result := tools[0].execute(context.Background(), llm.ToolCall{ID: "c1", Args: map[string]any{"title": "Коммит", "objective": "Закоммитить правки"}}, assistantToolTimeout)
+	require.WithinDuration(t, started.Add(assistantToolTimeout+150*time.Millisecond), time.Now(), 2*time.Second,
+		"the launch ran on its own budget, not the lookup's")
+	require.Contains(t, result, `"task_id":"t-1"`, "the slow launch completed and reported its identifiers")
+	require.Equal(t, "Коммит", stub.gotRequest.Title)
+}
+
+// Таймаут операции — неизвестный исход, а не «нет данных»: модель обязана
+// сказать, что запуск не подтверждён, и не утверждать, что задача создана.
+func TestLaunchToolTimeoutReportsUnconfirmedOutcome(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "alice"}
+	origin := workspace.ConversationMessage{ID: "msg-1", ConversationID: "conv-1", SenderType: "human", SenderID: "alice"}
+	stub := &stubLaunchStarter{}
+	stub.start = func(ctx context.Context) {
+		<-ctx.Done() // дольше тестового бюджета операции
+	}
+	tool := buildAssistantStartBackgroundTaskTool(stub, conversation, origin)
+	tool.timeout = 20 * time.Millisecond
+	result := tool.execute(context.Background(), llm.ToolCall{ID: "c1", Args: map[string]any{"title": "Коммит", "objective": "Закоммитить правки"}}, assistantToolTimeout)
+	require.Contains(t, result, "NOT confirmed", "a timed-out operation is an unknown outcome")
+	require.Contains(t, result, "Do NOT claim it was launched")
+	require.NotContains(t, result, "answer without it", "an operation timeout is not a lookup miss")
+	require.Contains(t, result, "task_status", "the model is pointed at the task list before any retry")
+}
+
 func TestDirectWorkspacePathRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "src"), 0o755))

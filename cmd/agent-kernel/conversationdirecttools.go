@@ -209,7 +209,10 @@ func directToolArgString(args map[string]any, key string) string {
 
 // execute runs one lookup under the per-tool timeout and returns a
 // model-facing text. Errors come back as text too: the model reads them and
-// adapts (different query, different file) instead of the turn dying.
+// adapts (different query, different file) instead of the turn dying. A tool
+// with its OWN timeout is an operation, not a lookup: a timed-out operation
+// has an UNKNOWN outcome — the model must report that honestly and must
+// never claim the operation succeeded.
 func (t directTool) execute(ctx context.Context, call llm.ToolCall, timeout time.Duration) string {
 	if call.ArgsError != "" {
 		return "error: tool arguments did not parse: " + call.ArgsError + " — fix the arguments and call the tool again"
@@ -223,7 +226,7 @@ func (t directTool) execute(ctx context.Context, call llm.ToolCall, timeout time
 	if err != nil {
 		if toolCtx.Err() != nil {
 			if t.timeout > 0 {
-				return "error: the operation timed out — the request was stopped; report that honestly and continue with what you have"
+				return "error: the operation timed out — its outcome is NOT confirmed: the task may or may not have been created. Do NOT claim it was launched. Report that the launch is unconfirmed and suggest checking the task list (task_status) before retrying."
 			}
 			return "error: the lookup timed out — answer without it or with less data"
 		}

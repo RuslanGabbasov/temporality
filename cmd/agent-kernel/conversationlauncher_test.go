@@ -235,12 +235,21 @@ type stubLaunchStarter struct {
 	gotInstructRun  string
 	gotInstructText string
 	err             error
+	// start — необязательный хук задержки/сбоя запуска (тесты бюджета);
+	// обязан уважать ctx, как настоящий лаунчер.
+	start func(ctx context.Context)
 }
 
-func (s *stubLaunchStarter) StartBackgroundTask(_ context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, request StartBackgroundTaskRequest) (StartBackgroundTaskResult, error) {
+func (s *stubLaunchStarter) StartBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, request StartBackgroundTaskRequest) (StartBackgroundTaskResult, error) {
 	s.gotConversation = conversation
 	s.gotOrigin = origin
 	s.gotRequest = request
+	if s.start != nil {
+		s.start(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
 	if s.err != nil {
 		return StartBackgroundTaskResult{}, s.err
 	}

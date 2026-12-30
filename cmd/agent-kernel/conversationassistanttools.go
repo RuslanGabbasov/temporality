@@ -58,6 +58,15 @@ const (
 	// бюджет и повторить оказалось нечем. Repair-раунды после целиком
 	// провального вызова идут сверх этой цифры (см. toolRepairRounds).
 	assistantToolRounds = 7
+	// launchToolTimeout — бюджет одного вызова семьи запуска (start/
+	// continue/add_run_instruction). Это операция, а не lookup: лаунчер пишёт
+	// задачу и run, ставит доставку ответа и делает Temporal-enqueue — его
+	// собственный RPC-предел (defaultTemporalRPCTimeout, 15 с) больше
+	// assistantToolTimeout (8 с). Обрыв на 8-й секунде возвращал модели «the
+	// lookup timed out — answer without it», и ход закрывался словами о
+	// запуске, которого не было (инцидент 2026-12-30: «передаю в фоновую
+	// задачу» — задача не создана).
+	launchToolTimeout = 45 * time.Second
 )
 
 var assistantToolLimits = directToolLimits{phase: assistantToolBudget, timeout: assistantToolTimeout, rounds: assistantToolRounds}
@@ -132,6 +141,7 @@ func buildConversationAssistantTools(activities *kernelagent.Activities, store *
 // launch into someone else's conversation.
 func buildAssistantStartBackgroundTaskTool(starter backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
 	return directTool{
+		timeout: launchToolTimeout,
 		def: llm.ToolDef{
 			Name:        "start_background_task",
 			Description: "Start substantial project work in the existing Task Runtime (research, implementation, investigation, audit — anything needing independent multi-step execution). A work assignment is already the explicit ask: launch it immediately in the same turn without asking for confirmation — «сделай/доделай/исследуй…» or a terse «пуск»/«давай» over discussed work both qualify. Do not use for discussion, brainstorming, short lookups, or personal Work OS tasks. Keep the call compact and complete: short title, one focused objective.",
@@ -246,6 +256,7 @@ func buildAssistantGetTaskDetailsTool(store conversationTaskStore, conversation 
 // The conversation and the origin are server-pinned at build time (§5.2).
 func buildAssistantContinueBackgroundTaskTool(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
 	return directTool{
+		timeout: launchToolTimeout,
 		def: llm.ToolDef{
 			Name:        "continue_background_task",
 			Description: "Continue a FINISHED background task of THIS conversation: starts a NEW run on the same task with the new instruction. Use it only when the user explicitly wants the completed work taken further. Do NOT use it to reach a running executor — that is add_run_instruction with the run_id. Requires the explicit task reference; the instruction is the user's request in their own words.",
@@ -268,6 +279,7 @@ func buildAssistantContinueBackgroundTaskTool(launcher backgroundTaskStarter, co
 // Remove together with the model-side mentions once no prompt asks for it.
 func buildAssistantAmendBackgroundTaskAliasTool(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
 	return directTool{
+		timeout: launchToolTimeout,
 		def: llm.ToolDef{
 			Name:        "amend_background_task",
 			Description: "Legacy alias of continue_background_task (same arguments, same effect: a new run on the same task after its previous result). Prefer continue_background_task.",
@@ -320,6 +332,7 @@ func runContinueBackgroundTask(launcher backgroundTaskStarter, conversation work
 // not found. The conversation and the origin are server-pinned (§5.2).
 func buildAssistantAddRunInstructionTool(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
 	return directTool{
+		timeout: launchToolTimeout,
 		def: llm.ToolDef{
 			Name:        "add_run_instruction",
 			Description: "Send an explicit instruction to ONE running executor of THIS conversation, addressed by its run_id (an additional requirement, a new fact, a changed priority, a refinement of the result criterion). Use it ONLY when the user named the specific running task/run; if the target is unclear or several tasks fit, ask which one instead of guessing. The instruction is the user's words. Never use it for a new assignment (start_background_task) or for a finished task (continue_background_task). A stale answer means the run already finished.",
