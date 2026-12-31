@@ -1,5 +1,7 @@
 .DS_Store
 .env
+# Stand-local compose tweaks (extra_hosts for split-DNS, image pins) — never in the repo.
+docker-compose.override.yml
 bin/
 coverage.out
 __pycache__/
