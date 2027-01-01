@@ -34,6 +34,7 @@ const running: AgentRun = {
   title: "Разбор документации и прототип",
   status: "running",
   started_at: "2026-12-29T10:00:00Z",
+  dialog_id: "dialog-test",
 };
 
 const finished: AgentRun = {
@@ -114,7 +115,7 @@ async function settle(): Promise<void> {
   }
 }
 
-async function render(onOpenDialog?: (runId: string) => void): Promise<void> {
+async function render(onOpenDialog?: (run: AgentRun) => void): Promise<void> {
   await act(async () => {
     root.render(<RunsPanel onClose={() => undefined} onOpenDialog={onOpenDialog} />);
   });
@@ -179,12 +180,12 @@ describe("работа агентов и трасса фоновых ранов 
 
   it("из запуска можно перейти в диалог (§8.2 «перейти к агенту»)", async () => {
     const opened: string[] = [];
-    await render((runId) => opened.push(runId));
+    await render((run) => opened.push(run.dialog_id ?? ""));
     const row = container.querySelector(".runs__row-main") as HTMLElement;
     await act(async () => row.click());
     await settle();
 
     await act(async () => buttons("Открыть диалог")[0]!.click());
-    expect(opened, "переход из запуска в диалог").toEqual(["run-shell"]);
+    expect(opened, "переход из запуска в диалог").toEqual(["dialog-test"]);
   });
 });

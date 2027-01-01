@@ -49,7 +49,7 @@ const STATUS_TONE: Record<AgentRunStatus, "accent" | "success" | "danger" | "neu
 export interface RunsPanelProps {
   onClose: () => void;
   /** Открыть диалог, в котором идёт работа (§8.2 «перейти к агенту»). */
-  onOpenDialog?: (runId: string) => void;
+  onOpenDialog?: (run: AgentRun) => void;
 }
 
 export function RunsPanel({ onClose, onOpenDialog }: RunsPanelProps) {
@@ -200,8 +200,8 @@ export function RunsPanel({ onClose, onOpenDialog }: RunsPanelProps) {
                         )}
                       </>
                     )}
-                    {onOpenDialog !== undefined && (
-                      <Button variant="ghost" size="sm" onClick={() => onOpenDialog(run.run_id)}>
+                    {onOpenDialog !== undefined && run.dialog_id !== undefined && run.dialog_id !== "" && (
+                      <Button variant="ghost" size="sm" onClick={() => onOpenDialog(run)}>
                         {t("overview.openDialog")}
                       </Button>
                     )}

@@ -34,7 +34,7 @@ import { EmptyWorkspace } from "../features/workspace/EmptyWorkspace";
 import { createWorkSession, deleteWorkSession, listWorkSessions } from "../features/session/api";
 import { suggestSessionTitle } from "../features/session/sessionsModel";
 import { onSessionJump } from "../features/session/navigation";
-import { attachCheckout, forgetSessionLocally, sessionDialogIds, sessionWorkingFolder } from "../features/workspace/model";
+import { attachCheckout, forgetSessionLocally, saveWorkspaceState, sessionDialogIds, sessionWorkingFolder } from "../features/workspace/model";
 import { DeleteSessionDialog } from "../features/workspace/DeleteSessionDialog";
 import { useHomeDir } from "../features/environment/repos/api";
 
@@ -260,6 +260,9 @@ export function AppShell() {
         event.preventDefault();
         setAttentionOpen(false);
         setSettingsOpen(false);
+        // Панель ранов заменяет рабочее место целиком: без сброса ⌘1 из неё
+        // некуда было вернуться — только «Вернуться к работе» или Escape.
+        setRunsOpen(false);
         return;
       }
       if (matchHotkey(event, "mod+2")) {
@@ -290,6 +293,25 @@ export function AppShell() {
   const activeSession = useMemo(
     () => sessions.find((session) => session.id === activeSessionId),
     [sessions, activeSessionId],
+  );
+
+  // «Открыть диалог» из панели ранов (§8.2 «перейти к агенту»): ран знает
+  // диалог-родитель (dialog_id), диалог — сессию (ссылка kind=dialog).
+  // Рабочее место открывается сразу с этим диалогом выбранным: состояние
+  // персистентно (§4.4), поэтому достаточно записать его до смены сессии.
+  const openRunDialog = useCallback(
+    (run: AgentRun) => {
+      const dialogId = run.dialog_id ?? "";
+      if (dialogId === "") return;
+      const owner = sessions.find((session) => sessionDialogIds(session).includes(dialogId));
+      const target = owner ?? activeSession ?? pickMostRecent(sessions);
+      if (target === undefined) return;
+      saveWorkspaceState(target.id, { tab: "dialog", dialogId });
+      setAttentionOpen(false);
+      setRunsOpen(false);
+      setActiveSessionId(target.id);
+    },
+    [sessions, activeSession],
   );
 
   // Нажали на уведомление о работе агента — открываем то, о чём оно было.
@@ -340,7 +362,7 @@ export function AppShell() {
           </div>
         )}
         {runsOpen ? (
-          <RunsPanel onClose={() => setRunsOpen(false)} />
+          <RunsPanel onClose={() => setRunsOpen(false)} onOpenDialog={openRunDialog} />
         ) : attentionOpen ? (
           <AttentionPanel onClose={() => setAttentionOpen(false)} onOpenSession={openSession} />
         ) : activeSession !== undefined ? (

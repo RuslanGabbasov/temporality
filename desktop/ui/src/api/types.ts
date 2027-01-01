@@ -659,6 +659,8 @@ export interface AgentRun {
   started_at?: string;
   completed_at?: string;
   error?: string;
+  /** Поток диалога, из которого запущен ран (пусто — ран не из разговора). */
+  dialog_id?: string;
 }
 
 export type AgentRunStatus = "running" | "completed" | "failed" | "cancelled";
