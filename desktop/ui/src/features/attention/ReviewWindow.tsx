@@ -92,7 +92,7 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
 
   const notes = useArtifactAnnotations({
     artifactId,
-    version: shown?.version,
+    version: artifact === null ? undefined : versionForAnnotations(artifact),
     content,
     bodyRef,
     enabled: artifact !== null,
@@ -329,4 +329,18 @@ function formatDateTime(iso: string): string {
 /** id рана фонового задания (bgtask-…-run) — машинный, в интерфейсе не нужен. */
 function isRunIdLike(value: string): boolean {
   return value.startsWith("bgtask-") || value.endsWith("-run");
+}
+
+/** Номер версии для примечаний. У артефактов, созданных до версионирования,
+ *  versions пуст, но ядро хранит номер в current_version («v2» → 2) и
+ *  принимает примечания по текущему номеру — как веб (selected?.version ?? 1).
+ *  Без этого фолбэка version === undefined и селект-меню примечаний молча
+ *  не включается: выделение есть, а меню не появляется. */
+export function versionForAnnotations(artifact: Artifact): number {
+  const versions = artifact.versions ?? [];
+  const fromVersions =
+    versions.find((version) => version.id === artifact.current_version)?.version ?? versions[versions.length - 1]?.version;
+  if (fromVersions !== undefined) return fromVersions;
+  const match = /^v?(\d+)$/.exec(artifact.current_version);
+  return match !== null ? Number(match[1]) : 1;
 }

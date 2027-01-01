@@ -248,4 +248,39 @@ describe("окно согласования (многооконность)", () 
     expect(text()).toContain("После презентации.");
     expect(text()).not.toContain("```presentation");
   });
+
+  it("артефакт без записей версий: селект-меню примечаний работает по current_version", async () => {
+    // Артефакты, созданные до версионирования, приходят с versions:[] и
+    // current_version «v2»: shown?.version — undefined, и хук меню раньше
+    // молча отключался («выделяю текст — меню не появляется»). Номер версии
+    // вычисляется из current_version, как в вебе (?? 1).
+    const original = client.invoke.bind(client);
+    client.invoke = (async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+      if (cmd === "get_artifact") {
+        return {
+          ...ARTIFACT,
+          content: "Документ без записей версий. Фрагмент для выделения.",
+          versions: [],
+        } as T;
+      }
+      return original<T>(cmd, args);
+    }) as typeof client.invoke;
+    await render();
+    const paragraph = container.querySelector(".review__content p");
+    expect(paragraph, "текст документа отрендерен").not.toBeNull();
+    const range = document.createRange();
+    range.setStart(paragraph!.firstChild!, 0);
+    range.setEnd(paragraph!.firstChild!, 8);
+    await act(async () => {
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await act(async () => {});
+    expect(container.querySelector(".artifact-selection-menu"), "меню вердиктов у выделения открылось").not.toBeNull();
+    const listed = calls.find((call) => call.cmd === "list_artifact_annotations");
+    expect(listed?.args).toMatchObject({ version: 2 });
+  });
 });
