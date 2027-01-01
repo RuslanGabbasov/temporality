@@ -8,9 +8,11 @@ mod notifications;
 mod settings;
 mod state;
 mod tray;
+mod windowstore;
 
 use commands::windows::WindowPayloads;
 use state::AppState;
+use tauri::{Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -18,14 +20,31 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::new())
         .manage(WindowPayloads::default())
+        .manage(windowstore::WindowStore::default())
         // Крестик закрывает окно в трей, а не приложение: процесс продолжает
         // работать (события, уведомления, локальные операции). Полный выход —
         // пункт «Выход» в меню трея или ⌘Q.
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     let _ = window.hide();
                     api.prevent_close();
+                }
+            }
+            // Геометрия каждого окна фиксируется при перемещении и изменении
+            // размера — с дебаунсом записи (§10.3–§10.5 ТЗ multi-window).
+            if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+                let app = window.app_handle();
+                commands::windows::record_window_geometry(&app, window);
+                windowstore::schedule_persist(&app);
+            }
+            // Закрытое окно уходит из конфигурации: после перезапуска оно не
+            // возвращается (§10.8), а остальная конфигурация сохраняется сразу.
+            if let WindowEvent::Destroyed = event {
+                if window.label() != "main" {
+                    let app = window.app_handle();
+                    app.state::<windowstore::WindowStore>().forget(window.label());
+                    windowstore::persist(&app);
                 }
             }
         })
@@ -159,7 +178,9 @@ pub fn run() {
             commands::storage::storage_download_archive,
             commands::storage::storage_delete_file,
             commands::storage::storage_upload_file,
-            // отдельные окна: согласование артефакта, браузер хранилища
+            // отдельные окна: согласование артефакта, трасса рана, сессия,
+            // наблюдение, браузер хранилища
+            commands::windows::open_entity_window,
             commands::windows::open_artifact_review,
             commands::windows::open_storage_window,
             commands::windows::close_window,
@@ -264,6 +285,9 @@ pub fn run() {
         ])
         .setup(|app| {
             tray::init(app)?;
+            // Окна прошлого запуска возвращаются в той же конфигурации:
+            // геометрия клампится в доступные мониторы (§9–§10 ТЗ multi-window).
+            commands::windows::restore_windows(app.handle());
             // Узел сам подхватывает запросы локального исполнения (§5.2):
             // агенту не нужен ручной переход в Execution Panel.
             commands::execution::spawn_auto_executor(app.handle().clone());
