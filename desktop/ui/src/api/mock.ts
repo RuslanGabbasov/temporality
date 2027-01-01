@@ -2253,6 +2253,10 @@ export class MockDesktopClient implements DesktopClient {
       // своя — в dev-стенде originals не хранятся.
       case "trace_image":
         return { mime_type: "image/svg+xml", base64: MOCK_PREVIEW_BASE64 } as T;
+      // Трей-меню: в dev-режиме системного трея нет, счётчики принимаются
+      // молча — иначе каждое изменение рейки сыпало бы ошибку в консоль.
+      case "tray_set_counts":
+        return undefined as T;
       case "storage_read_file":
         return {
           path: String(args.path ?? ""),

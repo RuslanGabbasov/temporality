@@ -47,6 +47,8 @@ pub fn run() {
             commands::settings::get_settings,
             commands::settings::set_ui_locale,
             commands::settings::update_settings,
+            // tray (оболочка): счётчики рейки для меню системного трея
+            tray::tray_set_counts,
             // tasks (S2)
             commands::tasks::list_tasks,
             commands::tasks::create_task,

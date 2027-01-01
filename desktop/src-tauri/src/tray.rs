@@ -1,8 +1,16 @@
-//! Системный tray / menu bar и Quick Panel (§13.3, §19.6 ТЗ).
+//! Системный tray / menu bar (§13.3 ТЗ; меню — продолжение рейки приложения).
 //!
-//! Quick Panel показывает: количество активных агентов, ожидающие решения,
-//! критические уведомления, активные локальные операции, быстрый ввод задачи
-//! и быстрый переход к Supervisor / Waiting for Me.
+//! Меню повторяет то, чем приложение является на самом деле: две области
+//! рейки со счётчиками («Центр внимания», «Работа агентов»), создание
+//! сессии, настройки поверх рабочего места и служебные пункты. Счётчики
+//! приходят из UI командой [`tray_set_counts`] — рейка и трей всегда
+//! показывают одни и те же числа, а не разбавленные нули.
+//!
+//! Здесь жил Quick Panel (§13.3, §19.6) с разделами «мой день» и «ждут
+//! меня» и с четырьмя счётчиками, которые никто не заполнял, и с кнопками
+//! навигации, у которых не было слушателя в UI: в трее висели кнопки
+//! прошлой версии продукта. Разделов в десктопе больше нет (§10 ТЗ), поэтому
+//! меню собрано заново по текущей рейке.
 
 use std::sync::RwLock;
 
@@ -10,30 +18,24 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Emitter, Manager, Wry};
 
-use crate::state::AppState;
-
-/// Сводка состояния для Quick Panel и счётчика в tray (§13.3).
+/// Счётчики для меню и подсказки трей: те же числа, что на рейке.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ShellSummary {
-    pub active_agents: u32,
-    pub pending_decisions: u32,
-    pub critical_notifications: u32,
-    pub active_operations: u32,
+pub struct TrayCounts {
+    /// Сколько ждёт решения человека (рейка → «Центр внимания»).
+    pub attention: u32,
+    /// Сколько ранов сейчас выполняется (рейка → «Работа агентов»).
+    pub running: u32,
 }
 
-static SUMMARY: RwLock<ShellSummary> = RwLock::new(ShellSummary {
-    active_agents: 0,
-    pending_decisions: 0,
-    critical_notifications: 0,
-    active_operations: 0,
+static COUNTS: RwLock<TrayCounts> = RwLock::new(TrayCounts {
+    attention: 0,
+    running: 0,
 });
 
 /// Элементы меню со счётчиками — для обновления текста без пересоздания меню.
 struct StatusItems {
-    agents: MenuItem<Wry>,
-    decisions: MenuItem<Wry>,
-    critical: MenuItem<Wry>,
-    operations: MenuItem<Wry>,
+    attention: MenuItem<Wry>,
+    running: MenuItem<Wry>,
 }
 
 static STATUS: RwLock<Option<StatusItems>> = RwLock::new(None);
@@ -43,57 +45,37 @@ static TRAY: RwLock<Option<TrayIcon<Wry>>> = RwLock::new(None);
 /// старте и из UI командой set_ui_locale.
 static LOCALE: RwLock<String> = RwLock::new(String::new());
 
-/// Строки tray: та же схема ru/en, что в UI-словарях.
+/// Строки tray: та же схема ru/en, что в UI-словарях, и те же формулировки,
+/// что на рейке — меню не должно называть разделы иначе, чем сам интерфейс.
 fn tr(locale: &str, key: &str) -> &'static str {
     let ru = locale == "ru";
     match key {
-        "status_agents" => {
+        "nav_attention" => {
             if ru {
-                "Активные агенты"
+                "Центр внимания"
             } else {
-                "Active agents"
+                "Attention center"
             }
         }
-        "status_decisions" => {
+        "nav_runs" => {
             if ru {
-                "Ожидают решения"
+                "Работа агентов"
             } else {
-                "Awaiting decisions"
+                "Agent work"
             }
         }
-        "status_critical" => {
+        "new_session" => {
             if ru {
-                "Критические уведомления"
+                "Новая сессия…"
             } else {
-                "Critical notifications"
+                "New session…"
             }
         }
-        "status_operations" => {
+        "nav_settings" => {
             if ru {
-                "Активные локальные операции"
+                "Настройки"
             } else {
-                "Active local operations"
-            }
-        }
-        "quick_task" => {
-            if ru {
-                "Быстрый ввод задачи…"
-            } else {
-                "Quick task…"
-            }
-        }
-        "nav_supervisor" => {
-            if ru {
-                "Мой день"
-            } else {
-                "My Day"
-            }
-        }
-        "nav_waiting" => {
-            if ru {
-                "Ждут меня"
-            } else {
-                "Waiting for Me"
+                "Settings"
             }
         }
         "open_main" => {
@@ -101,13 +83,6 @@ fn tr(locale: &str, key: &str) -> &'static str {
                 "Открыть Temporality"
             } else {
                 "Open Temporality"
-            }
-        }
-        "refresh" => {
-            if ru {
-                "Обновить"
-            } else {
-                "Refresh"
             }
         }
         "quit" => {
@@ -128,13 +103,13 @@ fn locale() -> String {
         .unwrap_or_else(|_| "en".to_string())
 }
 
-/// Подсказка иконки трея со счётчиком ожидающих решений.
-fn tooltip(locale: &str, pending: u32) -> String {
-    if locale == "ru" {
-        format!("Temporality — ожидают решения: {pending}")
-    } else {
-        format!("Temporality — awaiting decisions: {pending}")
-    }
+/// Подсказка иконки трея: первая цифра — то, что ждёт человека.
+fn tooltip(locale: &str, counts: TrayCounts) -> String {
+    format!(
+        "Temporality — {}: {}",
+        tr(locale, "nav_attention"),
+        counts.attention
+    )
 }
 
 /// Локаль из сохранённых настроек приложения (system → по LANG/LC_ALL).
@@ -161,140 +136,102 @@ pub fn apply_locale(app: &AppHandle, locale: &str) {
             }
         }
     }
-    apply_summary();
+    apply_counts();
 }
 
-/// Обновление сводки состояния (вызывается другими контурами).
-pub fn set_summary(summary: ShellSummary) {
-    if let Ok(mut current) = SUMMARY.write() {
-        *current = summary;
+pub fn counts() -> TrayCounts {
+    COUNTS.read().map(|value| *value).unwrap_or_default()
+}
+
+fn set_counts(next: TrayCounts) {
+    if let Ok(mut current) = COUNTS.write() {
+        *current = next;
     }
 }
 
-pub fn summary() -> ShellSummary {
-    SUMMARY.read().map(|s| *s).unwrap_or_default()
+/// Счётчики из UI (рейка): трей показывает ровно те же числа. AppShell зовёт
+/// команду при каждом изменении счётчиков — иначе в трее остаются нули.
+#[tauri::command(rename_all = "snake_case")]
+pub fn tray_set_counts(attention: u32, running: u32) {
+    set_counts(TrayCounts { attention, running });
+    apply_counts();
 }
 
-/// Пересчёт сводки по состоянию приложения и обновление меню tray.
-pub fn refresh(app: &AppHandle) {
-    let mut next = summary();
-    if let Some(state) = app.try_state::<AppState>() {
-        if let Ok(store) = state.notifications.read() {
-            next.critical_notifications = store.critical_unread() as u32;
-        }
-    }
-    set_summary(next);
-    apply_summary();
-}
-
-fn apply_summary() {
-    let summary = summary();
+/// Обновление текстов счётчиков и подсказки по текущей сводке.
+fn apply_counts() {
+    let counts = counts();
     let locale = locale();
     if let Ok(guard) = STATUS.read() {
         if let Some(items) = guard.as_ref() {
             let _ = items
-                .agents
-                .set_text(format!("{}: {}", tr(&locale, "status_agents"), summary.active_agents));
-            let _ = items.decisions.set_text(format!(
-                "{}: {}",
-                tr(&locale, "status_decisions"),
-                summary.pending_decisions
-            ));
-            let _ = items.critical.set_text(format!(
-                "{}: {}",
-                tr(&locale, "status_critical"),
-                summary.critical_notifications
-            ));
-            let _ = items.operations.set_text(format!(
-                "{}: {}",
-                tr(&locale, "status_operations"),
-                summary.active_operations
-            ));
+                .attention
+                .set_text(format!("{}: {}", tr(&locale, "nav_attention"), counts.attention));
+            let _ = items
+                .running
+                .set_text(format!("{}: {}", tr(&locale, "nav_runs"), counts.running));
         }
     }
     if let Ok(guard) = TRAY.read() {
         if let Some(tray) = guard.as_ref() {
-            let _ = tray.set_tooltip(Some(tooltip(&locale, summary.pending_decisions)));
+            let _ = tray.set_tooltip(Some(tooltip(&locale, counts)));
         }
     }
 }
 
-/// Меню Quick Panel текущей локали; обновляет STATUS для живых счётчиков.
+/// Меню текущей локали; обновляет STATUS для живых счётчиков.
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let locale = locale();
-    let agents = MenuItem::with_id(
+    let attention = MenuItem::with_id(
         app,
-        "status-agents",
-        format!("{}: 0", tr(&locale, "status_agents")),
-        false,
-        None::<&str>,
-    )?;
-    let decisions = MenuItem::with_id(
-        app,
-        "status-decisions",
-        format!("{}: 0", tr(&locale, "status_decisions")),
-        false,
-        None::<&str>,
-    )?;
-    let critical = MenuItem::with_id(
-        app,
-        "status-critical",
-        format!("{}: 0", tr(&locale, "status_critical")),
-        false,
-        None::<&str>,
-    )?;
-    let operations = MenuItem::with_id(
-        app,
-        "status-operations",
-        format!("{}: 0", tr(&locale, "status_operations")),
-        false,
-        None::<&str>,
-    )?;
-    let separator_1 = PredefinedMenuItem::separator(app)?;
-    let quick_task = MenuItem::with_id(
-        app,
-        "quick-task",
-        tr(&locale, "quick_task"),
+        "nav-attention",
+        format!("{}: 0", tr(&locale, "nav_attention")),
         true,
         None::<&str>,
     )?;
-    let supervisor = MenuItem::with_id(app, "nav-supervisor", tr(&locale, "nav_supervisor"), true, None::<&str>)?;
-    let waiting = MenuItem::with_id(app, "nav-waiting", tr(&locale, "nav_waiting"), true, None::<&str>)?;
+    let running = MenuItem::with_id(
+        app,
+        "nav-runs",
+        format!("{}: 0", tr(&locale, "nav_runs")),
+        true,
+        None::<&str>,
+    )?;
+    let separator_1 = PredefinedMenuItem::separator(app)?;
+    let new_session = MenuItem::with_id(
+        app,
+        "new-session",
+        tr(&locale, "new_session"),
+        true,
+        None::<&str>,
+    )?;
+    let settings = MenuItem::with_id(app, "settings", tr(&locale, "nav_settings"), true, None::<&str>)?;
     let separator_2 = PredefinedMenuItem::separator(app)?;
     let open = MenuItem::with_id(app, "open-main", tr(&locale, "open_main"), true, None::<&str>)?;
-    let refresh_item = MenuItem::with_id(app, "refresh", tr(&locale, "refresh"), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", tr(&locale, "quit"), true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
         &[
-            &agents,
-            &decisions,
-            &critical,
-            &operations,
+            &attention,
+            &running,
             &separator_1,
-            &quick_task,
-            &supervisor,
-            &waiting,
+            &new_session,
+            &settings,
             &separator_2,
             &open,
-            &refresh_item,
             &quit,
         ],
     )?;
 
     if let Ok(mut status) = STATUS.write() {
-        *status = Some(StatusItems {
-            agents,
-            decisions,
-            critical,
-            operations,
-        });
+        *status = Some(StatusItems { attention, running });
     }
     Ok(menu)
 }
 
-/// Инициализация tray: иконка, Quick Panel меню и обработчики действий.
+/// Инициализация tray: иконка, меню по текущей рейке и обработчики действий.
+///
+/// Каждый пункт, кроме служебных, открывает окно и шлёт событие в UI:
+/// слушает их AppShell (`app/trayNavigation.ts` — контракт закреплён тестом).
 pub fn init(app: &App) -> tauri::Result<()> {
     if let Ok(mut current) = LOCALE.write() {
         *current = settings_locale(app.handle()).to_string();
@@ -306,20 +243,23 @@ pub fn init(app: &App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app: &AppHandle, event| match event.id().as_ref() {
-            "quick-task" => {
+            "nav-attention" => {
                 show_main_window(app);
-                let _ = app.emit("shell://quick-task", ());
+                let _ = app.emit("shell://navigate", "attention");
             }
-            "nav-supervisor" => {
+            "nav-runs" => {
                 show_main_window(app);
-                let _ = app.emit("shell://navigate", "supervisor");
+                let _ = app.emit("shell://navigate", "runs");
             }
-            "nav-waiting" => {
+            "settings" => {
                 show_main_window(app);
-                let _ = app.emit("shell://navigate", "waiting-for-me");
+                let _ = app.emit("shell://navigate", "settings");
+            }
+            "new-session" => {
+                show_main_window(app);
+                let _ = app.emit("shell://new-session", ());
             }
             "open-main" => show_main_window(app),
-            "refresh" => refresh(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -338,7 +278,7 @@ pub fn init(app: &App) -> tauri::Result<()> {
         *slot = Some(tray);
     }
 
-    refresh(app.handle());
+    apply_counts();
     Ok(())
 }
 
@@ -355,40 +295,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn summary_is_shared_and_updatable() {
-        set_summary(ShellSummary {
-            active_agents: 3,
-            pending_decisions: 2,
-            critical_notifications: 1,
-            active_operations: 4,
+    fn counts_are_shared_and_updatable() {
+        set_counts(TrayCounts {
+            attention: 3,
+            running: 2,
         });
-        let current = summary();
-        assert_eq!(current.active_agents, 3);
-        assert_eq!(current.pending_decisions, 2);
-        assert_eq!(current.critical_notifications, 1);
-        assert_eq!(current.active_operations, 4);
-        set_summary(ShellSummary::default());
-        assert_eq!(summary(), ShellSummary::default());
+        let current = counts();
+        assert_eq!(current.attention, 3);
+        assert_eq!(current.running, 2);
+        set_counts(TrayCounts::default());
+        assert_eq!(counts(), TrayCounts::default());
     }
 
     #[test]
     fn tray_strings_localized_in_both_locales() {
         for key in [
-            "status_agents",
-            "status_decisions",
-            "status_critical",
-            "status_operations",
-            "quick_task",
-            "nav_supervisor",
-            "nav_waiting",
+            "nav_attention",
+            "nav_runs",
+            "new_session",
+            "nav_settings",
             "open_main",
-            "refresh",
             "quit",
         ] {
             assert!(!tr("ru", key).is_empty(), "missing ru: {key}");
             assert!(!tr("en", key).is_empty(), "missing en: {key}");
         }
-        assert!(tooltip("ru", 2).contains('2'));
-        assert!(tooltip("en", 2).contains('2'));
+        // Названия совпадают с рейкой: меню не называет раздел иначе, чем
+        // сам интерфейс (словарь rail.* в dict2.ts).
+        assert_eq!(tr("ru", "nav_attention"), "Центр внимания");
+        assert_eq!(tr("ru", "nav_runs"), "Работа агентов");
+        assert_eq!(tr("ru", "nav_settings"), "Настройки");
+        // Прежние пункты Quick Panel из меню убраны: разделов «мой день» и
+        // «ждут меня» в десктопе больше нет.
+        assert_eq!(tr("ru", "nav_supervisor"), "");
+        assert_eq!(tr("ru", "quick_task"), "");
+        assert!(tooltip("ru", TrayCounts { attention: 2, running: 0 }).contains('2'));
+        assert!(tooltip("en", TrayCounts { attention: 2, running: 0 }).contains('2'));
     }
 }
