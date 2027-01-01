@@ -18,25 +18,32 @@ import { Badge, Icon, Input, cx } from "../design";
 import { useLocale } from "../i18n";
 import type { ConnectionView } from "./connection";
 
+/**
+ * Табы рейки — области приложения, между которыми переключается человек.
+ * Ровно одна активна в любой момент: клик по табу переключает, клик по уже
+ * активному ничего не делает (это табы, а не toggle-кнопки и не модальные
+ * панели — «закрыть» у области нет, из неё только переключаются).
+ */
+export type RailArea = "workspace" | "attention" | "runs";
+
 export interface SessionRailProps {
   sessions: WorkSession[];
   loading: boolean;
   activeSessionId?: string;
   /** Сколько событий ждут человека — одна цифра на всю очередь (§5.3). */
   attentionCount: number;
-  attentionOpen: boolean;
+  /** Активный таб рейки: подсвечивается ровно один. */
+  area: RailArea;
   /** Сколько запусков агентов идёт прямо сейчас: работа, за которой следят. */
   runningCount: number;
-  runsOpen: boolean;
   connection: ConnectionView;
   creating: boolean;
   onOpenSession: (sessionId: string) => void;
   onCreateSession: (title?: string) => void;
   /** Удалить сессию: спрашиваем подтверждение, действие необратимо. */
   onDeleteSession: (session: WorkSession) => void;
-  onOpenAttention: () => void;
-  /** Работа агентов: все запуски пользователя и их трасса (§8.2 ТЗ). */
-  onOpenRuns: () => void;
+  /** Переключить таб: рабочее место, центр внимания или работа агентов. */
+  onSelectArea: (area: RailArea) => void;
   onOpenSettings: () => void;
 }
 
@@ -54,16 +61,14 @@ export function SessionRail({
   loading,
   activeSessionId,
   attentionCount,
-  attentionOpen,
+  area,
   runningCount,
-  runsOpen,
   connection,
   creating,
   onOpenSession,
   onCreateSession,
   onDeleteSession,
-  onOpenAttention,
-  onOpenRuns,
+  onSelectArea,
   onOpenSettings,
 }: SessionRailProps) {
   const { t } = useLocale();
@@ -89,6 +94,12 @@ export function SessionRail({
     };
   }, [visible, activeSessionId]);
 
+  // Строка сессии — таб рабочего места: подсвечена как активный таб только
+  // когда открыта именно она. В центре внимания / работе агентов активна
+  // кнопка области, а текущая сессия остаётся видна живой точкой — два
+  // «активных» таба одновременно вводят в заблуждение.
+  const workspaceShown = area === "workspace";
+
   const renderSession = (session: WorkSession, muted: boolean) => (
     // Строка сессии — не одна кнопка: внутри ещё действие удаления, а вложенные
     // кнопки в разметке недопустимы.
@@ -96,14 +107,14 @@ export function SessionRail({
       key={session.id}
       className={cx(
         "rail__session-row",
-        session.id === activeSessionId && "rail__session-row--active",
+        workspaceShown && session.id === activeSessionId && "rail__session-row--active",
         muted && "rail__session-row--muted",
       )}
     >
       <button
         type="button"
         className="rail__session"
-        aria-current={session.id === activeSessionId ? "true" : undefined}
+        aria-current={workspaceShown && session.id === activeSessionId ? "true" : undefined}
         onClick={() => onOpenSession(session.id)}
       >
         <span className={cx("rail__dot", session.id === activeSessionId && "rail__dot--live")} aria-hidden="true" />
@@ -172,13 +183,14 @@ export function SessionRail({
       </div>
 
       <div className="rail__footer">
-        {/* Очередь внимания — вторая область приложения, а не один из разделов.
-            Цифра появляется только когда действительно есть, что разобрать. */}
+        {/* Очередь внимания — таб, а не раздел: цифра появляется только когда
+            действительно есть, что разобрать. Клик по активному табу ничего не
+            делает — переключаются на другой таб (сессию или другую область). */}
         <button
           type="button"
-          className={cx("rail__action", attentionOpen && "rail__action--active", attentionCount > 0 && "rail__action--attention")}
-          onClick={onOpenAttention}
-          aria-current={attentionOpen ? "true" : undefined}
+          className={cx("rail__action", area === "attention" && "rail__action--active", attentionCount > 0 && "rail__action--attention")}
+          onClick={() => onSelectArea("attention")}
+          aria-current={area === "attention" ? "true" : undefined}
         >
           <span className={cx("rail__dot", attentionCount > 0 && "rail__dot--attention")} aria-hidden="true" />
           <span className="rail__action-title">{t("rail.attention")}</span>
@@ -188,9 +200,9 @@ export function SessionRail({
             входа трасса фонового рана была недоступна нигде в клиенте. */}
         <button
           type="button"
-          className={cx("rail__action", runsOpen && "rail__action--active", runningCount > 0 && "rail__action--attention")}
-          onClick={onOpenRuns}
-          aria-current={runsOpen ? "true" : undefined}
+          className={cx("rail__action", area === "runs" && "rail__action--active", runningCount > 0 && "rail__action--attention")}
+          onClick={() => onSelectArea("runs")}
+          aria-current={area === "runs" ? "true" : undefined}
         >
           <span className={cx("rail__dot", runningCount > 0 && "rail__dot--live")} aria-hidden="true" />
           <span className="rail__action-title">{t("rail.runs")}</span>

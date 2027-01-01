@@ -18,7 +18,7 @@ import type { Project, WorkSession } from "../api/types";
 import { getDesktopClient } from "../api/client";
 import { matchHotkey } from "../design";
 
-import { SessionRail } from "./SessionRail";
+import { SessionRail, type RailArea } from "./SessionRail";
 import { useConnectionStatus } from "./connection";
 import { applyUiPreferences } from "./uiPreferences";
 import { AttentionPanel } from "../features/attention/AttentionPanel";
@@ -45,9 +45,11 @@ export function AppShell() {
   // Активная сессия — центр приложения: она восстанавливается при запуске и
   // меняется мгновенно, не влияя на агентские циклы (§4.3).
   const [activeSessionId, setActiveSessionId] = useState<string | undefined>();
-  const [attentionOpen, setAttentionOpen] = useState(false);
-  // Работа агентов: все запуски пользователя и их трасса (§8.2 ТЗ).
-  const [runsOpen, setRunsOpen] = useState(false);
+  // Три области приложения — табы рейки: рабочее место сессии, центр
+  // внимания, работа агентов. Ровно одна активна в любой момент (это и есть
+  // табы, а не модальные панели: переключение, без «закрыть»); поэтому — одно
+  // значение, а не пара флагов, которую приходится гасить вручную.
+  const [area, setArea] = useState<RailArea>("workspace");
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -164,15 +166,16 @@ export function AppShell() {
   useEffect(
     () =>
       onSessionJump((jump) => {
-        setAttentionOpen(false);
+        setArea("workspace");
         setActiveSessionId(jump.sessionId);
       }),
     [],
   );
 
+  // Таб сессии: открывает её рабочее место — из какой бы области ни был
+  // совершен переход.
   const openSession = useCallback((sessionId: string) => {
-    setAttentionOpen(false);
-    setRunsOpen(false);
+    setArea("workspace");
     setSettingsOpen(false);
     setActiveSessionId(sessionId);
   }, []);
@@ -256,20 +259,13 @@ export function AppShell() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      // ⌘1 / ⌘2 — две области приложения: работа и внимание. Обе —
-      // переключатели: повторное нажатие возвращает к рабочему месту, а не
-      // удерживает в панели (⌘1 всегда закрывает обе панели и настройки).
-      if (matchHotkey(event, "mod+1")) {
+      // ⌘1 / ⌘2 / ⌘3 — три таба рейки: рабочее место, центр внимания, работа
+      // агентов. Прямое переключение (повторное нажатие уже активного таба
+      // ничего не меняет), ⌘1 заодно убирает настройки.
+      if (matchHotkey(event, "mod+1") || matchHotkey(event, "mod+2") || matchHotkey(event, "mod+3")) {
         event.preventDefault();
-        setAttentionOpen(false);
-        setSettingsOpen(false);
-        setRunsOpen(false);
-        return;
-      }
-      if (matchHotkey(event, "mod+2")) {
-        event.preventDefault();
-        setRunsOpen(false);
-        setAttentionOpen((open) => !open);
+        setArea(event.key === "1" ? "workspace" : event.key === "2" ? "attention" : "runs");
+        if (event.key === "1") setSettingsOpen(false);
         return;
       }
       if (matchHotkey(event, "mod+shift+arrowup") || matchHotkey(event, "mod+shift+arrowdown")) {
@@ -284,13 +280,13 @@ export function AppShell() {
       }
       if (event.key === "Escape") {
         if (settingsOpen) setSettingsOpen(false);
-        else if (runsOpen) setRunsOpen(false);
-        else if (attentionOpen) setAttentionOpen(false);
+        // Escape на табе внимания/ранов — как закрыть вкладку: возврат к работе.
+        else if (area !== "workspace") setArea("workspace");
       }
     };
     globalThis.document?.addEventListener("keydown", onKeyDown);
     return () => globalThis.document?.removeEventListener("keydown", onKeyDown);
-  }, [switchBy, createSession, attentionOpen, settingsOpen, runsOpen]);
+  }, [switchBy, createSession, area, settingsOpen]);
 
   const activeSession = useMemo(
     () => sessions.find((session) => session.id === activeSessionId),
@@ -309,8 +305,7 @@ export function AppShell() {
       const target = owner ?? activeSession ?? pickMostRecent(sessions);
       if (target === undefined) return;
       saveWorkspaceState(target.id, { tab: "dialog", dialogId });
-      setAttentionOpen(false);
-      setRunsOpen(false);
+      setArea("workspace");
       setActiveSessionId(target.id);
     },
     [sessions, activeSession],
@@ -325,12 +320,10 @@ export function AppShell() {
         const target = parseNotificationLink(link);
         if (target === null) return;
         if (target.requestId !== undefined) {
-          setRunsOpen(false);
-          setAttentionOpen(true);
+          setArea("attention");
           return;
         }
-        setAttentionOpen(false);
-        setRunsOpen(true);
+        setArea("runs");
       }),
     [],
   );
@@ -342,23 +335,14 @@ export function AppShell() {
         loading={sessionsLoading}
         activeSessionId={activeSessionId}
         attentionCount={attentionCount}
-        attentionOpen={attentionOpen}
+        area={area}
         runningCount={runningCount}
-        runsOpen={runsOpen}
         connection={connection.view}
         creating={creating}
         onOpenSession={openSession}
         onDeleteSession={askDelete}
         onCreateSession={(title) => void createSession(title)}
-        onOpenAttention={() => {
-          // Таб, а не модальность: повторный клик по активной возвращает к работе.
-          setRunsOpen(false);
-          setAttentionOpen((open) => !open);
-        }}
-        onOpenRuns={() => {
-          setAttentionOpen(false);
-          setRunsOpen((open) => !open);
-        }}
+        onSelectArea={setArea}
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <main className="workbench__main">
@@ -367,10 +351,10 @@ export function AppShell() {
             {error}
           </div>
         )}
-        {runsOpen ? (
-          <RunsPanel onClose={() => setRunsOpen(false)} onOpenDialog={openRunDialog} />
-        ) : attentionOpen ? (
-          <AttentionPanel onClose={() => setAttentionOpen(false)} onOpenSession={openSession} />
+        {area === "runs" ? (
+          <RunsPanel onClose={() => setArea("workspace")} onOpenDialog={openRunDialog} />
+        ) : area === "attention" ? (
+          <AttentionPanel onClose={() => setArea("workspace")} onOpenSession={openSession} />
         ) : activeSession !== undefined ? (
           <SessionWorkspace
             key={activeSession.id}
