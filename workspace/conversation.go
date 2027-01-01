@@ -359,6 +359,43 @@ func (s *Store) ConversationTransportSource(ctx context.Context, conversationID 
 	return source, sourceConversationID, err
 }
 
+// ConversationThreadIDsByTasks — поток десктопа, из которого запущена работа
+// (обратная связь «сообщение → запущенная работа»): список ранов десктопа
+// отмечает каждым раном диалог-родитель, чтобы кнопка «открыть диалог» вела
+// к беседе, породившей запуск. Ключи результата — id задачи ИЛИ рана
+// (кто из них непустой), значение — сырой ключ потока («task:<id>»,
+// «agent:<id>» или без префикса); префикс снимает вызывающий.
+func (s *Store) ConversationThreadIDsByTasks(ctx context.Context, taskIDs, runIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(taskIDs) == 0 && len(runIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT COALESCE(link.task_id, ''), COALESCE(link.run_id, ''), c.metadata->>'desktop_thread'
+		FROM conversation_task link
+		JOIN conversation c ON c.id = link.conversation_id
+		WHERE c.metadata->>'desktop_thread' <> ''
+		  AND ((link.task_id <> '' AND link.task_id = ANY($1)) OR (link.run_id <> '' AND link.run_id = ANY($2)))`,
+		taskIDs, runIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var taskID, runID, thread string
+		if err := rows.Scan(&taskID, &runID, &thread); err != nil {
+			return nil, err
+		}
+		if taskID != "" {
+			out[taskID] = thread
+		}
+		if runID != "" {
+			out[runID] = thread
+		}
+	}
+	return out, rows.Err()
+}
+
 // AddConversationParticipant records a participant the first time they speak
 // in a transport conversation.
 func (s *Store) AddConversationParticipant(ctx context.Context, conversationID, participantType, participantID string) error {

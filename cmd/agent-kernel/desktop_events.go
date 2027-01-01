@@ -201,6 +201,10 @@ func (s *desktopEventSession) run() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	defer s.closeTokenSubs()
+	// Журнал сессий нужен диагностике «клиент подключён или нет»: без него
+	// молчаливый поток чата (№ живой прогресс) неотличим от мёртвого WS.
+	s.d.log.Info("desktop events: session opened", "session", s.sessionID, "user", s.userID)
+	defer s.d.log.Info("desktop events: session closed", "session", s.sessionID, "user", s.userID)
 
 	msgs := make(chan desktopClientMessage, 16)
 	go s.readLoop(ctx, msgs)
@@ -817,6 +821,11 @@ func (s *desktopEventSession) tokenTaskID(runID, contextTaskID string) string {
 func (s *desktopEventSession) subscribeToken(ctx context.Context, runID, taskID string) {
 	if _, ok := s.tokenSubs[runID]; ok {
 		return
+	}
+	if strings.HasPrefix(runID, "conversation:") {
+		// Диагностика «прогресс не приходит»: пустой task_id означает, что
+		// клиент отбросит каждый токен — см. convThreads/ConversationTransportSource.
+		s.d.log.Info("desktop events: conversation token stream subscribed", "session", s.sessionID, "run", runID, "task_id", taskID)
 	}
 	ch, snapshot, cancel := s.d.tokens.Subscribe(runID)
 	if ch == nil {

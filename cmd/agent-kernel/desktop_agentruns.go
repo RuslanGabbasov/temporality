@@ -75,6 +75,40 @@ type desktopAgentRun struct {
 	StartedAt   string `json:"started_at,omitempty"`
 	CompletedAt string `json:"completed_at,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Поток диалога, из которого запущен ран (пусто — ран не из разговора):
+	// кнопка «открыть диалог» в панели «Работа агентов» ведёт в беседу-родитель.
+	DialogID string `json:"dialog_id,omitempty"`
+}
+
+// desktopRunThreadResolver — хранилище, умеющее отвечать «из какого диалога
+// запущен ран» (workspace.Store; тестовым фейкам поле остаётся пустым).
+type desktopRunThreadResolver interface {
+	ConversationThreadIDsByTasks(ctx context.Context, taskIDs, runIDs []string) (map[string]string, error)
+}
+
+// desktopRunThreads — диалоги-родители ранов одним запросом; ошибка не
+// роняет список — раны остаются без dialog_id (кнопка не рисуется).
+func (d *desktopAPI) desktopRunThreads(ctx context.Context, runs []desktopAgentRun) map[string]string {
+	resolver, ok := d.store.(desktopRunThreadResolver)
+	if !ok || len(runs) == 0 {
+		return nil
+	}
+	taskIDs := make([]string, 0, len(runs))
+	runIDs := make([]string, 0, len(runs))
+	for _, run := range runs {
+		if run.TaskID != "" {
+			taskIDs = append(taskIDs, run.TaskID)
+		}
+		if run.RunID != "" {
+			runIDs = append(runIDs, run.RunID)
+		}
+	}
+	threads, err := resolver.ConversationThreadIDsByTasks(ctx, taskIDs, runIDs)
+	if err != nil {
+		d.log.Warn("desktop agent runs: thread lookup failed", "err", err)
+		return nil
+	}
+	return threads
 }
 
 // desktopAgentRunTraceEntry — событие трейса карточки рана: заголовок строки
@@ -389,6 +423,16 @@ func (d *desktopAPI) collectAgentRuns(ctx context.Context, owners []string) []de
 	sort.SliceStable(runs, func(i, k int) bool {
 		return runs[i].StartedAt > runs[k].StartedAt
 	})
+	// Ран знает свой диалог-родитель: «открыть диалог» в панели ранов ведёт
+	// к беседе, из которой запущена работа (§8.2 «перейти к агенту»).
+	threads := d.desktopRunThreads(ctx, runs)
+	for i := range runs {
+		if id := threads[runs[i].RunID]; id != "" {
+			runs[i].DialogID = desktopThreadIDFromKey(id)
+		} else if id := threads[runs[i].TaskID]; id != "" {
+			runs[i].DialogID = desktopThreadIDFromKey(id)
+		}
+	}
 	return runs
 }
 
