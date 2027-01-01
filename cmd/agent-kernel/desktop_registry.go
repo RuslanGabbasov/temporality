@@ -470,6 +470,46 @@ func (d *desktopAPI) revokeWorkstationTarget(ctx context.Context, nodeID string)
 	d.emitTargetEvent(ctx, execstream.TypeTargetRevoked, target, map[string]any{"reason": "node_revoked"})
 }
 
+// revokeDeadSiblingNodes отзывает узлы владельца, не выходившие на связь
+// дольше desktopNodeDeadAfter, — вместе со средой реестра и незавершёнными
+// запросами (тот же путь, что явный DELETE /v1/desktop/nodes/{id}). Новому
+// узлу это даёт чистый pickNode: мост «своей машины» выбирает самый свежий
+// узел, и мёртвые идентичности больше не претендуют на роль «самого свежего»,
+// когда живой узел на минуту отстал. Ошибки одного узла не останавливают
+// остальные; это best-effort уборка, а не условие регистрации.
+func (d *desktopAPI) revokeDeadSiblingNodes(ctx context.Context, node desktopExecutionNode, userID string) {
+	nodes, err := d.desktopRuntime().ListExecutionNodes(ctx, userID)
+	if err != nil {
+		d.log.Warn("desktop: dead-node sweep listing failed", "owner", userID, "err", err)
+		return
+	}
+	seen := map[string]bool{node.ID: true}
+	now := time.Now().UTC()
+	for _, old := range nodes {
+		if seen[old.ID] || old.RevokedAt != nil || old.LastSeenAt == nil {
+			seen[old.ID] = true
+			continue
+		}
+		seen[old.ID] = true
+		if now.Sub(*old.LastSeenAt) <= desktopNodeDeadAfter {
+			continue
+		}
+		if err := d.desktopRuntime().RevokeExecutionNode(ctx, old.ID); err != nil {
+			d.log.Warn("desktop: dead-node revoke failed", "node", old.ID, "err", err)
+			continue
+		}
+		d.cancelNodeToolRequests(ctx, old.ID)
+		d.revokeWorkstationTarget(ctx, old.ID)
+		if err := d.store.RecordAccessAudit(ctx, userID, "execution_node.revoked",
+			"execution_node", old.ID, map[string]any{"reason": "dead", "last_seen_at": old.LastSeenAt}); err != nil {
+			d.log.Warn("desktop: dead-node audit failed", "node", old.ID, "err", err)
+		}
+		d.emitDesktopEvent(ctx, userID, "execution.node_revoked", old.ID, map[string]any{
+			"node_id": old.ID, "reason": "dead", "last_seen_at": old.LastSeenAt,
+		})
+	}
+}
+
 // supersedeDuplicateWorkstations — дедупликация машин в реестре (§3.2):
 // workstation-цель с тем же именем машины (имя/ОС), но другим узлом — та же
 // машина под новой идентичностью (переустановка клиента, сброс installation

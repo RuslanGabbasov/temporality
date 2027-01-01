@@ -4058,6 +4058,11 @@ func main() {
 			"workflow_id": run.GetID(), "temporal_run_id": run.GetRunID(), "status": "started",
 		})
 	})
+	// runJournal fetches one page of a run's journal events, oldest first —
+	// the channel answer watcher tails them for chat progress updates. It is
+	// declared before resolveRunState: that view-heal's journal fallback reads
+	// it at call time.
+	var runJournal func(ctx context.Context, runID string) ([]observation.Event, error)
 	// resolveRunState merges the stored run row with its live Temporal state:
 	// the AgentRun workflow does not write its result back, so the row alone
 	// stays "started" forever — the terminal status and the answer exist only
@@ -4111,9 +4116,21 @@ func main() {
 			}
 			return run, nil
 		}
+		storedAnswer := run.Answer
 		run.Answer = result.Answer
 		run.Turns = result.Turns
 		run.Status = result.Status
+		if result == (agent.RunResult{}) {
+			// Пустой результат закрытого workflow — не «ран ничего не сделал», а
+			// рассинхрон чтения (22 фоновых рана из разговоров, 2026-12..2027-01:
+			// строка навсегда читалась completed/0 ходов/без ответа, хотя журнал
+			// нёс run.completed status=turn_limit turns=9 с полным отчётом).
+			// Честный терминал берём из журнала; в строку не пишем пустоту —
+			// в том числе не затираем ответ, уже записанный в строку ранее.
+			if runJournal != nil && journalRunOutcome(ctx, runJournal, ws, run.ID, storedAnswer, &run) {
+				return run, nil
+			}
+		}
 		if run.Status == "" {
 			run.Status = "completed"
 		}
@@ -4122,7 +4139,9 @@ func main() {
 	}
 	// runJournal fetches one page of a run's journal events, oldest first —
 	// the channel answer watcher tails them for chat progress updates.
-	runJournal := func(ctx context.Context, runID string) ([]observation.Event, error) {
+	// runJournal fetches one page of a run's journal events, oldest first —
+	// the channel answer watcher tails them for chat progress updates.
+	runJournal = func(ctx context.Context, runID string) ([]observation.Event, error) {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet,
 			observationURL+"/v1/observations/events?run="+url.QueryEscape(runID)+"&limit=500", nil)
 		if err != nil {

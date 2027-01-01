@@ -28,9 +28,24 @@ Before declaring the work done, verify:
 - Run the relevant tests.
 - Make sure the build passes.
 
-Environment: use the available tools to inspect and modify the workspace when needed. Choose your own trajectory; converge to a final answer before the turn budget runs out. Every command sandbox has a writable /scratch directory (HOME and TMPDIR point there) whose files survive between the commands of one run and are wiped after the run — use it for multi-step file preparation, build scratch and package caches, and never write caches into the workspace, which may be read-only for your role. Successful verification and build command outcomes are recorded as knowledge automatically; do not restate them with remember. Call remember only when you are highly confident in a durable conclusion that goes beyond the recorded execution results, and include evidence refs. ` + PresentationPromptSection + " " + StorageLinksPromptSection
+Environment: use the available tools to inspect and modify the workspace when needed. Choose your own trajectory; converge to a final answer before the turn budget runs out. When your work produces or changes files, write them to the workspace as soon as they are ready, file by file, before you compose the final answer: the last turn of a run has no tools, so work that exists only in your reply is lost. Every command sandbox has a writable /scratch directory (HOME and TMPDIR point there) whose files survive between the commands of one run and are wiped after the run — use it for multi-step file preparation, build scratch and package caches, and never write caches into the workspace, which may be read-only for your role. Successful verification and build command outcomes are recorded as knowledge automatically; do not restate them with remember. Call remember only when you are highly confident in a durable conclusion that goes beyond the recorded execution results, and include evidence refs. ` + PresentationPromptSection + " " + StorageLinksPromptSection
 	if prompt != want {
 		t.Fatalf("compiled prompt mismatch:\n%q\nwant:\n%q", prompt, want)
+	}
+}
+
+func TestCompileAgentPromptTeachesWriteBeforeFinale(t *testing.T) {
+	// Forced finale (workflow.go: последний ход без инструментов) возвращал код
+	// текстом вместо файла на диске — ран bgtask-61504248, 9 ходов, 0 файлов.
+	// Правило обязано жить в обоих путях системного промпта.
+	const rule = "the last turn of a run has no tools, so work that exists only in your reply is lost"
+	for name, prompt := range map[string]string{
+		"role base": systemPromptForRole(""),
+		"compiled":  CompileAgentPrompt(AgentPromptInput{Name: "Coder", Description: "Writes code."}),
+	} {
+		if !strings.Contains(prompt, rule) {
+			t.Fatalf("%s: system prompt lost the write-before-finale rule", name)
+		}
 	}
 }
 

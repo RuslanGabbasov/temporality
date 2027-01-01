@@ -219,6 +219,89 @@ func sweepOrphanedRuns(ctx context.Context, store orphanStore, liveness clientSw
 	}
 }
 
+// journalRunOutcome восстанавливает итог рана из журнала, когда Temporal
+// вернул пустой результат закрытого workflow: терминальное событие даёт статус
+// и число ходов, agent.summary — ответ агента. true — исход найден и строка
+// обновлена; false — журнал не помог, вызывающий решает сам.
+//
+// storedAnswer — ответ, уже лежащий в строке до этого чтения: он не
+// затирается. Ответ из agent.summary подставляется только когда в строке
+// пусто, и это не выдуманный текст, а отчёт агента (BoundedNarrative, ≤4 КБ
+// с «…» — ядро само эмитит его после run.completed). Для run.failed текст
+// ошибки берётся из error_type/error события — строка «failed» без объяснения
+// так же бесполезна, как «completed» без ответа.
+func journalRunOutcome(ctx context.Context, fetch func(context.Context, string) ([]observation.Event, error), store interface {
+	UpdateRunStatus(ctx context.Context, id, status, answer string, turns int, runErr string) error
+}, runID, storedAnswer string, run *workspace.Run) bool {
+	events, err := fetch(ctx, runID)
+	if err != nil {
+		return false
+	}
+	// Журнал oldest-first; agent.summary идёт после терминала, поэтому при
+	// обходе с конца он встречается первым и запоминается до терминала.
+	summary := ""
+	for i := len(events) - 1; i >= 0; i-- {
+		ev := events[i]
+		switch ev.Type {
+		case "agent.summary":
+			if summary == "" {
+				if answer, ok := ev.Data["answer"].(string); ok {
+					summary = strings.TrimSpace(answer)
+				}
+			}
+		case "run.completed", "run.failed", "run.cancelled":
+			status := ""
+			if raw, ok := ev.Data["status"]; ok && raw != nil {
+				status = strings.TrimSpace(fmt.Sprint(raw))
+			}
+			runErr := ""
+			switch ev.Type {
+			case "run.failed":
+				status = "failed"
+				for _, key := range []string{"error_type", "error"} {
+					if text, ok := ev.Data[key].(string); ok && strings.TrimSpace(text) != "" {
+						runErr = strings.TrimSpace(text)
+						break
+					}
+				}
+			case "run.cancelled":
+				status = "cancelled"
+			default:
+				if status == "" {
+					status = "completed"
+				}
+			}
+			run.Status = status
+			run.Turns = journalEventInt(ev.Data["turns"])
+			answer := strings.TrimSpace(storedAnswer)
+			if answer == "" {
+				answer = summary
+			}
+			run.Answer = answer
+			_ = store.UpdateRunStatus(ctx, runID, run.Status, run.Answer, run.Turns, runErr)
+			return true
+		}
+	}
+	return false
+}
+
+// journalEventInt — число из данных события журнала: после JSON-декода это
+// float64, но Direct-вызовы тестов и фейков дают int/int64.
+func journalEventInt(value any) int {
+	switch v := value.(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case json.Number:
+		n, _ := v.Int64()
+		return int(n)
+	}
+	return 0
+}
+
 // finishedWorkflowOutcome maps a RESOLVED Temporal status name onto the
 // honest terminal outcome. Failed and timed-out workflows are FINISHED, not
 // in flight: the old «unknown — treat as in flight» default made every sweep

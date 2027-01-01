@@ -347,9 +347,10 @@ func desktopJournalParam(params map[string]string) url.Values {
 // desktopRunStatuses — статусы и моменты завершения по run_id: одна
 // desc-страница терминальных событий (первая встреча в desc — последняя по
 // времени, повторные завершения продолжений не перетирают её).
-func (d *desktopAPI) desktopRunStatuses(ctx context.Context) (map[string]string, map[string]time.Time) {
+func (d *desktopAPI) desktopRunStatuses(ctx context.Context) (map[string]string, map[string]time.Time, map[string]string) {
 	statuses := map[string]string{}
 	completedAt := map[string]time.Time{}
+	notes := map[string]string{}
 	events := d.desktopJournalEvents(ctx, desktopJournalParam(map[string]string{
 		"types": "run.completed,run.failed,run.cancelled",
 		"order": "desc",
@@ -361,7 +362,14 @@ func (d *desktopAPI) desktopRunStatuses(ctx context.Context) (map[string]string,
 		}
 		switch ev.Type {
 		case "run.completed":
-			statuses[ev.Context.Run] = "completed"
+			// Не «completed» по умолчанию: forced-finale ран (turn_limit и др.)
+			// закрыл журнал run.completed, но задачу не довёл — список обязан
+			// показывать это так же, как карточка (desktopRunOutcomeStatus).
+			status, note := desktopRunOutcomeStatus(desktopEventText(ev, "status"))
+			statuses[ev.Context.Run] = status
+			if note != "" {
+				notes[ev.Context.Run] = note
+			}
 		case "run.failed":
 			statuses[ev.Context.Run] = "failed"
 		case "run.cancelled":
@@ -371,7 +379,7 @@ func (d *desktopAPI) desktopRunStatuses(ctx context.Context) (map[string]string,
 		}
 		completedAt[ev.Context.Run] = ev.OccurredAt
 	}
-	return statuses, completedAt
+	return statuses, completedAt, notes
 }
 
 // desktopRunStarted — run.started кандидата-владельца: свежее окно плюс всё
@@ -394,7 +402,7 @@ func (d *desktopAPI) desktopRunStarted(ctx context.Context, actor string) map[st
 
 // collectAgentRuns — список фоновых ранов владельца, новые вперёд.
 func (d *desktopAPI) collectAgentRuns(ctx context.Context, owners []string) []desktopAgentRun {
-	statuses, completedAt := d.desktopRunStatuses(ctx)
+	statuses, completedAt, notes := d.desktopRunStatuses(ctx)
 	started := map[string]observation.Event{}
 	for _, actor := range owners {
 		for run, ev := range d.desktopRunStarted(ctx, actor) {
@@ -417,7 +425,7 @@ func (d *desktopAPI) collectAgentRuns(ctx context.Context, owners []string) []de
 			Actor:       ev.Context.Actor.ID,
 			StartedAt:   ev.OccurredAt.Format(time.RFC3339Nano),
 			CompletedAt: desktopRFC3339(completedAt[runID]),
-			Error:       "",
+			Error:       notes[runID],
 		})
 	}
 	sort.SliceStable(runs, func(i, k int) bool {
@@ -512,7 +520,14 @@ func (d *desktopAPI) collectAgentRunDetail(ctx context.Context, owners []string,
 	for _, ev := range events {
 		switch ev.Type {
 		case "run.completed":
-			detail.Status = "completed"
+			// Статус — из события, а не по умолчанию «completed»: forced-finale
+			// раны (turn_limit и др.) завершились с отчётом, но не выполнили задачу
+			// до конца — карточка обязана это показывать.
+			status, note := desktopRunOutcomeStatus(desktopEventText(ev, "status"))
+			detail.Status = status
+			if note != "" {
+				detail.Error = note
+			}
 			detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
 		case "run.failed":
 			detail.Status = "failed"
@@ -876,6 +891,46 @@ func desktopRunTitleOf(ev observation.Event) string {
 		return task
 	}
 	return ev.Context.Run
+}
+
+// desktopRunLimitNotes — чем именно остановлен принудительный финал рана
+// (ключ — статус run.completed из workflow.go).
+var desktopRunLimitNotes = map[string]string{
+	"turn_limit":   "the turn budget was exhausted",
+	"time_limit":   "the time budget was exhausted",
+	"token_limit":  "the token budget was exhausted",
+	"budget_limit": "the cost budget was exhausted",
+}
+
+// desktopRunOutcomeStatus — статус рана по данным run.completed, приведённый
+// к контракту десктопа (AgentRunStatus: running | completed | failed |
+// cancelled; ui RunsPanel индексирует по нему тон и i18n — неизвестное
+// значение роняет карточку).
+//
+// Пустой status — обычное завершение (runCompletedTotals его не несёт);
+// succeeded — легаси-написание. Принудительный финал (turn_limit, time_limit,
+// token_limit, budget_limit: workflow.go forced finale, emitChainOutcome)
+// добавил ответ без инструментов, но задачу не гарантированно довёл — это
+// failed с пояснением вместо «Завершена»: карточка обязана показывать, что
+// ран остановлен лимитом (ран bgtask-61504248: 9 ходов, 0 файлов на диске).
+// Второе значение — пояснение в error, пустое для честного завершения.
+func desktopRunOutcomeStatus(status string) (string, string) {
+	switch status {
+	case "", "completed", "succeeded":
+		return "completed", ""
+	case "failed":
+		return "failed", ""
+	case "cancelled", "canceled":
+		// canceled — американское написание Temporal (как normalizeRunStatus веба).
+		return "cancelled", ""
+	case "turn_limit", "time_limit", "token_limit", "budget_limit":
+		return "failed", "stopped by " + status + ": " + desktopRunLimitNotes[status] +
+			" — the agent gave a final answer without tools, the task may be incomplete"
+	default:
+		// Незнакомый терминальный статус журнала не должен ронять UI: это
+		// завершение с нестандартным исходом — честнее показать failed.
+		return "failed", "run finished with status " + status
+	}
 }
 
 // desktopRunTraceText — человеческий текст события трейса: инструмент, ошибка,

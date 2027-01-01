@@ -156,6 +156,79 @@ func TestDesktopAgentRunDetailForeignRun(t *testing.T) {
 	require.Equal(t, 404, status, body)
 }
 
+// TestDesktopRunOutcomeStatus — журнал run.completed несёт статус только у
+// принудительного финала (turn_limit и др.); обычное завершение и легаси-
+// написания обязаны дать контракт десктопа (running | completed | failed |
+// cancelled), иначе RunsPanel индексирует тон/i18n по неизвестному ключу.
+func TestDesktopRunOutcomeStatus(t *testing.T) {
+	cases := []struct {
+		in        string
+		want      string
+		wantNotes bool
+	}{
+		{"", "completed", false},
+		{"completed", "completed", false},
+		{"succeeded", "completed", false},
+		{"failed", "failed", false},
+		{"cancelled", "cancelled", false},
+		{"canceled", "cancelled", false},
+		{"turn_limit", "failed", true},
+		{"time_limit", "failed", true},
+		{"token_limit", "failed", true},
+		{"budget_limit", "failed", true},
+		{"something_new", "failed", true},
+	}
+	for _, tc := range cases {
+		status, note := desktopRunOutcomeStatus(tc.in)
+		require.Equal(t, tc.want, status, "status(%q)", tc.in)
+		if tc.wantNotes {
+			require.Contains(t, note, tc.in, "note(%q) должен называть причину", tc.in)
+		} else {
+			require.Empty(t, note, "note(%q)", tc.in)
+		}
+	}
+	for _, limit := range []string{"turn_limit", "time_limit", "token_limit", "budget_limit"} {
+		_, note := desktopRunOutcomeStatus(limit)
+		require.Contains(t, note, "the task may be incomplete", limit)
+	}
+}
+
+// TestDesktopAgentRunsForcedFinaleShowsFailed — ран, остановленный лимитом
+// (workflow.go forced finale: run.completed status=turn_limit, отчёт есть,
+// инструменты в финале недоступны), не должен читаться как «Завершён»: ни в
+// списке, ни в карточке. Ответ агента при этом сохраняется — это и есть
+// результат рана (9 ходов работы, а не 0 файлов на диске).
+func TestDesktopAgentRunsForcedFinaleShowsFailed(t *testing.T) {
+	base := time.Date(2026, 12, 11, 16, 22, 0, 0, time.UTC)
+	journal := &desktopTestJournal{events: []observation.Event{
+		desktopRunEvent("run.started", "bgtask-limit-run", "alice", "rd", "bgtask-limit", base, map[string]any{"title": "Выгрузка отчёта", "agent_id": "agent-1"}),
+		desktopRunEvent("run.completed", "bgtask-limit-run", "alice", "rd", "bgtask-limit", base.Add(9*time.Minute), map[string]any{
+			"status": "turn_limit", "turns": 10, "forced_finale": true, "reason": "turn_limit",
+		}),
+		desktopRunEvent("agent.summary", "bgtask-limit-run", "agent-1", "rd", "bgtask-limit", base.Add(9*time.Minute+time.Second), map[string]any{"answer": "Не успел записать файл — вот код"}),
+	}}
+	server := newDesktopTestServer(t, newDesktopTestStore(), journal.server(t).URL)
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs")
+	require.Equal(t, 200, status, body)
+	var list struct {
+		AgentRuns []desktopAgentRun `json:"agent_runs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	require.Len(t, list.AgentRuns, 1)
+	require.Equal(t, "failed", list.AgentRuns[0].Status)
+	require.Contains(t, list.AgentRuns[0].Error, "turn_limit")
+
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/bgtask-limit-run")
+	require.Equal(t, 200, status, body)
+	var detail desktopAgentRunDetail
+	require.NoError(t, json.Unmarshal([]byte(body), &detail))
+	require.Equal(t, "failed", detail.Status)
+	require.Contains(t, detail.Error, "turn_limit")
+	require.Equal(t, "Не успел записать файл — вот код", detail.Answer)
+	require.NotEmpty(t, detail.CompletedAt)
+}
+
 // TestDesktopAgentRunDetailTraceMerge — слияние трейса карточки: пара
 // started+terminal по operation_id даёт одну строку с длительностью и телом,
 // незакрытая операция остаётся живой, дельты хода куммулятивны (последняя

@@ -98,6 +98,9 @@ func CompileAgentPrompt(in AgentPromptInput) string {
 		b.WriteString(". Network access is disabled")
 	}
 	b.WriteString(". Choose your own trajectory; converge to a final answer before the turn budget runs out.")
+	// The last turn has no tools (forced finale): results that exist only in
+	// the reply are lost — the same rule as systemPromptForRole's base.
+	b.WriteString(" When your work produces or changes files, write them to the workspace as soon as they are ready, file by file, before you compose the final answer: the last turn of a run has no tools, so work that exists only in your reply is lost.")
 
 	// Sandbox note: /scratch is run-scoped; the workspace is the cross-run place.
 	if caps.Cap(caps.RunCommands) {

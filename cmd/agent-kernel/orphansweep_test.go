@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -396,4 +397,141 @@ func TestSweepOrphanedRunsClosesFailedWorkflow(t *testing.T) {
 	require.Len(t, events, 1)
 	require.Equal(t, "run.failed", events[0]["type"])
 	mu.Unlock()
+}
+
+// journalOutcomeStore фиксирует всё, что journalRunOutcome пишет в строку.
+type journalOutcomeStore struct {
+	status, answer, runErr string
+	turns                  int
+	updated                int
+}
+
+func (s *journalOutcomeStore) UpdateRunStatus(_ context.Context, _, status, answer string, turns int, runErr string) error {
+	s.updated++
+	s.status, s.answer, s.turns, s.runErr = status, answer, turns, runErr
+	return nil
+}
+
+func journalEventsFetcher(events []observation.Event) func(context.Context, string) ([]observation.Event, error) {
+	return func(context.Context, string) ([]observation.Event, error) { return events, nil }
+}
+
+func journalRunEvent(eventType string, data map[string]any) observation.Event {
+	return observation.Event{Context: observation.Context{Run: "r"}, Type: eventType, Data: data}
+}
+
+// TestJournalRunOutcome — восстановление итога рана из журнала при пустом
+// результате Temporal: каждый сценарий — форма журнала, встретившаяся в
+// производстве (22 фоновых рана из разговоров, 2026-12..2027-01).
+func TestJournalRunOutcome(t *testing.T) {
+	t.Run("forced finale restores limit status, turns and answer", func(t *testing.T) {
+		// Журнал oldest-first: run.completed (status=turn_limit), затем
+		// agent.summary с отчётом агента.
+		events := []observation.Event{
+			journalRunEvent("run.started", map[string]any{"turns": nil}),
+			journalRunEvent("run.completed", map[string]any{"status": "turn_limit", "turns": float64(10), "forced_finale": true}),
+			journalRunEvent("agent.summary", map[string]any{"kind": "narrative", "answer": " Код готов, файл не записал ", "truncated": false}),
+		}
+		store := &journalOutcomeStore{}
+		run := &workspace.Run{}
+		require.True(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "", run))
+		require.Equal(t, "turn_limit", store.status)
+		require.Equal(t, 10, store.turns)
+		require.Equal(t, "Код готов, файл не записал", store.answer)
+		require.Empty(t, store.runErr)
+		require.Equal(t, "turn_limit", run.Status)
+		require.Equal(t, "Код готов, файл не записал", run.Answer)
+	})
+
+	t.Run("plain completion without status field", func(t *testing.T) {
+		// runCompletedTotals не несёт status — это обычное completed.
+		events := []observation.Event{
+			journalRunEvent("run.completed", map[string]any{"turns": float64(3)}),
+			journalRunEvent("agent.summary", map[string]any{"answer": "Готово"}),
+		}
+		store := &journalOutcomeStore{}
+		require.True(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "", &workspace.Run{}))
+		require.Equal(t, "completed", store.status)
+		require.Equal(t, 3, store.turns)
+		require.Equal(t, "Готово", store.answer)
+	})
+
+	t.Run("stored answer is never wiped", func(t *testing.T) {
+		// В строке уже есть полный ответ (channel-watcher): agent.summary
+		// обрезан до 4 КБ и не должен его заменять.
+		events := []observation.Event{
+			journalRunEvent("run.completed", map[string]any{"status": "turn_limit", "turns": float64(10)}),
+			journalRunEvent("agent.summary", map[string]any{"answer": "обрезанный краткий отчёт…"}),
+		}
+		store := &journalOutcomeStore{}
+		require.True(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "полный ответ из строки", &workspace.Run{}))
+		require.Equal(t, "полный ответ из строки", store.answer)
+		require.Equal(t, "turn_limit", store.status)
+	})
+
+	t.Run("run.failed keeps error text", func(t *testing.T) {
+		events := []observation.Event{
+			journalRunEvent("run.failed", map[string]any{"turns": float64(2), "error_type": "empty_final_answer", "error": "the model produced no answer text"}),
+		}
+		store := &journalOutcomeStore{}
+		require.True(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "", &workspace.Run{}))
+		require.Equal(t, "failed", store.status)
+		require.Equal(t, "empty_final_answer", store.runErr)
+		require.Equal(t, 2, store.turns)
+		require.Empty(t, store.answer)
+	})
+
+	t.Run("run.cancelled", func(t *testing.T) {
+		events := []observation.Event{journalRunEvent("run.cancelled", nil)}
+		store := &journalOutcomeStore{}
+		require.True(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "", &workspace.Run{}))
+		require.Equal(t, "cancelled", store.status)
+		require.Equal(t, 0, store.turns)
+	})
+
+	t.Run("int turns from a non-JSON caller", func(t *testing.T) {
+		// Фейки и Direct-вызовы дают int, а не float64.
+		events := []observation.Event{journalRunEvent("run.completed", map[string]any{"turns": 7})}
+		store := &journalOutcomeStore{}
+		require.True(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "", &workspace.Run{}))
+		require.Equal(t, 7, store.turns)
+	})
+
+	t.Run("latest terminal event wins over an earlier one", func(t *testing.T) {
+		// Цепочка продолжения: голова журналирует исход хвоста позже своего
+		// собственного терминала.
+		events := []observation.Event{
+			journalRunEvent("run.completed", map[string]any{"status": "turn_limit", "turns": float64(9)}),
+			journalRunEvent("run.started", map[string]any{"sequence": 40}),
+			journalRunEvent("run.completed", map[string]any{"status": "completed", "turns": float64(4)}),
+		}
+		store := &journalOutcomeStore{}
+		require.True(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "", &workspace.Run{}))
+		require.Equal(t, "completed", store.status)
+		require.Equal(t, 4, store.turns)
+	})
+
+	t.Run("journal unavailable leaves the row alone", func(t *testing.T) {
+		store := &journalOutcomeStore{}
+		fetch := func(context.Context, string) ([]observation.Event, error) {
+			return nil, errors.New("journal events returned HTTP 503")
+		}
+		run := &workspace.Run{Status: "started", Answer: "прежний"}
+		require.False(t, journalRunOutcome(context.Background(), fetch, store, "r", "", run))
+		require.Equal(t, 0, store.updated)
+		require.Equal(t, "started", run.Status)
+		require.Equal(t, "прежний", run.Answer)
+	})
+
+	t.Run("no terminal event leaves the row alone", func(t *testing.T) {
+		// Журнал оборвался до терминала: agent.summary без run.completed — не
+		// исход, строку не трогаем.
+		events := []observation.Event{
+			journalRunEvent("run.started", nil),
+			journalRunEvent("agent.summary", map[string]any{"answer": "промежуточный"}),
+		}
+		store := &journalOutcomeStore{}
+		require.False(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "", &workspace.Run{}))
+		require.Equal(t, 0, store.updated)
+	})
 }

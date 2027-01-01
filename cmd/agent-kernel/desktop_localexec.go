@@ -118,8 +118,19 @@ type desktopLocalExecutor struct{ x *desktopLocalExec }
 var _ agent.LocalExecutor = desktopLocalExecutor{}
 
 func (a desktopLocalExecutor) RunLocalTool(ctx context.Context, call agent.LocalToolCall) (string, error) {
+	toolID := agent.LocalExecToolID(call.ToolName)
+	// Пустой NodeID — «своя машина» владельца (контракт LocalToolCall.NodeID):
+	// мост выбирает самый свежий узел, как и ход диалога (buildLocalExecTools).
+	// Раньше вызов с пустым NodeID шёл в runLocalOn("") → ErrNotFound →
+	// executor_unavailable с пустой workstation: раны фоновых задач из
+	// разговоров (local_shell без адресации) теряли локальные инструменты
+	// целиком, пока модель ретраила несуществующий узел до лимита ходов
+	// (сессия wsess-cd1e0d9e4a276b88, 2026-12-29..2027-01-01).
+	if strings.TrimSpace(call.NodeID) == "" {
+		return a.x.runLocal(ctx, call.OwnerID, call.Project, toolID, call.Arguments, call.OperationID, call.RunID)
+	}
 	return a.x.runLocalOn(ctx, call.NodeID, call.OwnerID, call.Project,
-		agent.LocalExecToolID(call.ToolName), call.Arguments, call.OperationID, call.RunID)
+		toolID, call.Arguments, call.OperationID, call.RunID)
 }
 
 // conversationLocalExecRunID — Run-идентичность локальных операций хода чата
@@ -217,6 +228,12 @@ func (x *desktopLocalExec) runLocal(
 ) (string, error) {
 	node, err := x.pickNode(ctx, ownerID)
 	if err != nil {
+		if errors.Is(err, errNoExecutionNode) {
+			// Зарегистрированного узла нет вовсе: та же структурная недоступность
+			// среды (§7.3), что и у протухшего узла — агент видит код и причину,
+			// а не текст «error: …».
+			return "", agent.NewExecutorUnavailable("", "", "", true)
+		}
 		return "", err
 	}
 	return x.runLocalOn(ctx, node.ID, ownerID, projectID, toolID, args, operationID, runID)
@@ -660,10 +677,13 @@ func (x *desktopLocalExec) pickNode(ctx context.Context, ownerID string) (worksp
 		}
 	}
 	if !found {
-		return workspace.DesktopExecutionNode{}, fmt.Errorf("no local execution node is registered for this user")
+		return workspace.DesktopExecutionNode{}, errNoExecutionNode
 	}
 	return best, nil
 }
+
+// errNoExecutionNode — у владельца нет ни одного неотозванного узла.
+var errNoExecutionNode = errors.New("no local execution node is registered for this user")
 
 // ---------------------------------------------------------------------------
 // Фактические события узла (docs/uee-execution-control-fixes.md §6)

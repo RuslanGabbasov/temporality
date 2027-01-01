@@ -33,6 +33,16 @@ import (
 // "unavailable". Проверка при чтении достаточна, фоновый цикл не нужен.
 const desktopNodeStaleAfter = 2 * time.Minute
 
+// desktopNodeDeadAfter — узел, не выходивший на связь дольше этого срока,
+// считается умершей идентичностью (файл identity клиента пересоздан, машина
+// ушла навсегда): новая регистрация того же владельца отзывает такие узлы
+// вместе с их средой реестра. Короче краткого офлайна (ноутбук на ночь,
+// §8.1 «возвращение машины») порог не опускается — отзыв необратим без
+// явного reinstate (§3.5), а живая машина не должна терять идентичность из-за
+// выходных. 98 узлов при 1 реальной машине (2026-12..2027-01) — цена слабого
+// порога: каждая пересозданная identity клиента оставалась «активной» навсегда.
+const desktopNodeDeadAfter = 7 * 24 * time.Hour
+
 // Состояния узла (protocol::execution::NodeConnectionState / NodeSecurityStatus).
 const (
 	desktopNodeConnected    = "connected"
@@ -448,6 +458,11 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 		if !nodeRevoked {
 			d.supersedeDuplicateWorkstations(req.Context(), node, userID)
 		}
+		// Умершие идентичности владельца (desktopNodeDeadAfter): регистрация
+		// наводит порядок в реестре — узлы, молчащие неделю и дольше, отзываются
+		// вместе со средой, а не копятся «активными» (supersede выше работает
+		// только с карточками, совпавшими по имени машины).
+		d.revokeDeadSiblingNodes(req.Context(), node, userID)
 		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_node.registered",
 			"execution_node", node.ID, map[string]any{"client_version": node.ClientVersion, "os": node.OS}); err != nil {
 			d.log.Warn("desktop: node audit failed", "node", node.ID, "err", err)
