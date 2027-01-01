@@ -1,10 +1,11 @@
 /* Типографика markdown-контента: ответы агентов и артефакты. */
 
-.markdown {
+.markdown,
+.markdown-blocks {
   line-height: 1.55;
   /* Presentation-блоки ui-core (presentation.css) красятся веб-токенами --tm-*;
-     в десктопе их нет — подставляем свои. Область видимости — markdown-тело:
-     презентации рендерятся только внутри <Markdown>. */
+     в десктопе их нет — подставляем свои. Область видимости — markdown-тело.
+     markdown-blocks — обёртка сегментированного рендера (проза ↔ презентации). */
   --tm-bg: var(--color-bg);
   --tm-border: var(--color-border);
   --tm-elevated: var(--color-surface);
@@ -25,6 +26,15 @@
 
 .markdown > * + * {
   margin-top: var(--space-3);
+}
+
+/* Ритм между сегментами: presentation-view — НЕ потомок .markdown (иначе
+   селекторы `.markdown h1/code/table` специфичностью 0-1-1 перебивают правила
+   presentation.css 0-1-0 — «неправильные шрифты»: заголовки получают размеры
+   markdown-заголовков, таблицы — полную сетку границ, код — подложку блоков).
+   Проза живёт во вложенных .markdown, презентации — напрямую в обёртке. */
+.markdown-blocks > .presentation-view {
+  margin: var(--space-3) 0;
 }
 
 .markdown h1,

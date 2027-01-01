@@ -79,13 +79,15 @@ export const Markdown = memo(function Markdown({ content, className, onArtifactR
     <MarkdownEnvContext.Provider value={env}>
       {segmented ? (
         <SlotsProvider components={PRESENTATION_SLOTS}>
-          <div className={cx("markdown", className)} ref={rootRef}>
+          {/* Обёртка без класса .markdown: селекторы `.markdown h1` и т.п.
+              перебивали типографику presentation.css (см. markdown.css). */}
+          <div className={cx("markdown-blocks", className)} ref={rootRef}>
             {blocks.map((block, index) =>
               block.kind === "presentation" ? (
                 <PresentationView key={block.id} document={block.ir} />
               ) : (
-                // Вложенные .markdown сохраняют вертикальный ритм
-                // (`.markdown > * + *`) и внутри сегмента, и между сегментами.
+                // Проза — вложенным .markdown: вертикальный ритм
+                // (`.markdown > * + *`) и типографика сохраняются.
                 <MarkdownBody key={`md-${index}`} content={block.text} slots={MARKDOWN_SLOTS} className="markdown" />
               ),
             )}

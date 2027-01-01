@@ -124,6 +124,11 @@ describe("Markdown", () => {
     // Проза вокруг блока живёт обычным markdown-рендером.
     expect(html).toContain("<p>До</p>");
     expect(html).toContain("<p>После</p>");
+    // Презентация — НЕ потомок .markdown: селекторы `.markdown h1/code/table`
+    // перебивали типографику presentation.css («неправильные шрифты»);
+    // обёртка сегментов — markdown-blocks, проза — вложенные .markdown.
+    expect(html).toContain('class="markdown-blocks"');
+    expect(html).not.toContain('<div class="markdown"><div class="presentation-view"');
   });
 
   it("keeps a broken presentation fence visible as plain markdown", () => {
