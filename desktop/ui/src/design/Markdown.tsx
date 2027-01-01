@@ -92,7 +92,9 @@ export const Markdown = memo(function Markdown({ content, className, project, on
           <div className={cx("markdown-blocks", className)} ref={rootRef}>
             {blocks.map((block, index) =>
               block.kind === "presentation" ? (
-                <PresentationView key={block.id} document={block.ir} />
+                // project обслуживает картинки /workspace/… внутри IR
+                // (image/image-gallery и вложенный markdown).
+                <PresentationView key={block.id} document={block.ir} project={project} />
               ) : (
                 // Проза — вложенным .markdown: вертикальный ритм
                 // (`.markdown > * + *`) и типографика сохраняются.
@@ -115,7 +117,9 @@ const MARKDOWN_SLOTS: MarkdownBodySlots = { Text: MarkdownSegment, Mermaid: Merm
  *  тем же <Markdown>, картинки /workspace/… — через хранилище ядра. Слоты
  *  объявлены после Markdown: замыкание живёт рендером. */
 const PRESENTATION_SLOTS: PresentationSlots = {
-  Markdown: ({ content }) => <Markdown content={content} />,
+  // project пробрасывается дальше: вложенный markdown тоже может нести
+  // картинки /workspace/… (ui-core передаёт его в оба слота).
+  Markdown: ({ content, project }) => <Markdown content={content} project={project} />,
   Mermaid: MermaidDiagram,
   Image: ({ src, alt, project }) => <WorkspaceImage src={src} alt={alt} project={project} />,
 };

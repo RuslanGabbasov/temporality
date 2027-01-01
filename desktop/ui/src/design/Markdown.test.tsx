@@ -221,4 +221,51 @@ describe("Markdown", () => {
       setDesktopClient(null);
     }
   });
+
+  it("loads /workspace images inside presentation fences through the project", async () => {
+    // Кейс артефакта-презентации: картинки лежат в IR (image-gallery items[].src).
+    // ui-core прокидывает project из PresentationView до слота Image — без этого
+    // проект не доходит и /workspace/… остаётся сырым путём («не загружаются»).
+    const client = new MockDesktopClient();
+    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    const original = client.invoke.bind(client);
+    client.invoke = (async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+      calls.push({ cmd, args: args ?? {} });
+      if (cmd === "storage_read_file") {
+        return { path: "uploads/slide.png", mime_type: "image/png", size: 3, base64: "CCC" } as T;
+      }
+      return original<T>(cmd, args);
+    }) as typeof client.invoke;
+    setDesktopClient(client);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const doc = {
+      title: "Стратегия",
+      content: [
+        {
+          type: "image-gallery",
+          props: { columns: 3 },
+          items: [{ src: "/workspace/uploads/slide.png", alt: "Слайд 1" }],
+        },
+      ],
+    };
+    try {
+      await act(async () => {
+        root.render(<Markdown content={"```presentation\n" + JSON.stringify(doc) + "\n```"} project="omni" />);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      const img = container.querySelector(".presentation-gallery img") as HTMLImageElement | null;
+      expect(img, "картинка галереи презентации загрузилась").not.toBeNull();
+      expect(img!.getAttribute("src")).toBe("data:image/png;base64,CCC");
+      const call = calls.find((c) => c.cmd === "storage_read_file");
+      expect(call?.args).toMatchObject({ project_id: "omni", area: "workspace", path: "uploads/slide.png" });
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      setDesktopClient(null);
+    }
+  });
 });
