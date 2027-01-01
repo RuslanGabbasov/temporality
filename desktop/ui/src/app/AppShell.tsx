@@ -172,6 +172,7 @@ export function AppShell() {
 
   const openSession = useCallback((sessionId: string) => {
     setAttentionOpen(false);
+    setRunsOpen(false);
     setSettingsOpen(false);
     setActiveSessionId(sessionId);
   }, []);
@@ -255,19 +256,20 @@ export function AppShell() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      // ⌘1 / ⌘2 — две области приложения: работа и внимание.
+      // ⌘1 / ⌘2 — две области приложения: работа и внимание. Обе —
+      // переключатели: повторное нажатие возвращает к рабочему месту, а не
+      // удерживает в панели (⌘1 всегда закрывает обе панели и настройки).
       if (matchHotkey(event, "mod+1")) {
         event.preventDefault();
         setAttentionOpen(false);
         setSettingsOpen(false);
-        // Панель ранов заменяет рабочее место целиком: без сброса ⌘1 из неё
-        // некуда было вернуться — только «Вернуться к работе» или Escape.
         setRunsOpen(false);
         return;
       }
       if (matchHotkey(event, "mod+2")) {
         event.preventDefault();
-        setAttentionOpen(true);
+        setRunsOpen(false);
+        setAttentionOpen((open) => !open);
         return;
       }
       if (matchHotkey(event, "mod+shift+arrowup") || matchHotkey(event, "mod+shift+arrowdown")) {
@@ -348,10 +350,14 @@ export function AppShell() {
         onOpenSession={openSession}
         onDeleteSession={askDelete}
         onCreateSession={(title) => void createSession(title)}
-        onOpenAttention={() => setAttentionOpen(true)}
+        onOpenAttention={() => {
+          // Таб, а не модальность: повторный клик по активной возвращает к работе.
+          setRunsOpen(false);
+          setAttentionOpen((open) => !open);
+        }}
         onOpenRuns={() => {
           setAttentionOpen(false);
-          setRunsOpen(true);
+          setRunsOpen((open) => !open);
         }}
         onOpenSettings={() => setSettingsOpen(true)}
       />
