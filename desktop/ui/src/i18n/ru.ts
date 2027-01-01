@@ -321,6 +321,7 @@ const base = {
   "review.outline": "Содержание",
   "review.outlineToggle": "Свернуть / развернуть содержание",
   "review.hideNotes": "Скрыть примечания",
+  "review.showNotes": "Показать примечания",
   "artifacts.annotationApprove": "Одобрить фрагмент",
   "artifacts.annotationChange": "Предложить правку",
   "artifacts.annotationComment": "Заметка",

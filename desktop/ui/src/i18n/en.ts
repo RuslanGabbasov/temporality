@@ -322,6 +322,7 @@ const base = {
   "review.outline": "Contents",
   "review.outlineToggle": "Collapse / expand the outline",
   "review.hideNotes": "Hide notes",
+  "review.showNotes": "Show notes",
   "artifacts.annotationApprove": "Approve fragment",
   "artifacts.annotationChange": "Suggest a change",
   "artifacts.annotationComment": "Note",

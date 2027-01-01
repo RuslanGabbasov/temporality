@@ -97,7 +97,9 @@ describe("окно согласования (многооконность)", () 
     expect(buttons("На доработку").length).toBe(1);
     expect(buttons("Отклонить").length).toBe(1);
     expect(buttons("Закрыть").length).toBe(1);
-    expect(container.querySelector(".review__rail"), "индекс примечаний на месте").not.toBeNull();
+    // Примечания скрыты по умолчанию: свёрнутая полоска-шеврон вместо рейла.
+    expect(container.querySelector(".review__rail--collapsed"), "рейл свёрнут по умолчанию").not.toBeNull();
+    expect(container.querySelector(".review__rail:not(.review__rail--collapsed)"), "рейл не раскрыт").toBeNull();
     // Две версии фикстуры — переключатель на месте.
     expect(container.querySelectorAll(".review__version").length).toBe(2);
   });
@@ -157,21 +159,29 @@ describe("окно согласования (многооконность)", () 
     expect(text()).toContain("2026"); // дата создания видна
   });
 
-  it("рейл примечаний сворачивается и разворачивается из тулбара", async () => {
+  it("рейл примечаний: скрыт по умолчанию, тоггл — в самой панели, не в тулбаре", async () => {
     await render();
-    expect(container.querySelector(".review__rail")).not.toBeNull();
-    const hide = container.querySelector('button[aria-label="Скрыть примечания"]') as HTMLButtonElement | null;
-    expect(hide, "кнопка сворачивания на месте").not.toBeNull();
+    // Свёрнутая полоска с шевроном раскрытия; в тулбаре кнопки примечаний нет.
+    const collapsed = container.querySelector(".review__rail--collapsed");
+    expect(collapsed, "свёрнутая полоска на месте").not.toBeNull();
+    const expand = collapsed!.querySelector('button[aria-label="Показать примечания"]') as HTMLButtonElement | null;
+    expect(expand, "шеврон раскрытия — в полоске").not.toBeNull();
+    expect(expand!.getAttribute("title"), "в подсказке — счётчик примечаний").toBe("Примечания (0)");
+    const actions = container.querySelector(".review__bar-actions");
+    expect(actions?.textContent ?? "").not.toContain("Примечания");
+    // Раскрытие — обычный рейл с заголовком и тогглом внутри панели.
+    await act(async () => {
+      expand!.click();
+    });
+    const rail = container.querySelector(".review__rail:not(.review__rail--collapsed)");
+    expect(rail, "рейл раскрылся").not.toBeNull();
+    expect(rail!.textContent).toContain("Примечания (0)");
+    const hide = rail!.querySelector('button[aria-label="Скрыть примечания"]') as HTMLButtonElement | null;
+    expect(hide, "шеврон сворачивания — в шапке рейла").not.toBeNull();
     await act(async () => {
       hide!.click();
     });
-    expect(container.querySelector(".review__rail"), "рейл скрыт").toBeNull();
-    // Свёрнутый рейл — кнопка с числом примечаний в тулбаре.
-    expect(buttons("Примечания (0)").length).toBe(1);
-    await act(async () => {
-      buttons("Примечания (0)")[0]!.click();
-    });
-    expect(container.querySelector(".review__rail"), "рейл вернулся").not.toBeNull();
+    expect(container.querySelector(".review__rail--collapsed"), "рейл сворачивается обратно").not.toBeNull();
   });
 
   it("оглавление документа: разделы на месте, клик прокручивает", async () => {
@@ -189,6 +199,15 @@ describe("окно согласования (многооконность)", () 
     await render();
     const items = [...container.querySelectorAll<HTMLElement>(".artifact-outline-item")];
     expect(items.map((el) => el.textContent)).toEqual(["Сводка", "Бюджет", "Итоги"]);
+    // Вспомогательные панели фланкируют текст: оглавление слева, примечания справа.
+    const body = container.querySelector(".review__body");
+    const children = body ? [...body.children] : [];
+    const outline = children.findIndex((el) => el.classList.contains("artifact-outline"));
+    const rail = children.findIndex((el) => el.classList.contains("review__rail"));
+    const content = children.findIndex((el) => el.classList.contains("review__content"));
+    expect(outline).toBeGreaterThan(-1);
+    expect(outline).toBeLessThan(content);
+    expect(content).toBeLessThan(rail);
     // jsdom без раскладки: у заголовка нулевой rect — общий jumpToHeading
     // выходит раньше скролла, мокаем как эталонные тесты ui-core.
     const heading = container.querySelector(".review__content h2") as HTMLElement;

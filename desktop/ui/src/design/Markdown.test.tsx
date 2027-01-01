@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 
+import { MockDesktopClient } from "../api/mock";
+import { setDesktopClient } from "../api/client";
 import { Markdown } from "./Markdown";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -138,5 +140,85 @@ describe("Markdown", () => {
     const text = html.replace(/<[^>]*>/g, "");
     expect(text).toContain("{not json");
     expect(html).not.toContain("presentation-view");
+  });
+
+  it("keeps external images and unresolved workspace paths as-is", () => {
+    // Внешний src WebView грузит сам; путь без проекта остаётся видимым
+    // (honest fallback веба), а не молча исчезает.
+    const html = render("![](https://example.com/x.png)\n\n![скрин](/workspace/out/pic.png)");
+    expect(html).toContain('src="https://example.com/x.png"');
+    expect(html).toContain('src="/workspace/out/pic.png"');
+    expect(html).not.toContain("data:image");
+  });
+
+  it("loads /workspace images through the kernel storage when the project is known", async () => {
+    const client = new MockDesktopClient();
+    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    const original = client.invoke.bind(client);
+    client.invoke = (async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+      calls.push({ cmd, args: args ?? {} });
+      if (cmd === "storage_read_file") {
+        return { path: "out/pic.png", mime_type: "image/png", size: 3, base64: "AAA" } as T;
+      }
+      return original<T>(cmd, args);
+    }) as typeof client.invoke;
+    setDesktopClient(client);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(<Markdown content="![скрин](/workspace/out/pic.png)" project="omni" />);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      const img = container.querySelector("img") as HTMLImageElement | null;
+      expect(img, "картинка загрузилась из хранилища").not.toBeNull();
+      expect(img!.getAttribute("src")).toBe("data:image/png;base64,AAA");
+      const call = calls.find((c) => c.cmd === "storage_read_file");
+      expect(call?.args).toMatchObject({ project_id: "omni", area: "workspace", path: "out/pic.png" });
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      setDesktopClient(null);
+    }
+  });
+
+  it("resolves web file-URLs (/kernel-api/v1/workspace/projects/…) to storage reads", async () => {
+    // Файл-ссылка веба несёт проект в адресе — проект артефакта не нужен.
+    const client = new MockDesktopClient();
+    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    const original = client.invoke.bind(client);
+    client.invoke = (async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+      calls.push({ cmd, args: args ?? {} });
+      if (cmd === "storage_read_file") {
+        return { path: "out/plan.png", mime_type: "image/jpeg", size: 3, base64: "BBB" } as T;
+      }
+      return original<T>(cmd, args);
+    }) as typeof client.invoke;
+    setDesktopClient(client);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          <Markdown content={"![план](/kernel-api/v1/workspace/projects/p-1/files?path=out%2Fplan.png)"} />,
+        );
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      const img = container.querySelector("img") as HTMLImageElement | null;
+      expect(img, "картинка по файл-URL загрузилась").not.toBeNull();
+      expect(img!.getAttribute("src")).toBe("data:image/jpeg;base64,BBB");
+      const call = calls.find((c) => c.cmd === "storage_read_file");
+      expect(call?.args).toMatchObject({ project_id: "p-1", area: "workspace", path: "out/plan.png" });
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      setDesktopClient(null);
+    }
   });
 });

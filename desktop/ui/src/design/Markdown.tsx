@@ -18,6 +18,7 @@ import {
 import { cx } from "./cx";
 import { highlightCode, languageFromClassName } from "./highlight";
 import { MermaidDiagram } from "./MermaidDiagram";
+import { WorkspaceImage } from "./workspaceImage";
 import { parseFragmentRef, type FragmentRef } from "./fragmentRef";
 import { parseStorageRef, type StorageRef } from "./storageRef";
 import "./markdown.css";
@@ -29,6 +30,12 @@ import "@temporality/ui-core/presentation/presentation.css";
 export interface MarkdownProps {
   content: string;
   className?: string;
+  /**
+   * Проект, чьё рабочее пространство обслуживает картинки /workspace/… в
+   * контенте (артефакты знают его через задачу). Без него такие картинки
+   * остаются сырыми путями — видимыми, но не загруженными.
+   */
+  project?: string;
   /** Ссылка на другой артефакт (`artifact:<id>`) — открыть его в приложении. */
   onArtifactRef?: (artifactId: string) => void;
   /**
@@ -48,6 +55,7 @@ export interface MarkdownProps {
 // на артефакты живут здесь (стабильные компоненты слотов, без перемонтирования).
 interface MarkdownEnv {
   rootRef: React.RefObject<HTMLDivElement | null>;
+  project?: string;
   onArtifactRef?: (artifactId: string) => void;
   onFragmentRef?: (ref: FragmentRef) => void;
   onStorageRef?: (ref: StorageRef) => void;
@@ -64,11 +72,11 @@ const MarkdownEnvContext = createContext<MarkdownEnv>({ rootRef: { current: null
  * прокручивают к разделу. Внешние ссылки открываются в браузере; javascript:
  * URL отбрасываются встроенной защитой react-markdown.
  */
-export const Markdown = memo(function Markdown({ content, className, onArtifactRef, onFragmentRef, onStorageRef }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ content, className, project, onArtifactRef, onFragmentRef, onStorageRef }: MarkdownProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const env = useMemo<MarkdownEnv>(
-    () => ({ rootRef, onArtifactRef, onFragmentRef, onStorageRef }),
-    [onArtifactRef, onFragmentRef, onStorageRef],
+    () => ({ rootRef, project, onArtifactRef, onFragmentRef, onStorageRef }),
+    [project, onArtifactRef, onFragmentRef, onStorageRef],
   );
   // Presentation-блоки режутся до MarkdownBody (тот умеет только mermaid):
   // невалидный fence парсер оставляет прозой — ничего не исчезает. Когда
@@ -104,14 +112,16 @@ const MARKDOWN_SLOTS: MarkdownBodySlots = { Text: MarkdownSegment, Mermaid: Merm
 
 /** Слоты платформы для презентаций ui-core: диаграммы рисуются десктопным
  *  MermaidDiagram (иначе IR-диаграммы упадут в сырой код), вложенный markdown —
- *  тем же <Markdown>. Слоты объявлены после Markdown: замыкание живёт рендером. */
+ *  тем же <Markdown>, картинки /workspace/… — через хранилище ядра. Слоты
+ *  объявлены после Markdown: замыкание живёт рендером. */
 const PRESENTATION_SLOTS: PresentationSlots = {
   Markdown: ({ content }) => <Markdown content={content} />,
   Mermaid: MermaidDiagram,
+  Image: ({ src, alt, project }) => <WorkspaceImage src={src} alt={alt} project={project} />,
 };
 
 function MarkdownSegment({ content }: MarkdownTextProps) {
-  const { rootRef, onArtifactRef, onFragmentRef, onStorageRef } = useContext(MarkdownEnvContext);
+  const { rootRef, project, onArtifactRef, onFragmentRef, onStorageRef } = useContext(MarkdownEnvContext);
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkBreaks]}
@@ -205,6 +215,9 @@ function MarkdownSegment({ content }: MarkdownTextProps) {
         // Широкие таблицы листаются внутри общей обёртки (artifact-table-wrap),
         // а не выпирают из тела документа поверх outline (общий MarkdownTable).
         table: (props) => <MarkdownTable {...omitNode(props)} />,
+        // Картинки из рабочего пространства (/workspace/… и файл-URL веба)
+        // читаются через ядро с авторизацией; внешние — как есть.
+        img: (props) => <WorkspaceImage {...omitNode(props as { node?: unknown })} project={project} />,
       }}
     >
       {content}

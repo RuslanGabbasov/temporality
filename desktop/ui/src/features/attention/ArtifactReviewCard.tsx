@@ -14,6 +14,7 @@ import type { Artifact } from "../../api/types";
 import { Badge, Button, Markdown } from "../../design";
 import { useLocale } from "../../i18n";
 import { loadArtifact } from "../agent/api";
+import { useArtifactProject } from "./useArtifactProject";
 import { openReviewWindow } from "./api";
 import type { WaitingItem } from "./aggregate";
 
@@ -27,6 +28,9 @@ export function ArtifactReviewCard({ item }: ArtifactReviewCardProps) {
   const [artifact, setArtifact] = useState<Artifact | null>(null);
   const [versionId, setVersionId] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  // Картинки /workspace/… в теле читаются из хранилища проекта задачи.
+  // Хук — до ранних выходов: правила хуков не допускают условных вызовов.
+  const project = useArtifactProject(artifact);
 
   const artifactId = item.link?.artifact_id;
 
@@ -97,7 +101,7 @@ export function ArtifactReviewCard({ item }: ArtifactReviewCardProps) {
         {content.trim() === "" ? (
           <p className="muted">{t("attention.artifactEmpty")}</p>
         ) : (
-          <Markdown content={content} />
+          <Markdown content={content} project={project} />
         )}
       </div>
     </div>

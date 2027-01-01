@@ -24,6 +24,7 @@ import { useLocale } from "../../i18n";
 import { currentWindowLabel } from "../../app/windowRoute";
 import { loadArtifact } from "../agent/api";
 import { useArtifactAnnotations } from "../agent/useArtifactAnnotations";
+import { useArtifactProject } from "./useArtifactProject";
 import { reviewArtifactQuick } from "./api";
 import type { Artifact, ArtifactAnnotation } from "../../api/types";
 import "./review.css";
@@ -59,9 +60,9 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
   const [error, setError] = useState<string | undefined>();
   const [decideError, setDecideError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  // Индекс примечаний сворачивается: документ важнее, а пустой рейл на весь
-  // экран — трата места (возврат — кнопка в тулбаре).
-  const [notesOpen, setNotesOpen] = useState(true);
+  // Примечания скрыты по умолчанию: сначала человек читает документ, индекс
+  // раскрывает из самой панели (как у оглавления), а не из тулбара решений.
+  const [notesOpen, setNotesOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -96,6 +97,8 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
     bodyRef,
     enabled: artifact !== null,
   });
+  // Картинки /workspace/… в теле читаются из хранилища проекта задачи.
+  const project = useArtifactProject(artifact);
 
   const decide = async (action: "approve" | "reject" | "request_changes"): Promise<void> => {
     if (artifact === null || busy) return;
@@ -165,21 +168,6 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
               ))}
             </div>
           )}
-          {notesOpen ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              title={t("review.hideNotes")}
-              aria-label={t("review.hideNotes")}
-              onClick={() => setNotesOpen(false)}
-            >
-              <Icon name="chevronRight" size={14} />
-            </Button>
-          ) : (
-            <Button size="sm" variant="ghost" onClick={() => setNotesOpen(true)}>
-              {t("review.notes", { count: notes.items.length })}
-            </Button>
-          )}
           <Button size="sm" variant="primary" disabled={busy} onClick={() => void decide("approve")}>
             {t("attention.approve")}
           </Button>
@@ -198,9 +186,8 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
       {decideError !== undefined && <div className="error-banner" role="alert">{decideError}</div>}
 
       <div className="review__body">
-        <article className="review__content" ref={bodyRef}>
-          <Markdown content={content} />
-        </article>
+        {/* Вспомогательные панели — по бокам от текста: оглавление слева,
+            примечания справа. */}
         <OutlineTree
           content={content}
           rootRef={bodyRef}
@@ -208,8 +195,20 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
           toggleHint={t("review.outlineToggle")}
           Icon={OutlineChevron}
         />
-        {notesOpen && (
+        <article className="review__content" ref={bodyRef}>
+          <Markdown content={content} project={project} />
+        </article>
+        {notesOpen ? (
           <aside className="review__rail">
+            <button
+              type="button"
+              className="review__rail-toggle"
+              title={t("review.hideNotes")}
+              aria-label={t("review.hideNotes")}
+              onClick={() => setNotesOpen(false)}
+            >
+              <Icon name="chevronRight" size={14} />
+            </button>
             <AnnotationList
               items={notes.items}
               activeId={notes.activeId}
@@ -228,6 +227,18 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
                 </button>
               )}
             />
+          </aside>
+        ) : (
+          <aside className="review__rail review__rail--collapsed">
+            <button
+              type="button"
+              className="review__rail-toggle"
+              title={t("review.notes", { count: notes.items.length })}
+              aria-label={t("review.showNotes")}
+              onClick={() => setNotesOpen(true)}
+            >
+              <Icon name="chevronRight" size={14} style={{ transform: "rotate(180deg)" }} />
+            </button>
           </aside>
         )}
       </div>

@@ -108,14 +108,15 @@
 }
 
 /* ── Оглавление документа (OutlineTree, порт веб-эталона carbon.scss) ────
-   Столбец между документом и примечаниями; сам компонент прячется, когда
-   в документе меньше двух заголовков, а в свёрнутом виде сжимается до шеврона. */
+   Слева от текста: вспомогательные панели фланкируют контент — оглавление
+   слева, примечания справа. Сам компонент прячется, когда в документе меньше
+   двух заголовков, а в свёрнутом виде сжимается до шеврона. */
 .review__body .artifact-outline {
   flex: 0 0 auto;
   width: 190px;
   overflow-y: auto;
-  border-left: 1px solid var(--color-border);
-  padding: 6px 0 10px 10px;
+  border-right: 1px solid var(--color-border);
+  padding: 6px 10px 10px 0;
   background: var(--color-surface);
 }
 
@@ -171,10 +172,9 @@
   background: var(--color-accent-soft);
 }
 
-/* Свёрнутый: столбец сжимается до одного шеврона, текст получает ширину. */
 .review__body .artifact-outline.collapsed {
   width: auto;
-  padding: 6px 4px 10px 6px;
+  padding: 6px 6px 10px 4px;
 }
 
 .review__body .artifact-outline.collapsed .artifact-outline-title {
@@ -183,12 +183,49 @@
 }
 
 .review__rail {
-  width: 300px;
+  position: relative;
+  width: 240px;
   flex: none;
   overflow: auto;
   padding: 12px;
   border-left: 1px solid var(--color-border);
   background: var(--color-surface-2);
+}
+
+/* Свёрнутая полоска (по умолчанию и по клику на шеврон) — как у оглавления:
+   панель сжимается до одного шеврона, текст получает ширину. */
+.review__rail--collapsed {
+  width: 30px;
+  padding: 8px 3px;
+  overflow: hidden;
+}
+
+.review__rail--collapsed .review__rail-toggle {
+  position: static;
+  display: flex;
+  margin: 0 auto;
+}
+
+/* Шеврон панели — в самой панели, как у оглавления (не в тулбаре решений). */
+.review__rail-toggle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.review__rail-toggle:hover {
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 /* Рамку рейла даёт сам aside — внутренний отступ ui-core не нужен. */
@@ -203,6 +240,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  /* Заголовок не заезжает под шеврон сворачивания в правом верхнем углу. */
+  padding-right: 26px;
   margin-bottom: 4px;
   font-size: 12px;
   color: var(--color-text-muted);
