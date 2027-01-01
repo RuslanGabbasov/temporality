@@ -1063,14 +1063,21 @@ func (s *Store) UpdateConversationMessageContent(ctx context.Context, conversati
 }
 
 // SupersedeConversationMessagesAfter выводит из активной ветки всё, что было
-// после сообщения с данным порядковым номером. Сообщения НЕ удаляются: они
-// помечаются вытесненными и остаются в базе для разбора.
+// после сообщения с данным порядковым номером (exclusive: правится сам шаг
+// перезапуска — вызывающие передают sequence правимого сообщения минус один).
+// Сообщения НЕ удаляются: они помечаются вытесненными и остаются в базе для
+// разбора.
 //
 // Вместе с историей из активной ветки уходит и прежний ответ агента на это
 // сообщение — поэтому повторный ход действительно отвечает заново, а не
 // упирается в «ответ уже есть».
+//
+// sequence=0 легален: «вытеснить всё с начала» — правка первого сообщения
+// разговора перезапуском (previous.Sequence-1 == 0); раньше этот случай
+// падал «conversation and sequence are required» (500 на правке первого
+// сообщения чата, 2027-01-01).
 func (s *Store) SupersedeConversationMessagesAfter(ctx context.Context, conversationID string, sequence int64) (int, error) {
-	if conversationID == "" || sequence <= 0 {
+	if conversationID == "" || sequence < 0 {
 		return 0, errors.New("conversation and sequence are required")
 	}
 	now := time.Now().UTC()
