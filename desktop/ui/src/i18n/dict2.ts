@@ -84,6 +84,13 @@ export const ru2 = {
   "runs.traceLoading": "Читаем трассу…",
   "runs.traceUnavailable": "Трасса этого запуска недоступна.",
   "runs.traceEmpty": "В трассе этого запуска пока нет записей.",
+
+  // Многооконность (ТЗ multi-window.md): единое действие «Открыть в новом
+  // окне» и ошибки загрузки отдельных окон.
+  "windows.openInNewWindow": "Открыть в новом окне",
+  "windows.openMonitor": "Окно наблюдения",
+  "windows.runLoadFailed": "Запуск не загрузился: {error}",
+  "windows.sessionLoadFailed": "Сессия не загрузилась: {error}",
   "agents.runs.consoleOutput": "Вывод консоли",
   "agents.runs.exitCode": "код выхода {code}",
   "agents.runs.previewLoading": "загрузка…",
@@ -426,6 +433,13 @@ export const en2 = {
   "runs.traceLoading": "Reading the trace…",
   "runs.traceUnavailable": "The trace of this run is unavailable.",
   "runs.traceEmpty": "This run has no trace entries yet.",
+
+  // Multi-window (multi-window.md): the shared "Open in new window" action and
+  // load errors of the standalone windows.
+  "windows.openInNewWindow": "Open in new window",
+  "windows.openMonitor": "Monitoring window",
+  "windows.runLoadFailed": "Failed to load the run: {error}",
+  "windows.sessionLoadFailed": "Failed to load the session: {error}",
   "agents.runs.consoleOutput": "Console output",
   "agents.runs.exitCode": "exit code {code}",
   "agents.runs.previewLoading": "loading…",

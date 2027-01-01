@@ -25,6 +25,7 @@ import type {
 import { Badge, Icon, cx } from "../../design";
 import { updateWorkSession } from "../session/api";
 import { useLocale } from "../../i18n";
+import { openInWindow } from "../../app/openInWindow";
 import { loadAgentRuns, loadAgentTasks, loadAgents, loadDialog } from "../agent/api";
 import type { Agent } from "../../api/types";
 import { AgentChat } from "./AgentChat";
@@ -491,6 +492,17 @@ export function SessionWorkspace({
                 {workingAgents === 1 ? t("ws.agentWorkingOne") : t("ws.agentsWorking", { count: workingAgents })}
               </span>
             )}
+            {/* §4.1 ТЗ multi-window: сессия открывается в собственном окне —
+                рядом с главным, например на втором мониторе (сценарий 1). */}
+            <button
+              type="button"
+              className="ws__window"
+              title={t("windows.openInNewWindow")}
+              aria-label={t("windows.openInNewWindow")}
+              onClick={() => void openInWindow({ kind: "session", entityId: session.id })}
+            >
+              <Icon name="openWindow" size={15} />
+            </button>
             {onDelete !== undefined && (
               <button
                 type="button"

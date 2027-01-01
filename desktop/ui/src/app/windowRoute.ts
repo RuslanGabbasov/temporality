@@ -1,24 +1,34 @@
 /**
- * Роль окна (многооконность рабочего места): главное приложение, согласование
- * артефакта или браузер хранилища — все живут одним фронтендом, а свою роль
- * окно узнаёт по Tauri-label (`review-<артефакт>`, `storage`).
+ * Роль окна (многооконность рабочего места, ТЗ multi-window.md): главное
+ * приложение, согласование артефакта, браузер хранилища, трасса Agent Run,
+ * рабочее место сессии или окно наблюдения — все живут одним фронтендом, а
+ * свою роль окно узнаёт по Tauri-label (`review-<артефакт>`, `run-<ран>`,
+ * `session-<сессия>`, `storage`, `monitor`).
  *
- * Параметры роли (какой артефакт, какое место хранилища) приходят payload-ом
- * из Rust (`get_window_payload`): label окна ограничен по символам и путь
- * файла в нём не передать. Вне Tauri (тесты, vite-дев без оболочки) роль
- * всегда «главное приложение».
+ * Параметры роли (какая сущность, какой таб) приходят payload-ом из Rust
+ * (`get_window_payload`): label окна ограничен по символам и путь файла в нём
+ * не передать. Вне Tauri (тесты, vite-дев без оболочки) роль всегда «главное
+ * приложение».
  */
+
+import type { WorkspaceTab } from "../features/workspace/model";
 
 export type WindowRoute =
   | { kind: "main" }
   | ({ kind: "review"; artifactId: string } & Partial<Pick<WindowPayload, "title">>)
-  | ({ kind: "storage" } & Partial<StorageRouteParams>);
+  | ({ kind: "storage" } & Partial<StorageRouteParams>)
+  | { kind: "run"; runId: string; title?: string }
+  | { kind: "session"; sessionId: string; tab?: WorkspaceTab; dialogId?: string }
+  | { kind: "monitor" };
 
-/** Payload окна согласования (Rust → get_window_payload). */
+/** Payload окна (Rust → get_window_payload, commands/windows.rs). */
 export interface WindowPayload {
-  kind: "review" | "storage";
+  kind: "review" | "storage" | "run" | "session" | "monitor";
   artifactId?: string;
-  title?: string;
+  entityId?: string;
+  title?: string | null;
+  tab?: string | null;
+  dialogId?: string | null;
   project?: string | null;
   area?: string | null;
   path?: string | null;
@@ -46,6 +56,8 @@ export function currentWindowLabel(): string {
 /**
  * Роль окна по метке и payload. Метка — источник истины о роли: payload
  * обновляется при каждом открытии окна, метка живёт столько же, сколько окно.
+ * Для намеренных дублей (`force_new`, §4.6 ТЗ) метка получает суффикс `-2`,
+ * поэтому сущность читается из payload, а из метки — только как фолбэк.
  */
 export function parseWindowRoute(label: string, payload: WindowPayload | null): WindowRoute {
   if (label === "storage") {
@@ -56,11 +68,32 @@ export function parseWindowRoute(label: string, payload: WindowPayload | null): 
       path: payload?.path ?? undefined,
     };
   }
+  if (label === "monitor") {
+    return { kind: "monitor" };
+  }
   if (label.startsWith("review-")) {
     const artifactId = payload?.artifactId ?? label.slice("review-".length);
-    return { kind: "review", artifactId, title: payload?.title };
+    return { kind: "review", artifactId, title: payload?.title ?? undefined };
+  }
+  if (label.startsWith("run-")) {
+    const runId = payload?.kind === "run" && payload.entityId ? payload.entityId : label.slice("run-".length);
+    return { kind: "run", runId, title: payload?.title ?? undefined };
+  }
+  if (label.startsWith("session-")) {
+    const sessionId =
+      payload?.kind === "session" && payload.entityId ? payload.entityId : label.slice("session-".length);
+    return {
+      kind: "session",
+      sessionId,
+      tab: parseWorkspaceTab(payload?.tab),
+      dialogId: payload?.dialogId ?? undefined,
+    };
   }
   return { kind: "main" };
+}
+
+function parseWorkspaceTab(tab: string | null | undefined): WorkspaceTab | undefined {
+  return tab === "overview" || tab === "dialog" || tab === "changes" || tab === "terminals" ? tab : undefined;
 }
 
 function normalizeArea(area: string | null | undefined): "workspace" | "cache" | undefined {

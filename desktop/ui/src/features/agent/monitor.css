@@ -1,0 +1,27 @@
+/* Окно наблюдения (§3.3 ТЗ multi-window): компактная колонка из двух готовых
+   панелей. Каждая занимает свою половину и скроллится независимо. */
+
+.monitor {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+  padding: 12px 14px;
+  gap: 10px;
+}
+
+.monitor > .attention,
+.monitor > .runs {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.monitor .attention__head h1,
+.monitor .runs__head h1 {
+  font-size: 16px;
+}
+
+.monitor .attention__head p,
+.monitor .runs__head p {
+  font-size: 12px;
+}

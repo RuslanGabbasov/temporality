@@ -457,6 +457,27 @@
   align-items: center;
   gap: 8px;
   font-size: 12px;
+  margin-left: auto;
+}
+
+/* «Открыть в новом окне» в шапке чата (ТЗ multi-window.md). */
+.chat__open-window {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.chat__open-window:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
 }
 
 .chat__status {
@@ -2346,4 +2367,24 @@
 .ws__delete:hover {
   border-color: var(--color-danger);
   color: var(--color-danger);
+}
+
+/* Открытие рабочего места сессии отдельным окном — из него же самого,
+   рядом с удалением в шапке. */
+.ws__window {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.ws__window:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
 }

@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AgentRun, AgentRunDetail, AgentRunStatus } from "../../api/types";
 import { Badge, Button, EmptyState, Icon, Markdown, cx } from "../../design";
 import { useLocale } from "../../i18n";
+import { openInWindow, openMonitorWindow } from "../../app/openInWindow";
 import { loadAgentRunDetail, loadAgentRuns } from "./api";
 import { RunTraceList } from "./RunTrace";
 import "./runs.css";
@@ -115,6 +116,12 @@ export function RunsPanel({ onOpenDialog }: RunsPanelProps) {
             {runningCount > 0 ? t("runs.runningNow", { count: runningCount }) : t("runs.subtitle")}
           </p>
         </div>
+        <div className="runs__head-actions">
+          {/* Окно наблюдения (§3.3 ТЗ multi-window): сводка отдельной колонкой. */}
+          <Button variant="ghost" size="sm" onClick={() => void openMonitorWindow()}>
+            {t("windows.openMonitor")}
+          </Button>
+        </div>
       </header>
 
       <div className="runs__filters" role="group" aria-label={t("runs.filterLabel")}>
@@ -201,6 +208,15 @@ export function RunsPanel({ onOpenDialog }: RunsPanelProps) {
                         {t("overview.openDialog")}
                       </Button>
                     )}
+                    {/* §4.1 ТЗ multi-window: трасса открывается и отдельным окном,
+                        не только раскрытием строки в панели. */}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void openInWindow({ kind: "run", entityId: run.run_id, title: run.title })}
+                    >
+                      {t("windows.openInNewWindow")}
+                    </Button>
                   </div>
                 )}
               </li>

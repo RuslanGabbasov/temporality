@@ -20,6 +20,7 @@ import type {
   WorkSession,
 } from "../../api/types";
 import { Button, Icon, Markdown, cx } from "../../design";
+import { openInWindow } from "../../app/openInWindow";
 import { linkFragmentsInMarkdown, type FragmentRef } from "./fragments";
 import { useLocale } from "../../i18n";
 import { loadDialog, sendMessage, editMessage } from "../agent/api";
@@ -423,6 +424,19 @@ export function AgentChat({
             </span>
           )}
         </div>
+        {/* Диалог ведёт окно сессии (§3.2 ТЗ multi-window): раскрыть его на всю
+            высоту отдельным окном можно прямо из шапки чата. */}
+        <button
+          type="button"
+          className="chat__open-window"
+          title={t("windows.openInNewWindow")}
+          aria-label={t("windows.openInNewWindow")}
+          onClick={() =>
+            void openInWindow({ kind: "session", entityId: session.id, tab: "dialog", dialogId: dialog?.id })
+          }
+        >
+          <Icon name="openWindow" size={15} />
+        </button>
       </header>
 
       <div className="chat__feed" ref={feedRef}>

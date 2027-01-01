@@ -8,7 +8,10 @@ import { useEffect, useState } from "react";
 
 import { getDesktopClient } from "../api/client";
 import { App } from "../App";
+import { MonitorWindow } from "../features/agent/MonitorWindow";
+import { RunWindow } from "../features/agent/RunWindow";
 import { ReviewWindow } from "../features/attention/ReviewWindow";
+import { SessionWindow } from "../features/workspace/SessionWindow";
 import { StorageWindow } from "../features/storage/StorageWindow";
 import { applyUiPreferences } from "./uiPreferences";
 import { resolveWindowRoute, type WindowRoute } from "./windowRoute";
@@ -46,5 +49,12 @@ export function WindowRoot() {
   if (route.kind === "storage") {
     return <StorageWindow initial={{ project: route.project, area: route.area, path: route.path }} />;
   }
+  if (route.kind === "run") return <RunWindow runId={route.runId} />;
+  if (route.kind === "session") {
+    return (
+      <SessionWindow sessionId={route.sessionId} initialTab={route.tab} initialDialogId={route.dialogId} />
+    );
+  }
+  if (route.kind === "monitor") return <MonitorWindow />;
   return <App />;
 }

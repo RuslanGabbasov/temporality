@@ -171,6 +171,20 @@ export function sessionRunIds(session: WorkSession): string[] {
   return linksOfKind(session, "run").map((link) => link.ref_id);
 }
 
+/**
+ * Самая свежая сессия — общий фолбэк «куда открыть», когда сущность не
+ * привязана ни к одной из известных сессий (тот же порядок, что при
+ * восстановлении активной сессии в главном окне).
+ */
+export function pickRecentSession(sessions: WorkSession[]): WorkSession | undefined {
+  const byActivity = [...sessions].sort(
+    (a, b) =>
+      Date.parse(b.last_activity_at ?? b.updated_at ?? b.created_at) -
+      Date.parse(a.last_activity_at ?? a.updated_at ?? a.created_at),
+  );
+  return byActivity[0];
+}
+
 /** Work items сессии (§4.1). */
 export function sessionTaskIds(session: WorkSession): string[] {
   return linksOfKind(session, "task").map((link) => link.ref_id);

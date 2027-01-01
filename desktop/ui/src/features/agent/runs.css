@@ -421,3 +421,73 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.runs__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* Отдельное окно трассы Agent Run (§3.2 ТЗ multi-window): тот же материал,
+   что у панели ранов, но без фильтров и списка — один документ. */
+.runwindow {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100vh;
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+.runwindow__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.runwindow__title h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.runwindow__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+.runwindow__dialog {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  flex: none;
+}
+
+.runwindow__dialog:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.runwindow__error {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--color-danger);
+  border-radius: 8px;
+  color: var(--color-danger);
+  font-size: 13px;
+}

@@ -21,6 +21,7 @@ export type IconName =
   | "check"
   | "trash"
   | "monitor"
+  | "openWindow"
   | "sparkle"
   | "pencil"
   | "send"
@@ -55,6 +56,13 @@ const PATHS: Record<IconName, ReactElement> = {
     <>
       <rect x="3.2" y="5" width="17.6" height="11.2" rx="1.8" />
       <path d="M8.2 20h7.6M12 16.2V20" />
+    </>
+  ),
+  // «Открыть в новом окне»: окно со знаком нового содержимого внутри.
+  openWindow: (
+    <>
+      <rect x="3.5" y="5.5" width="17" height="13" rx="1.8" />
+      <path d="M12 9.5v5M9.5 12h5" />
     </>
   ),
   sparkle: <path d="M12 3.6c.6 4.3 1.8 5.5 6.1 6.1-4.3.6-5.5 1.8-6.1 6.1-.6-4.3-1.8-5.5-6.1-6.1 4.3-.6 5.5-1.8 6.1-6.1z" />,
