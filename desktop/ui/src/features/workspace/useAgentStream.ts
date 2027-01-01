@@ -28,8 +28,19 @@ export function useAgentStream(dialogId: string | undefined): StreamState | unde
       const key = chunk.run_id ?? "";
       const belongs = chunk.task_id === dialogId || key === dialogId || key.endsWith(dialogId);
       if (!belongs) return;
-      setState((prev) =>
-        applyToken(prev ?? waitingStream(key.startsWith("conversation:") ? "conversation" : "run", key), {
+      setState((prev) => {
+        // Новый ход того же диалога: прошлый поток уже закрыт (done/error),
+        // его ключ не совпадает с ключом нового хода — начинаем свежий сегмент.
+        // Без сброса applyToken навсегда держал бы фазу done, и каждый следующий
+        // ход диалога шёл бы без живого прогресса (ответ появлялся только
+        // догоном ленты).
+        const fresh =
+          prev === undefined ||
+          ((prev.phase === "done" || prev.phase === "error") && prev.originId !== key);
+        const base = fresh
+          ? waitingStream(key.startsWith("conversation:") ? "conversation" : "run", key)
+          : prev;
+        return applyToken(base, {
           turn: chunk.turn,
           kind: chunk.kind,
           text: chunk.text,
@@ -38,8 +49,8 @@ export function useAgentStream(dialogId: string | undefined): StreamState | unde
           tool: chunk.tool,
           args: chunk.args,
           run_id: chunk.run_id,
-        }),
-      );
+        });
+      });
     });
     return unsubscribe;
   }, [dialogId]);
