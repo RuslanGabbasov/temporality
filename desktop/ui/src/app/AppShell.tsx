@@ -12,7 +12,7 @@
  * панелей.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Project, WorkSession } from "../api/types";
 import { getDesktopClient } from "../api/client";
@@ -29,6 +29,7 @@ import { RunsPanel } from "../features/agent/RunsPanel";
 import { loadAgentRuns } from "../features/agent/api";
 import { parseNotificationLink, subscribeNotificationOpen } from "../features/notifications/navigation";
 import type { AgentRun } from "../api/types";
+import { useReloadOnReconnect, useReloadOnStateSnapshot } from "./useAsync";
 import { EmptyWorkspace } from "../features/workspace/EmptyWorkspace";
 import { createWorkSession, deleteWorkSession, listWorkSessions } from "../features/session/api";
 import { suggestSessionTitle } from "../features/session/sessionsModel";
@@ -95,6 +96,17 @@ export function AppShell() {
     }
   }, []);
 
+  // Проекты — только для подписи работы в рабочем месте, не для навигации.
+  const reloadProjects = useCallback(async (): Promise<void> => {
+    try {
+      const list = await getDesktopClient().invoke<Project[]>("list_projects");
+      setProjects(list ?? []);
+    } catch {
+      // Ошибка загрузки проектов не должна мешать работе: подпись появится
+      // после следующей перезагрузки (при восстановлении связи).
+    }
+  }, []);
+
   useEffect(() => {
     // Тема и локаль — из сохранённого выбора, затем из настроек приложения.
     applyUiPreferences();
@@ -102,24 +114,45 @@ export function AppShell() {
       .invoke<{ theme?: string; language?: string }>("get_settings")
       .then((settings) => applyUiPreferences(settings))
       .catch(() => undefined);
-    // Проекты — только для подписи работы в рабочем месте, не для навигации.
-    void getDesktopClient()
-      .invoke<Project[]>("list_projects")
-      .then((list) => setProjects(list ?? []))
-      .catch(() => undefined);
-  }, []);
+    void reloadProjects();
+  }, [reloadProjects]);
 
-  useEffect(() => {
-    void (async () => {
-      const loaded = await reloadSessions();
-      // Последняя активная сессия восстанавливается (§13.E): приложение
-      // возвращает человека туда, где он работал, а не в пустой список.
+  // Последняя активная сессия восстанавливается (§13.E): приложение возвращает
+  // человека туда, где он работал, а не в пустой список. Выбор уже сделанный
+  // пользователем не перебивается — восстановление только заполняет пустоту.
+  const restoreActiveSession = useCallback(
+    (loaded: WorkSession[]) => {
+      if (activeSessionId !== undefined) return;
       const remembered = loadRememberedSession();
       const restored =
         loaded.find((session) => session.id === remembered) ?? pickMostRecent(loaded);
       if (restored !== undefined) setActiveSessionId(restored.id);
-    })();
-  }, [reloadSessions]);
+    },
+    [activeSessionId],
+  );
+
+  useEffect(() => {
+    void reloadSessions().then(restoreActiveSession);
+  }, [reloadSessions, restoreActiveSession]);
+
+  // Офлайн-старт не должен оставлять пустой рейк навсегда: при первом
+  // подключении, при каждом повторном рукопожатии и при доезде снимка State
+  // Sync списки перечитываются с сервера (§16.3, R-10/R-11). Повторные
+  // перезагрузки дешёвые (GET), дубли между сигналами не вредят.
+  const reloadAfterSync = useCallback(() => {
+    void reloadSessions().then(restoreActiveSession);
+    void reloadProjects();
+  }, [reloadSessions, restoreActiveSession, reloadProjects]);
+
+  const connectionState = connection.status?.connection_state;
+  const prevConnectionStateRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const was = prevConnectionStateRef.current;
+    prevConnectionStateRef.current = connectionState;
+    if (connectionState === "connected" && was !== "connected") reloadAfterSync();
+  }, [connectionState, reloadAfterSync]);
+  useReloadOnReconnect(reloadAfterSync);
+  useReloadOnStateSnapshot(reloadAfterSync);
 
   useEffect(() => {
     if (activeSessionId === undefined) return;
