@@ -93,6 +93,16 @@ describe("центр внимания и работа агентов — таб�
     expect(currentTabs()).toHaveLength(1);
   });
 
+  it("у областей нет своей кнопки «Вернуться к работе» — выход только через табы", async () => {
+    // Кнопка возврата внутри области — атрибут модальности: таб не «закрывают»,
+    // на него переключаются. Смущала рядом с табами рейки.
+    await openApp();
+    await click(railAction("Центр внимания"));
+    expect(container.querySelector(".attention")?.textContent ?? "").not.toContain("Вернуться к работе");
+    await click(railAction("Работа агентов"));
+    expect(container.querySelector(".runs")?.textContent ?? "").not.toContain("Вернуться к работе");
+  });
+
   it("клик по табу открывает его область, повторный клик по активному ничего не делает", async () => {
     await openApp();
     const attention = railAction("Центр внимания");

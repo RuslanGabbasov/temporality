@@ -57,17 +57,11 @@ async function seed(items: WaitingItem[]): Promise<void> {
 }
 
 let openedSessions: string[] = [];
-let closed = 0;
 
 async function render(): Promise<void> {
   await act(async () => {
     root.render(
-      <AttentionPanel
-        onClose={() => {
-          closed += 1;
-        }}
-        onOpenSession={(sessionId) => openedSessions.push(sessionId)}
-      />,
+      <AttentionPanel onOpenSession={(sessionId) => openedSessions.push(sessionId)} />,
     );
   });
   await settle();
@@ -116,7 +110,6 @@ const dangerous: WaitingItem = {
 
 beforeEach(() => {
   openedSessions = [];
-  closed = 0;
 });
 
 function text(): string {

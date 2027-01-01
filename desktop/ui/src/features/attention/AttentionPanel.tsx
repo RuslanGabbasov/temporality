@@ -7,8 +7,9 @@
  * сессии; диалогу; агентскому запуску; конкретному запросу; изменению кода. Не
  * заставляй пользователя искать источник события вручную».
  *
- * Очередь открывается поверх рабочего места и закрывается обратно в работу, а
- * не живёт отдельным разделом приложения.
+ * Очередь — таб рейки (AppShell, RailArea): переключается наравне с рабочим
+ * местом и работой агентов, своей кнопки «закрыть» не имеет — из неё
+ * переключаются на другой таб, а Escape возвращает к работе.
  */
 
 import { useEffect, useState } from "react";
@@ -49,11 +50,10 @@ function titleOf(item: WaitingItem, eventClass: AgentEventClass): MessageKey {
 }
 
 export interface AttentionPanelProps {
-  onClose: () => void;
   onOpenSession: (sessionId: string) => void;
 }
 
-export function AttentionPanel({ onClose, onOpenSession }: AttentionPanelProps) {
+export function AttentionPanel({ onOpenSession }: AttentionPanelProps) {
   const { t } = useLocale();
   const { loading, items, error, notice } = useAttentionState();
   const [expandedId, setExpandedId] = useState<string | undefined>();
@@ -95,9 +95,6 @@ export function AttentionPanel({ onClose, onOpenSession }: AttentionPanelProps) 
           <h1>{t("attention.title")}</h1>
           <p className="muted">{t("attention.subtitle")}</p>
         </div>
-        <Button variant="ghost" onClick={onClose}>
-          {t("attention.backToWork")}
-        </Button>
       </header>
 
       {notice !== null && <p className="info-banner" role="status">{t(`attention.notice.${notice}`)}</p>}

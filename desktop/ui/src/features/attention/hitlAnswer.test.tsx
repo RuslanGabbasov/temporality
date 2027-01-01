@@ -111,7 +111,7 @@ async function seed(items: WaitingItem[]): Promise<void> {
 
 async function renderPanel(): Promise<void> {
   await act(async () => {
-    root.render(<AttentionPanel onClose={() => undefined} onOpenSession={() => undefined} />);
+    root.render(<AttentionPanel onOpenSession={() => undefined} />);
   });
   await settle();
 }

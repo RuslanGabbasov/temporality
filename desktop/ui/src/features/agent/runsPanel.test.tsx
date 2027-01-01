@@ -117,7 +117,7 @@ async function settle(): Promise<void> {
 
 async function render(onOpenDialog?: (run: AgentRun) => void): Promise<void> {
   await act(async () => {
-    root.render(<RunsPanel onClose={() => undefined} onOpenDialog={onOpenDialog} />);
+    root.render(<RunsPanel onOpenDialog={onOpenDialog} />);
   });
   await settle();
 }

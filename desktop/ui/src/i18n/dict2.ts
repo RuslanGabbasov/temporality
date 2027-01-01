@@ -252,7 +252,6 @@ export const ru2 = {
   // Очередь внимания
   "attention.title": "Центр внимания",
   "attention.subtitle": "То, что действительно требует вашего решения.",
-  "attention.backToWork": "Вернуться к работе",
   "attention.loading": "Читаем очередь…",
   "attention.emptyTitle": "Сейчас от вас ничего не требуется",
   "attention.emptyHint": "Вопросы агентов и результаты на проверку появятся здесь.",
@@ -588,7 +587,6 @@ export const en2 = {
 
   "attention.title": "Attention center",
   "attention.subtitle": "Only what really needs your decision.",
-  "attention.backToWork": "Back to work",
   "attention.loading": "Reading the queue…",
   "attention.emptyTitle": "Nothing needs you right now",
   "attention.emptyHint": "Agent questions and results for review will appear here.",

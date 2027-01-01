@@ -21,6 +21,7 @@ import { matchHotkey } from "../design";
 import { SessionRail, type RailArea } from "./SessionRail";
 import { useConnectionStatus } from "./connection";
 import { applyUiPreferences } from "./uiPreferences";
+import { TRAY_NAVIGATE_EVENT, TRAY_NEW_SESSION_EVENT, trayNavigateTarget } from "./trayNavigation";
 import { AttentionPanel } from "../features/attention/AttentionPanel";
 import { useAttentionCount } from "../features/attention/store";
 import { SessionWorkspace } from "../features/workspace/SessionWorkspace";
@@ -328,6 +329,53 @@ export function AppShell() {
     [],
   );
 
+  // Трей — продолжение рейки: его кнопки ведут в те же области, а числа в
+  // нём — те же, что здесь (см. src-tauri/src/tray.rs). Слушатели живут вне
+  // Tauri: в браузерной разработке трея нет, и подписываться не к кому.
+  useEffect(() => {
+    let cancelled = false;
+    const stops: Array<() => void> = [];
+    void (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        if (cancelled) return;
+        const stopNavigate = await listen<string>(TRAY_NAVIGATE_EVENT, (event) => {
+          const target = trayNavigateTarget(event.payload);
+          if (target === "settings") setSettingsOpen(true);
+          else if (target !== null) setArea(target);
+        });
+        if (cancelled) {
+          stopNavigate();
+          return;
+        }
+        stops.push(stopNavigate);
+        const stopNewSession = await listen(TRAY_NEW_SESSION_EVENT, () => {
+          setArea("workspace");
+          void createSession();
+        });
+        if (cancelled) {
+          stopNewSession();
+          return;
+        }
+        stops.push(stopNewSession);
+      } catch {
+        // Вне Tauri канала событий нет — трей существует только в приложении.
+      }
+    })();
+    return () => {
+      cancelled = true;
+      for (const stop of stops) stop();
+    };
+  }, [createSession]);
+
+  // Трей показывает те же счётчики, что рейка: гоним их в оболочку при каждом
+  // изменении. В dev-режиме команды нет — ошибка глушится, трей там не нужен.
+  useEffect(() => {
+    void getDesktopClient()
+      .invoke("tray_set_counts", { attention: attentionCount, running: runningCount })
+      .catch(() => undefined);
+  }, [attentionCount, runningCount]);
+
   return (
     <div className="workbench">
       <SessionRail
@@ -352,9 +400,9 @@ export function AppShell() {
           </div>
         )}
         {area === "runs" ? (
-          <RunsPanel onClose={() => setArea("workspace")} onOpenDialog={openRunDialog} />
+          <RunsPanel onOpenDialog={openRunDialog} />
         ) : area === "attention" ? (
-          <AttentionPanel onClose={() => setArea("workspace")} onOpenSession={openSession} />
+          <AttentionPanel onOpenSession={openSession} />
         ) : activeSession !== undefined ? (
           <SessionWorkspace
             key={activeSession.id}

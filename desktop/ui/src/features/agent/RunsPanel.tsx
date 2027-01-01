@@ -47,12 +47,11 @@ const STATUS_TONE: Record<AgentRunStatus, "accent" | "success" | "danger" | "neu
 };
 
 export interface RunsPanelProps {
-  onClose: () => void;
   /** Открыть диалог, в котором идёт работа (§8.2 «перейти к агенту»). */
   onOpenDialog?: (run: AgentRun) => void;
 }
 
-export function RunsPanel({ onClose, onOpenDialog }: RunsPanelProps) {
+export function RunsPanel({ onOpenDialog }: RunsPanelProps) {
   const { t, locale } = useLocale();
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [loading, setLoading] = useState(true);
@@ -116,9 +115,6 @@ export function RunsPanel({ onClose, onOpenDialog }: RunsPanelProps) {
             {runningCount > 0 ? t("runs.runningNow", { count: runningCount }) : t("runs.subtitle")}
           </p>
         </div>
-        <Button variant="ghost" onClick={onClose}>
-          {t("attention.backToWork")}
-        </Button>
       </header>
 
       <div className="runs__filters" role="group" aria-label={t("runs.filterLabel")}>
