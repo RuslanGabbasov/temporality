@@ -1508,6 +1508,101 @@ button.header-nav-link {
   max-width: 80%;
 }
 
+/* Message edit (desktop parity): the pencil sits left of the user's bubble
+   and shows on row hover; the in-place editor replaces the bubble body. */
+.chat-row-user:hover .chat-edit-start,
+.chat-edit-start:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.chat-edit-start {
+  opacity: 0;
+  pointer-events: none;
+  flex-shrink: 0;
+  width: 1.6rem;
+  height: 1.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 1px solid var(--tm-border);
+  border-radius: 4px;
+  color: var(--tm-text-3);
+  cursor: pointer;
+  font-size: 0.8rem;
+  line-height: 1;
+  transition: opacity 0.15s, color 0.15s, border-color 0.15s;
+
+  &:hover {
+    color: var(--tm-teal);
+    border-color: var(--tm-teal);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+}
+
+.chat-bubble-user .chat-edit-input {
+  width: 100%;
+  min-width: 16rem;
+  resize: vertical;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--tm-text);
+  background: var(--tm-surface);
+  border: 1px solid var(--tm-border-strong);
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+  outline: none;
+
+  &:focus {
+    border-color: var(--tm-teal);
+  }
+}
+
+.chat-bubble-user .chat-edit-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.68rem;
+  line-height: 1.35;
+  opacity: 0.85;
+}
+
+.chat-bubble-user .chat-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  margin-top: 0.45rem;
+
+  button {
+    font-size: 0.72rem;
+    padding: 0.15rem 0.6rem;
+    border-radius: 4px;
+    cursor: pointer;
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.55;
+    }
+  }
+
+  .chat-edit-cancel {
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    color: inherit;
+  }
+
+  .chat-edit-save {
+    background: var(--tm-surface);
+    border: 1px solid var(--tm-surface);
+    color: var(--tm-teal);
+    font-weight: 600;
+  }
+}
+
 /* Attachment chips: pending in the input bar, sent inside the user bubble */
 .chat-attachments {
   display: flex;

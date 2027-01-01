@@ -1757,6 +1757,13 @@ export const workspaceApi = {
   cancelConversationTurn: (conversationId: string, messageId: string) =>
     request<{ cancelled: boolean }>(
       `/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/cancel`, { method: 'POST' }),
+  // Правка своего сообщения и перезапуск разговора с этого шага (как в
+  // десктопе): сервер переписывает текст, убирает из активной ветки всё
+  // после сообщения и запускает ход заново. Вытесненное не удаляется —
+  // остаётся в базе (ListAllConversationMessages).
+  editConversationMessage: (conversationId: string, messageId: string, text: string, restart = true) =>
+    request<{ message: { id: string; sequence: number; content: { text?: string } | string }; turn?: { id: string; status: string }; superseded: number; restarted: boolean }>(
+      `/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`, { method: 'PATCH', body: JSON.stringify({ content: { text }, restart }) }),
   // Нормализованное хранилище сообщений: после done стрима UI дозабирает
   // durable-ответ хода (ответ и completed пишутся атомарно на бэке; стрим
   // может закрыться на долю секунды раньше записи ответа). Метаданные ответа

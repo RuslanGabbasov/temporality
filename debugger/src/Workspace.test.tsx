@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity, recoverDirectAnswers, readConversationMessageUpdates, resolveConversationAgent, presentationFromContent, planConversationHeal } from './Workspace'
+import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity, recoverDirectAnswers, readConversationMessageUpdates, resolveConversationAgent, presentationFromContent, planConversationHeal, applyMessageEdit, supersededTurnKeys } from './Workspace'
 import { pluralT } from './i18n'
 import { en } from './locales/en'
 import { ru } from './locales/ru'
@@ -162,6 +162,72 @@ describe('runTraceUrl', () => {
       expect(en[key], key).toBeDefined()
       expect(ru[key], key).toBeDefined()
     }
+  })
+
+  it('the message edit is localized in both bundles', () => {
+    for (const key of ['chat.edit', 'chat.edit_message', 'chat.edit_label', 'chat.edit_hint', 'chat.edit_save', 'chat.edit_saving', 'chat.edit_cancel']) {
+      expect(en[key], key).toBeDefined()
+      expect(ru[key], key).toBeDefined()
+    }
+  })
+})
+
+describe('applyMessageEdit', () => {
+  const user = { id: 'client-id', role: 'user' as const, content: 'old question', timestamp: new Date(), sendError: 'boom' }
+  const answer = { id: 'answer-id', role: 'assistant' as const, content: 'old answer', timestamp: new Date(), status: 'completed' as const }
+  const later = { id: 'later', role: 'user' as const, content: 'later question', timestamp: new Date() }
+
+  it('rewrites the edited line and cuts everything after it — the server superseded that tail', () => {
+    const edited = applyMessageEdit([user, answer, later], 0, 'new question')
+    expect(edited).toHaveLength(1)
+    expect(edited[0]).toMatchObject({ id: 'client-id', content: 'new question' })
+    expect(edited[0].sendError).toBeUndefined()
+    // The originals are untouched: the local transcript is immutable state.
+    expect(user.content).toBe('old question')
+    expect(user.sendError).toBe('boom')
+  })
+
+  it('keeps the earlier lines and no placeholder — the caller mounts one for the observer', () => {
+    const edited = applyMessageEdit([user, answer, later], 2, 'fixed')
+    expect(edited.map(m => m.id)).toEqual(['client-id', 'answer-id', 'later'])
+    expect(edited[2].content).toBe('fixed')
+    expect(edited.some(m => m.role === 'assistant' && m.status === 'running')).toBe(false)
+  })
+
+  it('refuses an assistant line and an out-of-range index instead of corrupting the transcript', () => {
+    const messages = [user, answer]
+    expect(applyMessageEdit(messages, 1, 'x')).toBe(messages)
+    expect(applyMessageEdit(messages, 2, 'x')).toBe(messages)
+    expect(applyMessageEdit(messages, -1, 'x')).toBe(messages)
+  })
+})
+
+describe('supersededTurnKeys', () => {
+  const user = (id: string) => ({ id, role: 'user' as const, content: id, timestamp: new Date() })
+  const placeholder = (id: string) => ({ id, role: 'assistant' as const, content: '', timestamp: new Date(), status: 'running' as const })
+
+  it('returns the edited message\'s own key plus every placeholder cut off after it', () => {
+    const messages = [user('a'), placeholder('p1'), user('b'), placeholder('p2'), user('c')]
+    // Editing «a» cuts off p1 (its own turn) and p2 (b's turn): both polls must stop.
+    expect(supersededTurnKeys('conv', messages, 1, 'a').sort()).toEqual(['conv:a', 'conv:b'])
+    // Editing «b» keeps [a, p1, b]: p1 survives, only p2 is cut off.
+    expect(supersededTurnKeys('conv', messages, 3, 'b')).toEqual(['conv:b'])
+  })
+
+  it('addresses the turn by the durable id when the client id differs', () => {
+    const legacy = { ...user('client-uuid'), durableId: 'msg-server' }
+    expect(supersededTurnKeys('conv', [legacy, placeholder('p')], 1, 'msg-server')).toEqual(['conv:msg-server'])
+  })
+
+  it('leaves run bubbles and completed answers alone', () => {
+    const run = { id: 'run', role: 'assistant' as const, content: '', timestamp: new Date(), status: 'running' as const, runId: 'run-1' }
+    const done = { id: 'done', role: 'assistant' as const, content: 'ok', timestamp: new Date(), status: 'completed' as const }
+    expect(supersededTurnKeys('conv', [user('a'), done, run], 1, 'a')).toEqual(['conv:a'])
+  })
+
+  it('without the edited key only the cut-off placeholders count', () => {
+    expect(supersededTurnKeys('conv', [user('a'), placeholder('p')], 1)).toEqual(['conv:a'])
+    expect(supersededTurnKeys('conv', [user('a'), placeholder('p')], 2)).toEqual([])
   })
 })
 

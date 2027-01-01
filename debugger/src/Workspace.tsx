@@ -237,6 +237,11 @@ interface ChatMessage {
   id?: string
   role: 'user' | 'assistant'
   content: string
+  /** Durable id of the row on the server when it differs from the client id
+   *  (legacy transcript rows imported without a client id). The edit PATCH
+   *  addresses the message by THIS id; for every message sent from this
+   *  client the server keeps the client UUID as the row id, so it is unset. */
+  durableId?: string
   reasoning?: string
   /** Thinking digest — эфемерная суть размышлений (label-событие SSE). */
   thinkingLabel?: string
@@ -401,7 +406,7 @@ export function recoverDirectAnswers(messages: ChatMessage[], durable: DurableCh
     const parentIndex = next.findIndex(m => m.role === 'user' && (m.id === parentID || (sourceID !== undefined && m.id === sourceID)))
     if (parentIndex < 0) continue
     if (next === messages) next = [...messages]
-    next[parentIndex] = { ...next[parentIndex], sendError: undefined }
+    next[parentIndex] = { ...next[parentIndex], sendError: undefined, durableId: parentID }
     let index = parentIndex + 1
     while (index < next.length && next[index].role !== 'user') {
       if (next[index].role === 'assistant' && next[index].status === 'running' && !next[index].runId) break
@@ -418,6 +423,44 @@ export function recoverDirectAnswers(messages: ChatMessage[], durable: DurableCh
     })
   }
   return next
+}
+
+/** Local transcript after a message edit (PATCH /messages/{id}, §12.2 of the
+ *  edit contract): the edited line carries the new text, and everything after
+ *  it leaves the active branch — the server superseded that tail, so keeping
+ *  it locally would show answers the model no longer sees. The answer
+ *  placeholder is NOT part of this: the caller mounts it with its own id and
+ *  hands it to the turn observer, exactly like a fresh send. */
+export function applyMessageEdit(messages: ChatMessage[], index: number, newText: string): ChatMessage[] {
+  if (index < 0 || index >= messages.length || messages[index].role !== 'user') return messages
+  return [
+    ...messages.slice(0, index),
+    { ...messages[index], content: newText, sendError: undefined },
+  ]
+}
+
+/** Observer keys (${convId}:${userMsgID}) of the direct turns an edit cuts
+ *  off. A placeholder (assistant, running, no run) at or after the edited
+ *  line belongs to a turn whose answer is superseded and whose model call the
+ *  server cancels — left alone, its poll would land the stale answer after the
+ *  edited message or park a «stopped by you» plate on an unrelated line. The
+ *  edited message's own key is always included: its turn may be in flight with
+ *  the placeholder already gone. */
+export function supersededTurnKeys(convId: string, messages: ChatMessage[], keepCount: number, editedKey?: string): string[] {
+  const keys = new Set<string>()
+  if (editedKey) keys.add(`${convId}:${editedKey}`)
+  for (let i = Math.max(0, keepCount); i < messages.length; i++) {
+    const msg = messages[i]
+    if (msg.role !== 'assistant' || msg.status !== 'running' || msg.runId) continue
+    for (let j = i - 1; j >= 0; j--) {
+      if (messages[j].role === 'user') {
+        const parentID = messages[j].durableId ?? messages[j].id
+        if (parentID) keys.add(`${convId}:${parentID}`)
+        break
+      }
+    }
+  }
+  return [...keys]
 }
 
 const STORAGE_KEY = 'temporality_chats'
@@ -896,6 +939,11 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   const [shareMenu, setShareMenu] = useState<number | null>(null)
   const [shareFlash, setShareFlash] = useState<'md' | 'link' | null>(null)
   const shareFlashTimer = useRef<number | null>(null)
+  // Правка своего сообщения на месте (как в десктопе): текст правится в баббле,
+  // сохранение перезапускает разговор с этого шага. Ключ — id строки.
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingText, setEditingText] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
   // Inline preview for /workspace/... documents the answer points at: images
   // and text-like files open in the fullscreen viewer, the rest downloads.
   const [mediaViewer, setMediaViewer] = useState<MediaViewerPayload | null>(null)
@@ -925,6 +973,10 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   // ход — пустой балун, заблокированный композер, и никто не наблюдает
   // заглушку после перезагрузки страницы).
   const directTurnStreams = useRef<Map<string, EventSource>>(new Map())
+  // Отозванные наблюдатели (правка сообщения срезает хвост беседы): полл
+  // отозванного хода выходит молча — ни ответа, ни плашки «остановлен» на
+  // чужой строке. Ключ тот же, что в directTurnStreams.
+  const directTurnRevoked = useRef<Set<string>>(new Set())
   // Ref-зеркало conversations для эффектов с пустыми зависимостями (mount,
   // 30-сек интервал, wake-from-sleep heal): reconnect direct-ходов читает
   // СВЕЖИЙ список бесед, а не замыкание первого рендера.
@@ -1105,6 +1157,13 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
       // заглушку: поллинг живёт своим сроком; транзиентные обрывы
       // (readyState CONNECTING) EventSource переподключает сам.
     }
+    const exitQuietly = () => {
+      directTurnRevoked.current.delete(key)
+      // Чистим только СВОЙ стрим: по ключу уже мог встать наблюдатель нового
+      // хода (reedit того же сообщения).
+      if (directTurnStreams.current.get(key) === es) directTurnStreams.current.delete(key)
+      es?.close()
+    }
     void (async () => {
       let floor = opts.afterSeq
       if (floor === undefined) {
@@ -1119,6 +1178,9 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
       poll: while (Date.now() < deadline) {
         try {
           const page = await workspaceApi.getConversationMessages(opts.convId, floor, 50)
+          // Отозванный во время запроса ход: чистим только свой стрим и
+          // уходим молча — ни ответа, ни плашки «остановлен» на чужой строке.
+          if (directTurnRevoked.current.has(key)) { exitQuietly(); return }
           const found = page.messages.find((m) => m.parent_message_id === opts.userMsgID && m.sender_type === 'agent')
           if (found) {
             const body = found.content
@@ -1153,7 +1215,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
               // Ответ мог включать запущенные лидом раны (start_background_task):
               // чипы задач и пузыри ранов догоняем сразу, без смены беседы.
               refreshConvTasks(opts.convId)
-              directTurnStreams.current.delete(key)
+              if (directTurnStreams.current.get(key) === es) directTurnStreams.current.delete(key)
               es?.close()
               return
             }
@@ -1170,6 +1232,8 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         } catch { /* сеть моргнула — продолжаем поллить */ }
         passes += 1
         await new Promise((r) => setTimeout(r, passes < 5 ? 500 : 2000))
+        // Отозванный во время сна ход — тот же тихий выход.
+        if (directTurnRevoked.current.has(key)) { exitQuietly(); return }
       }
       // Ответ не приземлился за 11 минут (или ход failed): убираем вечный
       // спиннер — заглушку. Живой ход через onGiveUp ставит плашку на
@@ -1178,7 +1242,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         ...c, messages: c.messages.filter((m) => m.id !== opts.placeholderID),
       })))
       opts.onGiveUp?.(reason)
-      directTurnStreams.current.delete(key)
+      if (directTurnStreams.current.get(key) === es) directTurnStreams.current.delete(key)
       es?.close()
     })()
   }
@@ -2764,6 +2828,78 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     } finally { setLoading(false); sendingRef.current = false }
   }
 
+  // Правка своего сообщения: разговор перезапускается с этого шага (PATCH
+  // /conversations/{id}/messages/{messageID}, restart=true). Сервер переписывает
+  // текст, убирает из активной ветки всё после сообщения (ответы, которые
+  // модель больше не видит) и обрывает идущий по нему ход. Лента повторяет то
+  // же локально: хвост срезается, на редактируемой строке — новый текст и
+  // заглушка ответа, которую ведёт обычный наблюдатель direct-хода.
+  const startEdit = (msg: ChatMessage) => {
+    if (!canWriteChat || !msg.id || msg.sendError) return
+    setEditingId(msg.id)
+    setEditingText(msg.content)
+    setError('')
+  }
+
+  const cancelEdit = () => {
+    setEditingId(null)
+    setEditingText('')
+  }
+
+  const saveEdit = async (conv: Conversation, msgIndex: number) => {
+    const target = conv.messages[msgIndex]
+    const value = editingText.trim()
+    if (!target || target.role !== 'user' || savingEdit) return
+    // Пустая правка и правка без изменений ничего не перезапускают.
+    if (!value || value === target.content) { cancelEdit(); return }
+    const messageID = target.durableId ?? target.id
+    if (!messageID) { cancelEdit(); return }
+    setSavingEdit(true)
+    setError('')
+    try {
+      const result = await workspaceApi.editConversationMessage(conv.id, messageID, value, true)
+      // Наблюдатели срезаемых ходов отзываем ДО правки ленты: их полл больше
+      // не вправе приземлить устаревший ответ или плашку на чужой строке.
+      for (const key of supersededTurnKeys(conv.id, conv.messages, msgIndex + 1, messageID)) {
+        directTurnRevoked.current.add(key)
+        directTurnStreams.current.get(key)?.close()
+        directTurnStreams.current.delete(key)
+      }
+      stickRef.current = true
+      setAtBottom(true)
+      setUnread(0)
+      let placeholderID: string | null = randomUUID()
+      setConversations((prev) => prev.map((c) => {
+        if (c.id !== conv.id) return c
+        const at = c.messages.findIndex((m) => m.id === target.id)
+        if (at < 0) return c
+        const kept = applyMessageEdit(c.messages, at, value)
+        // Сервер не перезапускал ход (restarted=false) — заглушка не нужна.
+        return { ...c, messages: result.restarted && placeholderID ? [...kept, {
+          id: placeholderID, role: 'assistant', content: '', timestamp: new Date(), status: 'running',
+        }] : kept }
+      }))
+      setEditingId(null)
+      setEditingText('')
+      if (!result.restarted) return
+      observeDirectTurn({
+        convId: conv.id,
+        userMsgID: result.message.id,
+        placeholderID,
+        afterSeq: Math.max(0, (result.message.sequence ?? 0) - 2),
+        onAnswered: () => clearSendErrors(conv.id),
+        onGiveUp: (reason) => markSendError(conv.id, msgIndex, reason === 'cancelled'
+          ? 'Ход остановлен вами.'
+          : reason === 'failed'
+            ? 'Ход завершился ошибкой на сервере — ответ не сформирован.'
+            : 'Ход не завершился за 11 минут — обнови страницу позже, ответ догонит recovery-скан.'),
+      })
+      placeholderID = null
+    } catch (f) {
+      setError(message(f))
+    } finally { setSavingEdit(false) }
+  }
+
   // The actual send, extracted so the parallel-send guard's finally covers
   // EVERY exit (the addendum early-returns included) — a leaked sendingRef
   // would silently no-op every later Enter until a page reload, which is
@@ -2882,6 +3018,13 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         // server ID. Both SSE and parent_message_id use that returned ID.
         const directMessageID = result.message.id
         const directSequence = result.message.sequence
+        // The row id is what the edit PATCH addresses: remember it when the
+        // server kept a different one.
+        if (directMessageID !== userMsg.id) {
+          setConversations((prev) => prev.map((c) => c.id !== updatedConv.id ? c : ({
+            ...c, messages: c.messages.map((m) => m.id === userMsg.id ? { ...m, durableId: directMessageID } : m),
+          })))
+        }
         if (result.response?.id) {
           // Duplicate-recovery fast path: durable-ответ уже был — рендерим сразу.
           const responseBody = result.response.content
@@ -3113,7 +3256,20 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                 </div>
               )}
               {activeConv.messages.map((msg, i) => (
-                <div key={i} style={{ marginBottom: '0.75rem', display: 'flex', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
+                <div key={i} className={msg.role === 'user' ? 'chat-row chat-row-user' : 'chat-row'} style={{ marginBottom: '0.75rem', display: 'flex', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start', alignItems: 'flex-end', gap: '0.35rem' }}>
+                  {/* Правка своего сообщения (как в десктопе): кнопка на строке
+                      пользователя, видна на наведении. Неотправленное (sendError)
+                      и строка без id (true legacy без клиентского id) не правятся. */}
+                  {msg.role === 'user' && msg.id && !msg.sendError && canWriteChat && editingId !== msg.id && (
+                    <button
+                      type="button"
+                      className="chat-edit-start"
+                      onClick={() => startEdit(msg)}
+                      disabled={savingEdit}
+                      title={t('chat.edit') ?? 'Исправить сообщение и перезапустить разговор с этого шага'}
+                      aria-label={t('chat.edit_message') ?? 'Edit message'}
+                    >✎</button>
+                  )}
                   <div className={msg.role === 'user' ? 'chat-bubble-user' : 'chat-bubble-assistant'}>
                     {/* Thinking digest — компактный прогресс размышлений:
                         живой заголовок (дайджест или нейтральное название) с
@@ -3146,7 +3302,36 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                       </div>
                     )}
 
-                    {msg.content ? (
+                    {editingId === msg.id && msg.role === 'user' ? (
+                      // Правка на месте: человек видит, что именно исправляет.
+                      <div className="chat-edit">
+                        <textarea
+                          className="chat-edit-input"
+                          value={editingText}
+                          rows={3}
+                          autoFocus
+                          aria-label={t('chat.edit_label') ?? 'Новое текст сообщения'}
+                          onChange={(event) => setEditingText(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !event.shiftKey) {
+                              event.preventDefault()
+                              void saveEdit(activeConv, i)
+                            }
+                            if (event.key === 'Escape') cancelEdit()
+                          }}
+                        />
+                        <p className="chat-edit-hint">{t('chat.edit_hint') ?? 'Enter — сохранить и перезапустить разговор с этого шага, Shift+Enter — новая строка, Esc — отмена'}</p>
+                        <div className="chat-edit-actions">
+                          <button type="button" className="chat-edit-cancel" onClick={cancelEdit} disabled={savingEdit}>{t('chat.edit_cancel')}</button>
+                          <button
+                            type="button"
+                            className="chat-edit-save"
+                            disabled={savingEdit || editingText.trim() === '' || editingText.trim() === msg.content}
+                            onClick={() => void saveEdit(activeConv, i)}
+                          >{savingEdit ? (t('chat.edit_saving') ?? 'Сохранение…') : (t('chat.edit_save') ?? 'Сохранить')}</button>
+                        </div>
+                      </div>
+                    ) : msg.content ? (
                       <Markdown
                         content={linkifyCached(
                           // Presentation fences exist on assistant answers only,
