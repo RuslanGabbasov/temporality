@@ -124,6 +124,7 @@ export const ru2 = {
   "chat.workingNamed": "{name} работает…",
   "chat.workingNow": "В работе",
   "chat.workingSeconds": "{count} с",
+  "chat.backgroundRun": "Запуск в фоне",
 
   // Ход работы
   "progress.working": "Работает",
@@ -461,6 +462,7 @@ export const en2 = {
   "chat.workingNamed": "{name} is working…",
   "chat.workingNow": "Working",
   "chat.workingSeconds": "{count} s",
+  "chat.backgroundRun": "Background run",
   "chat.editMessage": "Edit this message and restart the conversation",
   "chat.editLabel": "Corrected message",
   "chat.editHint": "The conversation restarts from this step: everything after this message leaves the active branch.",

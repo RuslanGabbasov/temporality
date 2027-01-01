@@ -41,7 +41,17 @@ export interface DialogFeedOptions {
   onHistory: (dialogId: string, messages: DialogMessage[]) => void;
   /** Пришёл ответ агента — живой поток можно закрывать. */
   onAgentReply: () => void;
+  /**
+   * Журнал принёс события работы (ходы, тулы, результаты): рабочему месту
+   * пора перечитать запуски и их владельцев — карточка запуска появляется
+   * в сессии, пока идёт работа, а не после перезахода. Вызывается не чаще
+   * ACTIVITY_MIN_GAP, только из событий (не из страховочного догона).
+   */
+  onActivity?: () => void;
 }
+
+/** Редкий потолок перечитываний запусков: события тулов идут пачками. */
+const ACTIVITY_MIN_GAP = 5000;
 
 /**
  * Следит за появлением новых реплик в диалоге и догружает историю.
@@ -49,20 +59,28 @@ export interface DialogFeedOptions {
  * Дебаунс 80 мс схлопывает пачку событий в одно перечитывание, но ответ
  * появляется сразу, а не через треть секунды.
  */
-export function useDialogFeed({ dialogId, isJustCreated, onHistory, onAgentReply }: DialogFeedOptions): void {
+export function useDialogFeed({ dialogId, isJustCreated, onHistory, onAgentReply, onActivity }: DialogFeedOptions): void {
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const handlers = useRef({ isJustCreated, onHistory, onAgentReply });
-  handlers.current = { isJustCreated, onHistory, onAgentReply };
+  const handlers = useRef({ isJustCreated, onHistory, onAgentReply, onActivity });
+  handlers.current = { isJustCreated, onHistory, onAgentReply, onActivity };
+  const lastActivity = useRef(0);
 
   useEffect(() => {
     if (dialogId === undefined) return;
 
-    const refresh = (id: string): void => {
+    const refresh = (id: string, notify: boolean): void => {
       if (handlers.current.isJustCreated(id)) return;
       void loadDialog(id)
         .then((history) => {
           handlers.current.onHistory(id, history);
           if (history.some((message) => message.role === "agent")) handlers.current.onAgentReply();
+          if (notify && onActivity !== undefined) {
+            const now = Date.now();
+            if (now - lastActivity.current >= ACTIVITY_MIN_GAP) {
+              lastActivity.current = now;
+              onActivity();
+            }
+          }
         })
         .catch(() => undefined);
     };
@@ -73,7 +91,7 @@ export function useDialogFeed({ dialogId, isJustCreated, onHistory, onAgentReply
         id,
         setTimeout(() => {
           timers.current.delete(id);
-          refresh(id);
+          refresh(id, true);
         }, 80),
       );
     };
@@ -92,8 +110,10 @@ export function useDialogFeed({ dialogId, isJustCreated, onHistory, onAgentReply
     });
 
     // Страховочный догон: события — основной путь, редкая проверка нужна на
-    // случай, когда событие не дошло, а ответ уже есть.
-    const poll = setInterval(() => refresh(dialogId), 20000);
+    // случай, когда событие не дошло, а ответ уже есть. Догон перечитывает
+    // только историю — перечитывание запусков рабочего места здесь не нужно:
+    // без событий работы нет и новых запусков.
+    const poll = setInterval(() => refresh(dialogId, false), 20000);
 
     return () => {
       unsubscribe();

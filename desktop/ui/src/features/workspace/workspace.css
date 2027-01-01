@@ -562,6 +562,46 @@
   overflow-wrap: anywhere;
 }
 
+/* Карточки запусков у сообщения, которое их породило (§5): фоновый ран,
+   запущенный из чата, виден прямо в ленте, а не только в «Работе агентов». */
+.msg__runs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.msg__run {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  font-size: 12px;
+}
+
+.msg__run--running {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.msg__run--failed {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.msg__run-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg__run-status {
+  color: var(--color-text-muted);
+}
+
 /* Ответ агента размечен: заголовки, списки, код, таблицы. Своим сообщениям
    человека pre-wrap оставлен как был — в них важны их собственные переносы. */
 .msg__body:has(.msg__markdown) {

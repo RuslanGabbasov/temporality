@@ -115,6 +115,9 @@ export function AgentChat({
       setMessages((prev) => mergeHistory(prev, history));
     },
     onAgentReply: () => undefined,
+    // Ход завершён или ран запущен — карточки запусков и статусы диалога
+    // обновляются сами, без перезахода в сессию.
+    onActivity: onChanged,
   });
 
   // Ответ пришёл — ждать больше нечего. Смотрим на последнюю реплику агента
@@ -494,6 +497,27 @@ export function AgentChat({
                     />
                   )}
                 </div>
+                {(message.linked_task_ids?.length ?? 0) > 0 && (
+                  // Связь «сообщение → запущенная работа» (§5): сервер приносит
+                  // linked_task_ids по происхождению запуска. Без этих карточек
+                  // фоновый ран, запущенный из чата, не виден в самой сессии —
+                  // человек находил его только через «Работу агентов».
+                  <div className="msg__runs">
+                    {message.linked_task_ids.map((taskId) => {
+                      const run = runs.find((item) => item.run_id === taskId || item.task_id === taskId);
+                      const status = run?.status ?? "running";
+                      return (
+                        <span key={taskId} className={cx("msg__run", `msg__run--${status}`)}>
+                          <Icon name={status === "completed" ? "check" : "sparkle"} size={12} aria-hidden="true" />
+                          <span className="msg__run-title">
+                            {run?.title !== undefined && run.title !== "" ? run.title : t("chat.backgroundRun")}
+                          </span>
+                          <span className="msg__run-status">{t(`agentStatus.${status}` as never)}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
                 {message.role === "user" && (
                   <button
                     type="button"
