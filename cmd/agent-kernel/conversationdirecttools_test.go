@@ -408,12 +408,12 @@ func TestLaunchToolTimeoutReportsUnconfirmedOutcome(t *testing.T) {
 func TestSanitizeAssistantHistoryCutsPrintedToolCalls(t *testing.T) {
 	incident := "Коммит — это выполнение в репозитории, поэтому передаю его в фоновую задачу прямо сейчас.start_background_tasktitleКоммит накопленных правок тестов в fix/flaky-e2e-port (без push)objectiveВ репозитории /workspace/ai-omni-autotests-clone"
 	cases := map[string]string{
-		"incident (name glued to title)":           incident,
-		"json braces":                             "Запускаю.start_background_task{\"title\": \"X\", \"objective\": \"Y\"}",
-		"parens":                                   "start_background_task(title=\"X\", objective=\"Y\")",
-		"continue glued":                          "Продолжаю.continue_background_tasktask_idabcinstruction Dodелать",
-		"add_run_instruction glued":               "add_run_instructionrun_idabcinstruction text",
-		"cancel glued":                            "cancel_background_tasktask_idabc",
+		"incident (name glued to title)": incident,
+		"json braces":                    "Запускаю.start_background_task{\"title\": \"X\", \"objective\": \"Y\"}",
+		"parens":                         "start_background_task(title=\"X\", objective=\"Y\")",
+		"continue glued":                 "Продолжаю.continue_background_tasktask_idabcinstruction Dodелать",
+		"add_run_instruction glued":      "add_run_instructionrun_idabcinstruction text",
+		"cancel glued":                   "cancel_background_tasktask_idabc",
 	}
 	for name, text := range cases {
 		require.Equal(t, assistantHistoryPlaceholder, sanitizeAssistantHistoryText(text), name)
@@ -684,4 +684,107 @@ func TestDirectToolPromptLineListsTools(t *testing.T) {
 	require.Contains(t, line, "knowledge_search")
 	require.Contains(t, line, "task_status")
 	require.Contains(t, line, "read-only")
+}
+
+// Инцидент 2026-12-31 / 2027-01-01: qa дважды «подтвердил» запуск фоновой
+// задачи идентификатором bgtask-…, которого не выдал ни один инструмент —
+// задачи не существовало, пользователь ждал результат. Модель, не освоившая
+// function calling, копирует формат «Запущено в фоне… task_id…» из своей же
+// истории. Заземление: идентификатор запуска в ответе обязан прийти из ответа
+// инструмента в этом ходу (или быть существующей задачей разговора).
+func TestUngroundedLaunchClaimEarnsRepairThenRealLaunch(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "alice"}
+	origin := workspace.ConversationMessage{ID: "msg-1", ConversationID: "conv-1", SenderType: "human", SenderID: "alice"}
+	stub := &stubLaunchStarter{}
+	tools := []directTool{buildAssistantStartBackgroundTaskTool(stub, conversation, origin)}
+	for i := range tools {
+		tools[i].grounding = func(context.Context) []string { return nil }
+	}
+	fabricated := "Запущено в фоне (подтверждено ответом start_background_task в этом ходе):\n- **task_id:** `bgtask-9b7e19e0278a57afcd8eb2cff9ec7bb8`\n- **Статус:** `active`"
+	limits := directToolLimits{phase: time.Minute, timeout: time.Second, rounds: 7}
+	// Раунд 0: проза с выдуманным идентификатором, без вызова. Раунд-repair:
+	// настоящий вызов. Затем ответ с идентификатором ИЗ ответа инструмента.
+	call, requests := scriptedTurnCall(
+		llm.Completion{Content: fabricated},
+		toolCallRound("c1", "start_background_task", map[string]any{"title": "Триггер E2E", "objective": "Настроить ежедневный прогон"}),
+		llm.Completion{Content: "Запущено в фоне: задача `t-1`, запуск `t-1-run`, статус active."},
+	)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, limits, "")
+	require.NoError(t, err)
+	require.Equal(t, "Запущено в фоне: задача `t-1`, запуск `t-1-run`, статус active.", answer)
+	require.Equal(t, "Триггер E2E", stub.gotRequest.Title, "the repair round reached the launcher")
+	require.Len(t, *requests, 3)
+	// Repair-раунд: только семейство запуска, в истории — отброшенная проза и прямой надж.
+	repair := (*requests)[1]
+	names := []string{}
+	for _, def := range repair.Tools {
+		names = append(names, def.Name)
+	}
+	require.Equal(t, []string{"start_background_task"}, names)
+	last := repair.Messages[len(repair.Messages)-1]
+	require.Equal(t, "user", last.Role)
+	require.Contains(t, last.Content, "NO tool returned in this turn")
+	require.Equal(t, "assistant", repair.Messages[len(repair.Messages)-2].Role)
+	require.Contains(t, repair.Messages[len(repair.Messages)-2].Content, "bgtask-9b7e19e0278a57afcd8eb2cff9ec7bb8")
+	// Третий раунд — ответ по результату инструмента с реальным t-1.
+	require.Contains(t, (*requests)[2].Messages[len((*requests)[2].Messages)-1].Content, `"task_id":"t-1"`)
+}
+
+// Вторая фабрикация после repair-раунда не получает ещё одну попытку:
+// пользователь видит честный «не подтверждено» с ошибкой инструмента, а не
+// «Статус: active» по несуществующему идентификатору.
+func TestUngroundedLaunchClaimTwiceYieldsHonestFallback(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "alice"}
+	origin := workspace.ConversationMessage{ID: "msg-1", ConversationID: "conv-1", SenderType: "human", SenderID: "alice"}
+	stub := &stubLaunchStarter{err: errors.New("the project's daily launch limit is reached")}
+	tools := []directTool{buildAssistantStartBackgroundTaskTool(stub, conversation, origin)}
+	for i := range tools {
+		tools[i].grounding = func(context.Context) []string { return nil }
+	}
+	fabricated := "Запущено в фоне: task_id bgtask-e1f761857029840906e0dd95116abb02, статус active."
+	call, requests := scriptedTurnCall(
+		llm.Completion{Content: fabricated},
+		toolCallRound("c1", "start_background_task", map[string]any{"title": "Триггер E2E", "objective": "Настроить ежедневный прогон"}),
+		llm.Completion{Content: "Всё равно запущено: bgtask-e1f761857029840906e0dd95116abb02."},
+	)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, assistantToolLimits, "")
+	require.NoError(t, err)
+	require.Len(t, *requests, 3, "one repair round, one closing round — then the fallback, not a spiral")
+	require.Contains(t, answer, "не подтверждён")
+	require.Contains(t, answer, "daily launch limit is reached", "the real tool error reaches the user")
+	require.Contains(t, answer, "bgtask-e1f761857029840906e0dd95116abb02")
+	require.NotContains(t, answer, "active")
+}
+
+// Упоминание существующей задачи разговора (статус, обсуждение результата)
+// законно: заземление не тратит на него repair-раунд.
+func TestKnownTaskIDInAnswerIsGrounded(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "alice"}
+	origin := workspace.ConversationMessage{ID: "msg-1", ConversationID: "conv-1", SenderType: "human", SenderID: "alice"}
+	stub := &stubLaunchStarter{}
+	tools := []directTool{buildAssistantStartBackgroundTaskTool(stub, conversation, origin)}
+	for i := range tools {
+		tools[i].grounding = func(context.Context) []string { return []string{"bgtask-3dc2a42a46dd17f59dc019cdab9c61f1"} }
+	}
+	call, requests := scriptedTurnCall(
+		llm.Completion{Content: "Задача `bgtask-3dc2a42a46dd17f59dc019cdab9c61f1` завершена, отчёт выше."},
+	)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, assistantToolLimits, "")
+	require.NoError(t, err)
+	require.Equal(t, "Задача `bgtask-3dc2a42a46dd17f59dc019cdab9c61f1` завершена, отчёт выше.", answer)
+	require.Len(t, *requests, 1, "no repair for a legitimate reference")
+}
+
+// Распределение идентификаторов: шаблон ловит task_id и производные run_id.
+func TestUngroundedLaunchIDs(t *testing.T) {
+	ledger := &launchGroundingLedger{}
+	ledger.recordResult("start_background_task", `{"task_id":"bgtask-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","run_id":"x-run","status":"active"}`)
+	ledger.recordResult("start_background_task", "error: quota")
+	ledger.recordResult("task_status", `{"task_id":"bgtask-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`)
+	require.Equal(t, "error: quota", ledger.lastError)
+	known := func(context.Context) []string { return []string{"bgtask-cccccccccccccccccccccccccccccccc"} }
+	require.Empty(t, ungroundedLaunchIDs(context.Background(), "Запущено bgtask-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-run-419b", ledger, known), "returned this turn")
+	require.Empty(t, ungroundedLaunchIDs(context.Background(), "Завершена bgtask-cccccccccccccccccccccccccccccccc", ledger, known), "existing conversation task")
+	require.Equal(t, []string{"bgtask-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, ungroundedLaunchIDs(context.Background(), "Запущено bgtask-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-run", ledger, known), "a non-launch tool's id is not a launch")
+	require.Empty(t, ungroundedLaunchIDs(context.Background(), "Обычный ответ без идентификаторов.", ledger, known))
 }

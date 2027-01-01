@@ -208,7 +208,21 @@ func conversationRunAgentPref(ctx context.Context, ws runAgentLookup, conversati
 // reserve Task + Run + ConversationTask ('starting') → ExecuteWorkflow with a
 // stable WorkflowID → mark active. Idempotent per (conversation, origin
 // message): a repeat returns the existing reservation (Created=false).
+//
+// Отказы логируются здесь, а не только уходят модели текстом «error: …»:
+// инцидент 2026-12-31/2027-01-01 — qa дважды «подтвердил» запуск, задачи не
+// было, и на сервере не осталось ни строчки о том, почему (а был ли вызов
+// вообще). Один Warn на отказ делает следующий разбор вопросом одного grep.
 func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, request StartBackgroundTaskRequest) (StartBackgroundTaskResult, error) {
+	result, err := l.startBackgroundTask(ctx, conversation, origin, request)
+	if err != nil && l.log != nil {
+		l.log.Warn("conversation launch refused", "conversation", conversation.ID, "origin_message", origin.ID,
+			"title", strings.TrimSpace(request.Title), "project", strings.TrimSpace(request.ProjectID), "error", err)
+	}
+	return result, err
+}
+
+func (l *conversationTaskLauncher) startBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, request StartBackgroundTaskRequest) (StartBackgroundTaskResult, error) {
 	if l == nil || l.ws == nil || l.temporal == nil {
 		return StartBackgroundTaskResult{}, errors.New("task launcher is not configured")
 	}

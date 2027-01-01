@@ -16,9 +16,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -107,6 +109,11 @@ type directTool struct {
 	// Инструменты-операции (локальное исполнение) несут свой, больший бюджет:
 	// запуск команды на машине пользователя — не поиск за 2 секунды.
 	timeout time.Duration
+	// grounding перечисляет task_id, которые уже существуют в разговоре:
+	// их упоминание в ответе законно (статус, обсуждение результата), в отличие
+	// от идентификатора запуска, которого не выдал ни один инструмент хода.
+	// Nil — проверка заземления выключена (лёгкий ярус, тесты без магазина).
+	grounding func(ctx context.Context) []string
 }
 
 // directToolDeps wires the lookups. Nil workspace functions mean the
@@ -326,6 +333,88 @@ func sanitizeAssistantHistoryText(text string) string {
 	return text
 }
 
+// launchGroundingLedger — что семья запуска РЕАЛЬНО вернула в этом ходу.
+// Модель, не освоившая function calling, копирует из истории формат
+// «Запущено в фоне… task_id…» и печатает правдоподобный bgtask-…, не вызвав
+// инструмент (инцидент 2026-12-31/2027-01-01: qa дважды «подтвердил» запуск
+// выдуманным идентификатором — задача не создана, пользователь ждёт). Журнал
+// отделяет идентификаторы инструментов от идентификаторов прозы.
+type launchGroundingLedger struct {
+	// returned — task_id, которые launch-тулы вернули БЕЗ ошибки.
+	returned map[string]bool
+	// lastError — последняя ошибка launch-тула, для честного fallback.
+	lastError string
+	// repaired — корректирующий раунд уже потрачен: второй раз fabricated
+	// ответ не получает ещё одну попытку (см. resolveConversationTurnAnswerWithTools).
+	repaired bool
+}
+
+// launchIDPattern ловит и task_id, и производные run_id («bgtask-…-run»,
+// «bgtask-…-run-<hash>») — все начинаются с 32 hex задачи.
+var launchIDPattern = regexp.MustCompile(`bgtask-[0-9a-f]{32}`)
+
+// recordResult учитывает один результат launch-тула в журнале.
+func (g *launchGroundingLedger) recordResult(name, result string) {
+	if !isLaunchTool(name) {
+		return
+	}
+	if strings.HasPrefix(result, "error:") {
+		g.lastError = result
+		return
+	}
+	var payload struct {
+		TaskID string `json:"task_id"`
+	}
+	if json.Unmarshal([]byte(result), &payload) == nil && payload.TaskID != "" {
+		if g.returned == nil {
+			g.returned = map[string]bool{}
+		}
+		g.returned[payload.TaskID] = true
+	}
+}
+
+// ungroundedLaunchIDs возвращает идентификаторы запуска из ответа, которых
+// не вернул ни один инструмент хода и которых нет среди задач разговора.
+// Пустой срез — ответ заземлён (или не говорит о запуске вовсе).
+func ungroundedLaunchIDs(ctx context.Context, answer string, ledger *launchGroundingLedger, known func(context.Context) []string) []string {
+	mentioned := launchIDPattern.FindAllString(answer, -1)
+	if len(mentioned) == 0 {
+		return nil
+	}
+	knownSet := map[string]bool{}
+	if known != nil {
+		for _, id := range known(ctx) {
+			knownSet[id] = true
+		}
+	}
+	var fabricated []string
+	for _, id := range mentioned {
+		if ledger.returned[id] || knownSet[id] {
+			continue
+		}
+		fabricated = append(fabricated, id)
+	}
+	return fabricated
+}
+
+// launchGroundingNudge — корректирующий раунд: модель заявила запуск с
+// идентификатором, которого не выдал ни один инструмент. Формулировка
+// прямая, потому что мягкая («report only actions you actually took» в
+// директиве) на этом месте уже не сработала.
+const launchGroundingNudge = "STOP. Your previous answer claims a background task launch with identifiers (task_id / run_id) that NO tool returned in this turn — you did not call start_background_task, so nothing was launched. That answer is discarded. Do one of two things RIGHT NOW: (1) if the user's request is a work assignment, CALL start_background_task with complete arguments (title, objective, project_id) and report ONLY the identifiers its answer contains; or (2) if a tool answered with an error, or the request is not an assignment, answer in plain words WITHOUT any task_id/run_id. Never write an identifier that a tool did not return."
+
+// launchUnconfirmedFallback — честный ответ, когда и после корректирующего
+// раунда модель перечисляет несуществующие идентификаторы: пользователь
+// должен увидеть, что задача НЕ создана, и причину — а не «Статус: active».
+func launchUnconfirmedFallback(ledger *launchGroundingLedger, fabricated []string) string {
+	text := "Запуск фоновой задачи не подтверждён: модель назвала идентификаторы (" + strings.Join(fabricated, ", ") + "), которые в этом ходу не выдал ни один инструмент. Задача с такими идентификаторами не создавалась."
+	if ledger.lastError != "" {
+		text += "\n\nПоследний ответ инструмента запуска: " + strings.TrimPrefix(ledger.lastError, "error: ")
+	}
+	text += "\n\nПовторите запрос одним коротким сообщением или запустите задачу из веб-интерфейса."
+	return text
+}
+
 // resolveConversationTurnAnswerWithTools runs the direct-turn model loop with
 // the lightweight tier: model rounds may carry tool calls, the lookups
 // execute locally, and the phase budget converts into a demand to answer
@@ -351,12 +440,75 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 	// are idempotent per origin + delegation intent (§7.2), so a repeat
 	// converges.
 	var launchTools []llm.ToolDef
+	// knownLaunchIDs — задачи разговора (заземление идентификаторов ответа):
+	// берётся у первого launch-тула, кто умеет заземлять.
+	var knownLaunchIDs func(context.Context) []string
+	ledger := &launchGroundingLedger{}
 	for _, tool := range tools {
 		if isLaunchTool(tool.def.Name) {
 			launchTools = append(launchTools, tool.def)
+			if knownLaunchIDs == nil {
+				knownLaunchIDs = tool.grounding
+			}
 		}
 	}
+	groundingArmed := len(launchTools) > 0 && knownLaunchIDs != nil
 	finalLaunchSpent := false
+	// executeCalls запускает тул-колы раунда, учитывает результаты семьи
+	// запуска в журнале и дополняет историю сообщением ассистента и ответами
+	// инструментов.
+	executeCalls := func(completion llm.Completion) {
+		usedTools = true
+		messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content, ToolCalls: completion.ToolCalls})
+		for _, toolCall := range completion.ToolCalls {
+			result := executeDirectTool(ctx, tools, toolCall, limits.timeout)
+			ledger.recordResult(toolCall.Name, result)
+			messages = append(messages, llm.Message{Role: "tool", ToolCallID: toolCall.ID, Content: result})
+		}
+	}
+	// grounded возвращает ответ, если он не утверждает запуск с
+	// выдуманным идентификатором; иначе — корректирующий раунд (один) и
+	// продолжение цикла, а после раунда — честный fallback. Второй результат
+	// («продолжай») означает, что история пополнена и цикл должен идти дальше.
+	grounded := func(completion llm.Completion) (string, bool) {
+		answer := strings.TrimSpace(completion.Content)
+		if answer == "" {
+			return "", true
+		}
+		if !groundingArmed {
+			return answer, true
+		}
+		fabricated := ungroundedLaunchIDs(ctx, answer, ledger, knownLaunchIDs)
+		if len(fabricated) == 0 {
+			return answer, true
+		}
+		slog.Default().Warn("conversation answer claimed an ungrounded launch", "conversation", request.RunID, "fabricated", strings.Join(fabricated, ","), "repair_spent", ledger.repaired)
+		if ledger.repaired {
+			return launchUnconfirmedFallback(ledger, fabricated), true
+		}
+		ledger.repaired = true
+		// Корректирующий раунд: в историю уходит сам fabricated-ответ (чтобы
+		// модель видела, ЧТО отброшено) и прямой надж; доступны только
+		// launch-тулы — вопрос «что вы сделали?» уже решён, осталось запустить.
+		repair := request
+		repair.Tools = launchTools
+		repair.Messages = append(append(make([]llm.Message, 0, len(messages)+3), messages...),
+			llm.Message{Role: "assistant", Content: answer},
+			llm.Message{Role: "user", Content: launchGroundingNudge})
+		repaired, err := call(ctx, repair)
+		if err != nil {
+			return "", false
+		}
+		if len(repaired.ToolCalls) == 0 {
+			if fixed := strings.TrimSpace(repaired.Content); fixed != "" && len(ungroundedLaunchIDs(ctx, fixed, ledger, knownLaunchIDs)) == 0 {
+				return fixed, true
+			}
+			return launchUnconfirmedFallback(ledger, fabricated), true
+		}
+		messages = append(messages, llm.Message{Role: "assistant", Content: answer})
+		executeCalls(repaired)
+		return "", false
+	}
 	for {
 		req := request
 		req.Messages = messages
@@ -375,16 +527,16 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 					return "", err
 				}
 				if len(completion.ToolCalls) == 0 {
-					if answer := strings.TrimSpace(completion.Content); answer != "" {
-						return answer, nil
+					answer, ok := grounded(completion)
+					if !ok {
+						continue
 					}
-					return conversationToolMarkupFallback, nil
+					if answer == "" {
+						return conversationToolMarkupFallback, nil
+					}
+					return answer, nil
 				}
-				usedTools = true
-				messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content, ToolCalls: completion.ToolCalls})
-				for _, toolCall := range completion.ToolCalls {
-					messages = append(messages, llm.Message{Role: "tool", ToolCallID: toolCall.ID, Content: executeDirectTool(ctx, tools, toolCall, limits.timeout)})
-				}
+				executeCalls(completion)
 				continue
 			}
 			// The phase is over: no tool schema, one explicit demand to
@@ -402,28 +554,34 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 			if err != nil {
 				return "", err
 			}
-			if answer := strings.TrimSpace(completion.Content); answer != "" {
-				return answer, nil
+			if answer, ok := grounded(completion); ok {
+				if answer != "" {
+					return answer, nil
+				}
+				return conversationToolMarkupFallback, nil
 			}
-			return conversationToolMarkupFallback, nil
+			continue
 		}
 		req.Tools = defs
 		completion, err := call(ctx, req)
 		if err != nil {
 			return "", err
 		}
-		if answer := strings.TrimSpace(completion.Content); answer != "" && len(completion.ToolCalls) == 0 {
-			return answer, nil
-		}
 		if len(completion.ToolCalls) == 0 {
-			// Content with tool calls kept flowing above; reaching here with
+			// Content with tool calls kept flowing below; reaching here with
 			// neither means the model stalled — fail the turn like the plain
 			// path does.
-			return "", errors.New("lead agent returned an empty response")
+			if strings.TrimSpace(completion.Content) == "" {
+				return "", errors.New("lead agent returned an empty response")
+			}
+			if answer, ok := grounded(completion); ok {
+				return answer, nil
+			}
+			continue
 		}
+		failed := 0
 		usedTools = true
 		messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content, ToolCalls: completion.ToolCalls})
-		failed := 0
 		for _, toolCall := range completion.ToolCalls {
 			// Блокирующее ожидание решения человека (запрос полномочий, §7.4)
 			// не расходует инструментальный бюджет фазы: потраченные на человека
@@ -434,6 +592,7 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 			if humanWait {
 				deadline = deadline.Add(time.Since(started))
 			}
+			ledger.recordResult(toolCall.Name, result)
 			if strings.HasPrefix(result, "error:") {
 				failed++
 			}

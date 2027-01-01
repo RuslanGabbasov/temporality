@@ -40,6 +40,7 @@ import (
 // (только явный run_id); продолжение ЗАВЕРШЁННОЙ задачи — continue_background_task
 // (новый Run той же Task). Обычное сообщение адресата не имеет (§4.1/§6.3).
 const conversationAssistantDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. Read tools answer questions here; Task Runtime tools are the ONLY way to change anything. Rules: (1) Understand the intent first: «давай обсудим, как исследовать этот модуль» is a conversation, «исследуй этот модуль» is an assignment. An assignment is already the ORDER to start: work verbs (сделай, доделай, почини, исследуй, подготовь, выпусти…) and terse go-aheads over work discussed earlier («пуск», «давай», «поехали», «доделывай») mean START NOW in this turn — never wait for a second «go», never answer with «начать?» or «запустить?». Several independent assignments in one message are several start_background_task calls, one per assignment. (2) Call tools — never describe them: a tool call is a structured call, never prose that mimics one. «приступаю», «запускаю», «готов начать» WITHOUT the tool call is a failure of this turn, not work — the user must never have to repeat «давай» to make you act. Report a launch only from the tool's own answer (its task_id/run_id); if you have not called the tool, say so — never invent identifiers. (3) Do not ask unnecessary questions: if the goal is clear enough to begin, call start_background_task THIS turn with what is known; ask only about missing essentials without which the work cannot begin at all. (4) A message never reaches a running executor by itself: add_run_instruction needs an explicit run_id the user named; when the target is unclear, ask which one — never pick it yourself. A status question or a discussion of results is answered here from get_task_details, not by a new task. (5) Never escalate ordinary questions, discussions or short lookups into background tasks. (6) Personal operations (a task, a time block, a meeting, a notification) are NOT performed directly in the chat — hand them to start_background_task as a short operation. Honest contract: report only actions you actually took with tools in this turn."
+
 // assistantKnowledgeProjectCap bounds the projectless knowledge sweep: the
 // hints endpoint is project-scoped, so a projectless query walks the owner's
 // visible projects. Пять проектов — потолок, чтобы ход оставался быстрым.
@@ -80,6 +81,13 @@ func buildConversationAssistantTools(activities *kernelagent.Activities, store *
 	if store == nil || conversation.OwnerID == "" {
 		return nil
 	}
+	// Каждая ветка ниже возвращает семейство запуска — заземление его
+	// идентификаторов ставится на всех путях выхода разом.
+	tools := armLaunchGrounding(buildConversationAssistantToolsUnarmed(activities, store, conversation, projectID, origin, launcher, resolveRun), store, conversation)
+	return tools
+}
+
+func buildConversationAssistantToolsUnarmed(activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, projectID string, origin workspace.ConversationMessage, launcher backgroundTaskStarter, resolveRun func(context.Context, string, string) (workspace.Run, error)) []directTool {
 	tools := append(buildConversationMyDayTools(store, conversation),
 		buildAssistantStartBackgroundTaskTool(launcher, conversation, origin),
 		buildAssistantGetTaskDetailsTool(store, conversation, resolveRun),
@@ -127,7 +135,34 @@ func buildConversationAssistantTools(activities *kernelagent.Activities, store *
 			return runDirectWorkspaceRead(ctx, root, path)
 		}
 	}
-	return append(tools, buildDirectTools(deps)...)
+	tools = append(tools, buildDirectTools(deps)...)
+	return tools
+}
+
+// armLaunchGrounding даёт семейству запуска заземление идентификаторов
+// (launchGroundingLedger): уже существующие задачи разговора модель вправе
+// упоминать в ответе — статус, обсуждение результата; всё прочее bgtask-…
+// должно прийти из ответа самого инструмента в этом ходу. Список читается
+// лениво и только по необходимости: один запрос в магазин за ход, и лишь
+// когда проверка вообще понадобилась.
+func armLaunchGrounding(tools []directTool, store *workspace.Store, conversation workspace.Conversation) []directTool {
+	known := func(ctx context.Context) []string {
+		tasks, err := store.ListConversationTasks(ctx, conversation.ID)
+		if err != nil {
+			return nil
+		}
+		ids := make([]string, 0, len(tasks))
+		for _, task := range tasks {
+			ids = append(ids, task.TaskID)
+		}
+		return ids
+	}
+	for i := range tools {
+		if isLaunchTool(tools[i].def.Name) {
+			tools[i].grounding = known
+		}
+	}
+	return tools
 }
 
 // buildAssistantStartBackgroundTaskTool is the ONE standard escalation from
