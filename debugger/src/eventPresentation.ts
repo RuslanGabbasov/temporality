@@ -45,7 +45,7 @@ export interface CategoryLook {
 
 /** Semantic category of an event — its catalog group id. */
 export type EventCategory =
-  | 'runs' | 'model' | 'tools' | 'delegation' | 'teams' | 'approvals'
+  | 'runs' | 'model' | 'annotations' | 'tools' | 'delegation' | 'teams' | 'approvals'
   | 'knowledge' | 'artifacts' | 'secrets' | 'mcp' | 'triggers' | 'intake'
   | 'quality' | 'sagas' | 'ops'
 
@@ -334,6 +334,17 @@ const OVERRIDES: Record<string, (d: Record<string, unknown>, ctx: OverrideContex
   'run.user_note': (d, { t }) => ({ title: t('runs.event.user_note'), fact: userNoteFact(d, t) }),
   'run.note_dropped': (d, { t }) => ({ title: `⚠ ${t('runs.event.note_dropped')}`, fact: t('runs.event.note_dropped_detail'), status: 'error' }),
   'agent.summary': (d, { t }) => ({ title: t('runs.event.summary'), fact: squash(d.answer).slice(0, 80) || squash(d.kind) }),
+  // ── §7.3 annotations ──
+  // The catalog title names the annotation kind («Аннотация: ход работы»);
+  // the row's fact is the annotation's own text — the content the reader
+  // came for. Without the override defaultFactOf missed data.text and the
+  // row rendered as an empty «Событие: …» shell.
+  'annotation.progress': (d) => ({ fact: squash(d.text) }),
+  'annotation.summary': (d) => ({ fact: squash(d.text) }),
+  'annotation.explanation': (d) => ({ fact: squash(d.text) }),
+  'annotation.warning': (d) => ({ fact: squash(d.text) }),
+  'annotation.decision_context': (d) => ({ fact: squash(d.text) }),
+  'annotation.result': (d) => ({ fact: squash(d.text) }),
   // ── §5.2 model ──
   'model.started': (d, { t }) => ({ title: t('runs.event.model_call'), fact: squash(d.model), status: 'running' }),
   'model.completed': (d, { t }) => ({
@@ -642,6 +653,7 @@ const OVERRIDES: Record<string, (d: Record<string, unknown>, ctx: OverrideContex
 const CATEGORY_LOOKS: Record<EventCategory, CategoryLook> = {
   runs: { icon: '▶', color: 'var(--tm-teal)' },
   model: { icon: '🧠', color: '#bb9af7' },
+  annotations: { icon: '✦', color: '#bb9af7' },
   tools: { icon: '🔧', color: '#e0af68' },
   delegation: { icon: '⎇', color: '#7aa2f7' },
   teams: { icon: '👥', color: 'var(--tm-teal)' },

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AgentRunTraceEntry } from "../../api/types";
 import { setLocale } from "../../i18n";
-import { foldTraceSections, RunTraceList, traceSectionSummary, traceStepKey } from "./RunTrace";
+import { foldTraceSections, RunTraceList, traceRowTitle, traceSectionSummary, traceStepKey } from "./RunTrace";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -160,5 +160,17 @@ describe("RunTraceList", () => {
       root.render(<RunTraceList trace={[entry({ event: "model.completed", turn: 1 })]} />);
     });
     expect(container.querySelector(".runs-trace__note")).toBeNull();
+  });
+});
+
+describe("traceRowTitle", () => {
+  it("аннотация модели называется по словарю, а не сырым annotation.progress", () => {
+    const title = traceRowTitle(entry({ event: "annotation.progress", text: "Читаю src/a.ts" }), (key) => key, "ru");
+    expect(title).toBe("Аннотация: ход работы");
+  });
+
+  it("тулза без имени падает в словарь, а не показывает голый тип", () => {
+    expect(traceRowTitle(entry({ event: "tool.started", text: "" }), (key) => key, "ru")).toBe("Вызов инструмента начат");
+    expect(traceRowTitle(entry({ event: "tool.completed", text: "shell" }), (key) => key, "ru")).toBe("shell");
   });
 });

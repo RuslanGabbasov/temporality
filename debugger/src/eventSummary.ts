@@ -818,6 +818,23 @@ export function eventSummary(event: ObservationEvent, t: TranslateFn, propositio
         color: '#f7768e',
       }
     }
+    case 'annotation.progress':
+    case 'annotation.summary':
+    case 'annotation.explanation':
+    case 'annotation.warning':
+    case 'annotation.decision_context':
+    case 'annotation.result': {
+      // The model annotation (§7.3): the catalog names the kind, the
+      // annotation's own text is the detail — no CoT, only the curated text.
+      const meta = eventInfo(event.type)
+      const text = String(d.text ?? '').replace(/\s+/g, ' ').trim()
+      return {
+        icon: '✦',
+        label: meta ? (locale === 'ru' ? meta.ru.title : meta.en.title) : event.type,
+        detail: text.slice(0, 120),
+        color: '#bb9af7',
+      }
+    }
     default: {
       // A type without a hand-written summary still deserves a human name:
       // the event catalog carries localized titles for the whole vocabulary,

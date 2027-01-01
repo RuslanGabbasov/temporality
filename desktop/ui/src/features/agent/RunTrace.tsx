@@ -52,13 +52,18 @@ export function traceRowTitle(entry: AgentRunTraceEntry, t: Translate, locale: s
   // Любое событие инструмента называется именем инструмента: в трассе
   // фонового рана человек ищет глазами именно его (shell, read_file), а не
   // тип события. `tool.started` здесь раньше не значился, и строка показывала
-  // голое «tool.started» вместо имени команды.
+  // голое «tool.started» вместо имени команды. Без текста (имени) — не сырой
+  // тип, а локализованное имя из словаря.
   if (entry.event.startsWith("tool.")) {
-    return `${entry.text ?? ""}`.trim() || entry.event;
+    const tool = `${entry.text ?? ""}`.trim();
+    if (tool !== "") return tool;
+  } else if (entry.event === "model.reasoning") {
+    return t("agents.thinking");
+  } else if (entry.event === "model.completed") {
+    return t("agents.runs.traceResponse");
+  } else if (entry.event === "agent.summary") {
+    return t("agents.runs.answer");
   }
-  if (entry.event === "model.reasoning") return t("agents.thinking");
-  if (entry.event === "model.completed") return t("agents.runs.traceResponse");
-  if (entry.event === "agent.summary") return t("agents.runs.answer");
   const meta = eventInfo(entry.event);
   if (meta !== undefined) return meta[locale === "en" ? "en" : "ru"].title;
   return entry.event;

@@ -24,6 +24,7 @@ export interface EventMeta {
 export const EVENT_GROUPS: EventGroupMeta[] = [
   { id: 'runs', ru: 'Запуски и ходы', en: 'Runs and turns' },
   { id: 'model', ru: 'Модель', en: 'Model' },
+  { id: 'annotations', ru: 'Аннотации модели', en: 'Model annotations' },
   { id: 'tools', ru: 'Инструменты', en: 'Tools' },
   { id: 'delegation', ru: 'Делегирование и планы', en: 'Delegation and plans' },
   { id: 'teams', ru: 'Команды', en: 'Teams' },
@@ -63,6 +64,17 @@ export const EVENT_CATALOG: EventMeta[] = [
   E('model', 'model.failed', 'Вызов модели упал', 'Ошибка провайдера или таймаут стрима.', 'Model call failed', 'Provider error or stream timeout.'),
   E('model', 'model.attempt', 'Повторная попытка вызова', 'Ядро ретраит упавший вызов модели.', 'Model call retry', 'The kernel retries a failed model call.'),
   E('model', 'model.nudged', 'Зависший вызов перезапущен', 'Пользователь вручную «подтолкнул» зависший вызов модели.', 'Stuck call nudged', 'The user manually nudged a stuck model call.'),
+  E('model', 'model.call_failed', 'Провайдер отклонил вызов', 'Запрос к провайдеру не состоялся: маршрут, маскированный credential и HTTP-статус в данных; ядро ретраит или переключает маршрут.', 'Provider rejected the call', 'The provider request did not go through: route, masked credential and HTTP status in data; the kernel retries or reroutes.'),
+  // ── annotations ──
+  // §7.3: annotation.<тип> — производные события наблюдателя-модели. Видны в
+  // трассе рана (Context.Run), поэтому обязаны иметь человеческие имена:
+  // без каталога строка трейса показывала сырой «annotation.progress».
+  E('annotations', 'annotation.progress', 'Аннотация: ход работы', 'Наблюдение модели о текущем этапе работы (§7.3): вывод модели, а не факт исполнения; основания — related_event_ids.', 'Annotation: progress', "The model's observation of the current stage (§7.3): a model claim, not an execution fact."),
+  E('annotations', 'annotation.summary', 'Аннотация: сводка', 'Сжатое описание того, что произошло в окне наблюдения.', 'Annotation: summary', 'A condensed account of what the observation window accomplished.'),
+  E('annotations', 'annotation.explanation', 'Аннотация: пояснение', 'Почему агент перешёл к следующему шагу — по событиям-основаниям.', 'Annotation: explanation', 'Why the agent moved on to the next step, grounded in evidence events.'),
+  E('annotations', 'annotation.warning', 'Аннотация: предупреждение', 'Замеченная моделью проблема, требующая внимания человека.', 'Annotation: warning', 'A problem the model noticed and flagged for human attention.'),
+  E('annotations', 'annotation.decision_context', 'Аннотация: контекст решения', 'Контекст принятого решения, собранный из событий-оснований.', 'Annotation: decision context', 'Context of a decision, assembled from the evidence events.'),
+  E('annotations', 'annotation.result', 'Аннотация: результат', 'Итог этапа работы глазами модели; не заменяет факты исполнения.', 'Annotation: result', 'The stage outcome as the model sees it; never a replacement for execution facts.'),
   // ── tools ──
   E('tools', 'tool.started', 'Вызов инструмента начат', 'Агент вызвал инструмент (команда, файл, делегирование…).', 'Tool call started', 'The agent invoked a tool (command, file, delegation…).'),
   E('tools', 'tool.completed', 'Инструмент завершён', 'Вызов инструмента успешно завершился.', 'Tool call completed', 'A tool call finished successfully.'),
@@ -177,6 +189,7 @@ export const EVENT_CATALOG: EventMeta[] = [
   E('sagas', 'saga.attached', 'Ран привязан к саге', 'Запуск присоединён к существующей саге.', 'Run attached to saga', 'A run was attached to an existing saga.'),
   E('sagas', 'saga.renamed', 'Сага переименована', 'Человек поправил название или цель саги.', 'Saga renamed', 'A human corrected a saga\'s title or goal.'),
   E('sagas', 'saga.merged', 'Саги объединены', 'Дубликаты слиты в одну сагу: задачи и затраты перешли к ней.', 'Sagas merged', 'Duplicates were merged into one saga: tasks and spend moved to it.'),
+  E('sagas', 'saga.deleted', 'Сага удалена', 'Сага удалена человеком; задачи вернулись в пул работ без саги.', 'Saga deleted', 'A human deleted the saga; its tasks moved back to the no-saga pool.'),
   E('sagas', 'saga.detached', 'Задача отвязана от саги', 'Задача вернулась в пул работ без саги.', 'Task detached from saga', 'A task moved back to the no-saga pool.'),
   // ── collab: agent-to-agent collaboration within a saga ──
   E('collab', 'agent.asked', 'Запрос агента отправлен', 'Агент адресовал запрос другому агенту текущей саги.', 'Agent ask sent', 'An agent addressed a request to another agent of the current saga.'),
@@ -192,6 +205,7 @@ export const EVENT_CATALOG: EventMeta[] = [
   E('runs', 'run.queued_expired', 'Очередь истекла', 'Ран прождал очередь слишком долго и не стартовал — ничего не выполнилось.', 'Queue expired', 'The run waited in the queue too long and never started — nothing executed.'),
   // ── ops ──
   E('ops', 'notification.sent', 'Уведомление отправлено', 'Каналу доставлено уведомление.', 'Notification sent', 'A notification was delivered to a channel.'),
+  E('ops', 'supervisor.verdict', 'Вердикт супервизора', 'Решение супервизора по проблеме или инциденту рана: триаж, эскалация, reconcile.', 'Supervisor verdict', 'A supervisor decision on a run problem or incident: triage, escalation, reconcile.'),
   E('ops', 'operation.reconciled', 'Операция сверена', 'Неопределённая операция закрыта решением человека.', 'Operation reconciled', 'An uncertain operation was closed by a human decision.'),
   E('ops', 'memory.read.failed', 'Ошибка чтения памяти', 'Не удалось прочитать запись памяти рана.', 'Memory read failed', 'A run memory record could not be read.'),
   E('ops', 'storage.snapshot', 'Снапшот хранилища', 'Плановый обход песочницы: объёмы по проектам и свободное место.', 'Storage snapshot', 'Scheduled sandbox walk: per-project volumes and free space.'),

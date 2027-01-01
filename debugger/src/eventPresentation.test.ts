@@ -446,3 +446,33 @@ describe('auto-continuation rows', () => {
     expect(timelineRow(startedEvent('task/delegate/01', { parent_run_id: 'task' }), RU, t).title).toBe('Запуск начат')
   })
 })
+
+/** §7.3: a model annotation renders as its own kind — the catalog names it,
+ *  the annotation's text is the fact — never the raw annotation.<type>. */
+describe('model annotation rows', () => {
+  it('names the annotation kind from the catalog and leads the fact with its text', () => {
+    const row = timelineRow(modelEvent('annotation.progress', {
+      annotation_type: 'progress',
+      text: 'Читаю src/a.ts перед правкой',
+      related_event_ids: ['evt-1'],
+    }), RU, t)
+    expect(row.title).toBe('Аннотация: ход работы')
+    expect(row.fact).toBe('Читаю src/a.ts перед правкой')
+    expect(row.category).toBe('annotations')
+    expect(DOTTED_TYPE_RE.test(row.title), `"${row.title}" leaks the type name`).toBe(false)
+  })
+
+  it('localizes in English and keeps the annotation a neutral row (a model claim, not a fact)', () => {
+    const row = timelineRow(modelEvent('annotation.warning', { text: 'tests failing' }), EN, t)
+    expect(row.title).toBe('Annotation: warning')
+    expect(row.status).toBe('none')
+    expect(row.icon).toBe('✦')
+  })
+
+  it('the rejected provider call (model.call_failed) gets its catalog name, not the raw type', () => {
+    const row = timelineRow(modelEvent('model.call_failed', { route: 'openrouter/mimo', model: 'mimo-v2.6-pro', status: 429 }), RU, t)
+    expect(row.title).toBe('Провайдер отклонил вызов')
+    expect(row.category).toBe('model')
+    expect(DOTTED_TYPE_RE.test(row.title), `"${row.title}" leaks the type name`).toBe(false)
+  })
+})

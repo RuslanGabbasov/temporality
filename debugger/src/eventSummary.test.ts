@@ -717,3 +717,19 @@ describe('provider rejection shaping', () => {
     expect(cause).toBe('boom')
   })
 })
+
+describe('model annotation summary', () => {
+  it('names the annotation kind from the catalog and leads the detail with its text', () => {
+    const info = eventSummary(event('annotation.progress', { annotation_type: 'progress', text: 'Читаю src/a.ts' }), t, undefined, 'ru')
+    expect(info.label).toBe('Аннотация: ход работы')
+    expect(info.detail).toBe('Читаю src/a.ts')
+    expect(info.color).toBe('#bb9af7')
+  })
+
+  it('caps long annotation texts at the detail ceiling', () => {
+    const long = `${'слово '.repeat(40)}конец`
+    const info = eventSummary(event('annotation.summary', { text: long }), t, undefined, 'ru')
+    expect(info.detail.length).toBeLessThanOrEqual(120)
+    expect(info.detail.endsWith('…')).toBe(false)
+  })
+})
