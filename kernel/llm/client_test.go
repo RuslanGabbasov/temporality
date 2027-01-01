@@ -574,3 +574,74 @@ func TestCompleteStripsOptionalFieldsOnBadRequest(t *testing.T) {
 		t.Fatal("stream_options must not ride a blocking request at all")
 	}
 }
+
+// TestCompleteAcceptsToolCallOnlyCompletion pins the empty-completion guard's
+// order: a 200 whose only payload is a tool call (no content, no reasoning)
+// is the normal shape of a forced tool round — not a provider failure. The
+// guard used to read the tool-call slice before the decoder filled it, so
+// every such answer paid three backoff retries and came back as an error.
+func TestCompleteAcceptsToolCallOnlyCompletion(t *testing.T) {
+	hits := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"start_background_task","arguments":"{\"title\":\"x\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	defer server.Close()
+	client := New(Config{BaseURL: server.URL, Model: "m", APIKey: "k", Timeout: 10 * time.Second})
+	completion, err := client.Complete(context.Background(),
+		[]Message{{Role: "user", Content: "a"}},
+		[]ToolDef{{Name: "start_background_task", Parameters: map[string]any{"type": "object"}}},
+	)
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if hits != 1 || completion.Attempts != 1 {
+		t.Fatalf("a tool-call-only answer must not ride the retry ladder: hits=%d attempts=%d", hits, completion.Attempts)
+	}
+	if len(completion.ToolCalls) != 1 || completion.ToolCalls[0].Name != "start_background_task" || completion.ToolCalls[0].Args["title"] != "x" {
+		t.Fatalf("tool calls = %+v, want the parsed start_background_task call", completion.ToolCalls)
+	}
+}
+
+// ForceToolCall pins the wire value of the corrective-round demand and its
+// guard: «required» only travels when tools exist (a demand without tools is
+// a guaranteed 400), and the plain call keeps «auto».
+func TestForceToolCallWire(t *testing.T) {
+	tools := []ToolDef{{Name: "start_background_task", Description: "launch", Parameters: map[string]any{"type": "object"}}}
+	const toolCallResponse = `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"start_background_task","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		if _, withTools := body["tools"]; withTools {
+			w.Write([]byte(toolCallResponse))
+			return
+		}
+		w.Write([]byte(okResponse))
+	}))
+	defer server.Close()
+	client := New(Config{BaseURL: server.URL, Model: "m", APIKey: "k", Timeout: 10 * time.Second})
+	ctx := context.Background()
+
+	if _, err := client.Complete(ctx, []Message{{Role: "user", Content: "a"}}, tools, ForceToolCall()); err != nil {
+		t.Fatalf("forced with tools: %v", err)
+	}
+	if bodies[0]["tool_choice"] != "required" {
+		t.Fatalf("tool_choice with tools = %v, want required", bodies[0]["tool_choice"])
+	}
+	if _, err := client.Complete(ctx, []Message{{Role: "user", Content: "a"}}, nil, ForceToolCall()); err != nil {
+		t.Fatalf("forced without tools: %v", err)
+	}
+	if _, sent := bodies[1]["tool_choice"]; sent {
+		t.Fatalf("tool_choice sent on a tools-less forced call: %v", bodies[1]["tool_choice"])
+	}
+	if _, err := client.Complete(ctx, []Message{{Role: "user", Content: "a"}}, tools); err != nil {
+		t.Fatalf("plain: %v", err)
+	}
+	if bodies[2]["tool_choice"] != "auto" {
+		t.Fatalf("plain tool_choice = %v, want auto", bodies[2]["tool_choice"])
+	}
+}

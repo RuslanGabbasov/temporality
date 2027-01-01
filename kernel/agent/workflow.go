@@ -544,6 +544,11 @@ type ModelRequest struct {
 	// entry. Empty disables the hint. See the append-only invariant on the
 	// conversation history below.
 	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
+	// ForceToolCall demands a tool call from the provider (tool_choice:
+	// «required») instead of letting the model answer in prose. Set only by a
+	// corrective round that already saw the model ignore a direct instruction
+	// to act; a model that still refuses is reported, never trusted.
+	ForceToolCall bool `json:"force_tool_call,omitempty"`
 }
 
 type ToolRequest struct {

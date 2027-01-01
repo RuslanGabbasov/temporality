@@ -272,3 +272,27 @@ func mustJSON(v any) string {
 	raw, _ := json.Marshal(v)
 	return string(raw)
 }
+
+// The Messages surface names «at least one tool call» differently: the
+// harness's «required» must arrive as {"type":"any"}, not as an unknown value.
+func TestMessagesWireForcedToolCallMapsToAny(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"msg_2","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"get_weather","input":{}}],"stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer server.Close()
+	_, err := newMessagesClient(server.URL).Complete(context.Background(),
+		[]Message{{Role: "user", Content: "Weather?"}},
+		[]ToolDef{{Name: "get_weather", Description: "current weather", Parameters: map[string]any{"type": "object"}}},
+		ForceToolCall(),
+	)
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	choice := gotBody["tool_choice"].(map[string]any)
+	if choice["type"] != "any" || choice["disable_parallel_tool_use"] != true {
+		t.Fatalf("tool_choice = %v, want any with the parallel toggle", choice)
+	}
+}

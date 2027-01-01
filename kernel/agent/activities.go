@@ -1034,6 +1034,17 @@ func modelAttemptInfo(ctx context.Context) (int, string) {
 // callModelOnce is the single-shot model call: routing, the streaming path
 // with its watchdog salvage and the blocking fallback. CallModel wraps it
 // with the provider-risk corrective retry.
+// modelCallOptions carries the per-request wire hints of ModelRequest to the
+// llm client: the prompt-cache key and, for a corrective round, the demand
+// for a tool call instead of prose.
+func modelCallOptions(request ModelRequest) []llm.Option {
+	options := []llm.Option{llm.WithPromptCacheKey(request.PromptCacheKey)}
+	if request.ForceToolCall {
+		options = append(options, llm.ForceToolCall())
+	}
+	return options
+}
+
 func (a *Activities) callModelOnce(ctx context.Context, request ModelRequest) (llm.Completion, error) {
 	// A retried attempt is the frozen-host recovery path (see the workflow
 	attempt := 1
@@ -1198,7 +1209,7 @@ func (a *Activities) callModelOnce(ctx context.Context, request ModelRequest) (l
 				}
 			}
 			return false
-		}, llm.WithPromptCacheKey(request.PromptCacheKey))
+		}, modelCallOptions(request)...)
 		if streamErr == nil {
 			if err := guardCompletion(completion); err != nil {
 				return llm.Completion{}, a.routeFailure(ctx, request, routeProvider, routeProviderName, attempt, err)
@@ -1245,7 +1256,7 @@ func (a *Activities) callModelOnce(ctx context.Context, request ModelRequest) (l
 					}
 				}
 				return false
-			}, llm.WithPromptCacheKey(request.PromptCacheKey))
+			}, modelCallOptions(request)...)
 			if retryErr == nil {
 				// The retry answered, but the latency number must not hide the
 				// dead first attempt: the trace shows "3.5s" next to a turn that
@@ -1269,7 +1280,7 @@ func (a *Activities) callModelOnce(ctx context.Context, request ModelRequest) (l
 				}
 			}
 			a.emitModelAttempt(ctx, request, attempt, activityID, "stream_fallback", streamMs+retryMs, boundedAttemptError(retryErr))
-			completion, err := client.Complete(ctx, request.Messages, request.Tools, llm.WithPromptCacheKey(request.PromptCacheKey))
+			completion, err := client.Complete(ctx, request.Messages, request.Tools, modelCallOptions(request)...)
 			if err == nil {
 				completion.StreamFailed = true
 				completion.StreamMs = streamMs + retryMs
@@ -1295,7 +1306,7 @@ func (a *Activities) callModelOnce(ctx context.Context, request ModelRequest) (l
 			}
 		}
 		a.emitModelAttempt(ctx, request, attempt, activityID, "stream_fallback", streamMs, boundedAttemptError(streamErr))
-		completion, err := client.Complete(ctx, request.Messages, request.Tools, llm.WithPromptCacheKey(request.PromptCacheKey))
+		completion, err := client.Complete(ctx, request.Messages, request.Tools, modelCallOptions(request)...)
 		if err == nil {
 			completion.StreamFailed = true
 			completion.StreamMs = streamMs
@@ -1307,7 +1318,7 @@ func (a *Activities) callModelOnce(ctx context.Context, request ModelRequest) (l
 		}
 		return completion, a.routeFailure(ctx, request, routeProvider, routeProviderName, attempt, err)
 	}
-	completion, err := client.Complete(ctx, request.Messages, request.Tools, llm.WithPromptCacheKey(request.PromptCacheKey))
+	completion, err := client.Complete(ctx, request.Messages, request.Tools, modelCallOptions(request)...)
 	if err == nil {
 		err = guardCompletion(completion)
 		if err != nil {

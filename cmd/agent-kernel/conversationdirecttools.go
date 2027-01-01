@@ -490,8 +490,12 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 		// Корректирующий раунд: в историю уходит сам fabricated-ответ (чтобы
 		// модель видела, ЧТО отброшено) и прямой надж; доступны только
 		// launch-тулы — вопрос «что вы сделали?» уже решён, осталось запустить.
+		// tool_choice=required: с «auto» модель (mimo, инцидент 2027-01-01)
+		// отвечала на надж новой прозой с новым выдуманным id; провайдер обязан
+		// вернуть структурированный вызов, а не очередной рассказ о запуске.
 		repair := request
 		repair.Tools = launchTools
+		repair.ForceToolCall = true
 		repair.Messages = append(append(make([]llm.Message, 0, len(messages)+3), messages...),
 			llm.Message{Role: "assistant", Content: answer},
 			llm.Message{Role: "user", Content: launchGroundingNudge})

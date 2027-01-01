@@ -579,6 +579,20 @@ func WithPromptCacheKey(key string) Option {
 	return func(req *chatRequest) { req.PromptCacheKey = key }
 }
 
+// ForceToolCall demands at least one tool call from the provider
+// (OpenAI `tool_choice: "required"`; Anthropic `any`). It is the last resort
+// for a model that keeps answering in prose after a direct instruction to
+// act (incident 2027-01-01: two fabricated launch claims in a row). Without
+// tools the demand is contradictory wire traffic and a guaranteed 400, so the
+// option is a no-op there — the caller gets the plain call back.
+func ForceToolCall() Option {
+	return func(req *chatRequest) {
+		if len(req.Tools) > 0 {
+			req.ToolChoice = "required"
+		}
+	}
+}
+
 // streamOptions is the OpenAI streaming options object.
 type streamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
@@ -1377,14 +1391,6 @@ func (c *Client) once(ctx context.Context, payload []byte) (Completion, error) {
 	}
 	choice := decoded.Choices[0]
 	completion := Completion{Content: choice.Message.Content, Reasoning: choice.Message.ReasoningContent, Finish: choice.FinishReason}
-	// An empty completion is a provider failure, not a valid answer: 200 with
-	// no content, no tool calls and no reasoning (some providers do this
-	// sporadically under json_object mode or long prompts). Treating it as a
-	// transient error sends it down the retry ladder with backoff instead of
-	// surfacing an empty string to the model-facing caller.
-	if strings.TrimSpace(completion.Content) == "" && len(completion.ToolCalls) == 0 && strings.TrimSpace(completion.Reasoning) == "" {
-		return Completion{}, &transportError{err: fmt.Errorf("provider returned an empty completion (no content, tool calls or reasoning); body: %s", truncate(string(body), 400))}
-	}
 	for _, call := range choice.Message.ToolCalls {
 		// Salvage the call instead of failing the whole completion: one
 		// malformed arguments string must not lose the neighboring
@@ -1399,6 +1405,18 @@ func (c *Client) once(ctx context.Context, payload []byte) (Completion, error) {
 			ArgsRaw:   wire,
 			ArgsError: argsError,
 		})
+	}
+	// An empty completion is a provider failure, not a valid answer: 200 with
+	// no content, no tool calls and no reasoning (some providers do this
+	// sporadically under json_object mode or long prompts). Treating it as a
+	// transient error sends it down the retry ladder with backoff instead of
+	// surfacing an empty string to the model-facing caller. The tool calls must
+	// be collected BEFORE this check: a tool-call-only completion (empty
+	// content, no reasoning) is the normal shape of a forced tool round, not a
+	// provider failure — reading the still-empty slice here sent every such
+	// answer down three backoff retries and then rejected it.
+	if strings.TrimSpace(completion.Content) == "" && len(completion.ToolCalls) == 0 && strings.TrimSpace(completion.Reasoning) == "" {
+		return Completion{}, &transportError{err: fmt.Errorf("provider returned an empty completion (no content, tool calls or reasoning); body: %s", truncate(string(body), 400))}
 	}
 	if decoded.Usage != nil {
 		completion.Usage = decoded.Usage.toUsage()

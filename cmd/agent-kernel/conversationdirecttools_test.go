@@ -726,6 +726,11 @@ func TestUngroundedLaunchClaimEarnsRepairThenRealLaunch(t *testing.T) {
 	require.Contains(t, last.Content, "NO tool returned in this turn")
 	require.Equal(t, "assistant", repair.Messages[len(repair.Messages)-2].Role)
 	require.Contains(t, repair.Messages[len(repair.Messages)-2].Content, "bgtask-9b7e19e0278a57afcd8eb2cff9ec7bb8")
+	// Repair-раунд требует тул-кол от провайдера: с «auto» модель ответила на
+	// этот же надж новой прозой с новым выдуманным id (инцидент 2027-01-01).
+	require.True(t, repair.ForceToolCall, "the repair round must demand a tool call")
+	require.False(t, (*requests)[0].ForceToolCall, "ordinary rounds keep tool_choice auto")
+	require.False(t, (*requests)[2].ForceToolCall)
 	// Третий раунд — ответ по результату инструмента с реальным t-1.
 	require.Contains(t, (*requests)[2].Messages[len((*requests)[2].Messages)-1].Content, `"task_id":"t-1"`)
 }

@@ -327,6 +327,10 @@ func messagesRequestFromChat(cfg Config, req *chatRequest) *messagesRequest {
 			})
 		}
 		choice := map[string]any{"type": "auto"}
+		if req.ToolChoice == "required" {
+			// The Messages surface names «at least one tool call» differently.
+			choice["type"] = "any"
+		}
 		if req.ParallelToolCalls != nil && !*req.ParallelToolCalls {
 			choice["disable_parallel_tool_use"] = true
 		}
