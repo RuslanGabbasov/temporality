@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>ТЗ: Многооконность Temporality Desktop — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/multi-window.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/multi-window.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/multi-window.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="ТЗ: Многооконность Temporality Desktop — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/multi-window.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ТЗ: Многооконность Temporality Desktop — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/multi-window.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversation-runtime-improvement.html">ТЗ: Разделение Conversation Runtime и Task Runtime</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row active" href="multi-window.html">ТЗ: Многооконность Temporality Desktop</a>
+<a class="docs-nav-row" href="next-ux-audit.html">Аудит UI/UX Desktop-клиента Temporality</a>
+<a class="docs-nav-row" href="next-ux-refactoring.html">Техническое задание: капитальная переработка UI/UX Temporality Desktop</a>
+<a class="docs-nav-row" href="next-ux-refactoring2.html">Задача: капитальная переработка Temporality Desktop в рабочее место разработчика</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="universal-workstation-model-inventory.html">Этап 0: инвентаризация существующего кода для ТЗ «Единая модель исполнения»</a>
+<a class="docs-nav-row" href="universal-workstation-model.html">ТЗ: Единая модель исполнения на серверной и локальной Workstation в Temporality</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="user-attributes.html">Проброска инициатора задачи и атрибуты пользователя</a>
+<a class="docs-nav-row" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row" href="web-desktop-parity-v2.html">ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop</a>
+<a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<a class="docs-nav-row" href="worksession-improvments.html">ТЗ: Переработка Desktop-клиента Temporality в рабочее место разработчика</a>
+<a class="docs-nav-row" href="worksessions-stage0.html">Этап 0: исследование и план переработки Desktop по ТЗ worksessions.md</a>
+<a class="docs-nav-row" href="worksessions.html">ТЗ: Переработка Temporality Desktop — рабочее пространство разработчика на основе GitButler</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>ТЗ: Многооконность Temporality Desktop</h1>
+
+<h1 id="тз-многооконность-temporality-desktop"><a class="anchor" href="#тз-многооконность-temporality-desktop" aria-label="Section link">#</a>ТЗ: Многооконность Temporality Desktop</h1><h2 id="1-цель"><a class="anchor" href="#1-цель" aria-label="Section link">#</a>1. Цель</h2><p>Реализовать полноценную многооконность в Temporality Desktop, позволяющую пользователю одновременно работать с несколькими независимыми представлениями данных и процессов на одном или нескольких мониторах.</p>
+<p>Многооконность должна стать базовой возможностью настольного клиента, а не побочным эффектом запуска нескольких экземпляров приложения.</p>
+<p>Основные сценарии:</p>
+<ul>
+<li>Работа с двумя или несколькими WorkSession одновременно, размещёнными на разных мониторах.</li>
+<li>Открытие артефактов в отдельных окнах для изучения, редактирования и согласования.</li>
+<li>Просмотр диалогов, трасс и результатов работы агентов в отдельных окнах.</li>
+<li>Использование компактного окна наблюдения за ходом выполнения задач и состоянием агентов.</li>
+<li>Одновременное отображение нескольких представлений одной сущности.</li>
+<li>Сохранение расположения и состояния окон между запусками приложения.</li>
+</ul>
+<p><strong>Главный принцип:</strong> главное окно остаётся основным местом навигации и управления приложением. Дополнительные окна предназначены для работы с конкретными сущностями и специализированными представлениями. Они не должны превращаться в независимые копии всего приложения.</p>
+<h2 id="2-обязательное-исследование-существующей-реализации"><a class="anchor" href="#2-обязательное-исследование-существующей-реализации" aria-label="Section link">#</a>2. Обязательное исследование существующей реализации</h2><p>До внесения изменений необходимо изучить текущую архитектуру Desktop.</p>
+<p>Исследовать:</p>
+<ol>
+<li>Технологию создания и управления окнами в текущем приложении.</li>
+<li>Текущую систему маршрутизации и навигации.</li>
+<li>Механизмы хранения состояния интерфейса.</li>
+<li>Существующую модель взаимодействия frontend с backend и агентским ядром.</li>
+<li>Существующие механизмы подписки на события и обновления данных.</li>
+<li>Реализацию открытия диалогов, артефактов, трасс и других сущностей.</li>
+<li>Механизмы авторизации и передачи пользовательского контекста между окнами.</li>
+<li>Особенности используемого Tauri-приложения на macOS и Windows.</li>
+</ol>
+<p>Нужно определить, какие существующие механизмы можно переиспользовать.</p>
+<p>Не создавать новую систему маршрутизации, хранения состояния, обмена событиями или доступа к данным, если соответствующая инфраструктура уже существует.</p>
+<p>По результатам исследования составить короткую карту изменений: какие существующие компоненты расширяются, какие новые компоненты действительно необходимы.</p>
+<h2 id="3-модель-окон"><a class="anchor" href="#3-модель-окон" aria-label="Section link">#</a>3. Модель окон</h2><p>Предусмотреть три основных типа окон.</p>
+<h3 id="31-главное-окно-приложения"><a class="anchor" href="#31-главное-окно-приложения" aria-label="Section link">#</a>3.1. Главное окно приложения</h3><p>Главное окно сохраняет существующую иерархию навигации и является основным местом управления Temporality.</p>
+<p>В нём пользователь:</p>
+<ul>
+<li>Просматривает и переключает WorkSession.</li>
+<li>Создаёт и открывает рабочие сессии.</li>
+<li>Управляет агентами и задачами.</li>
+<li>Просматривает общую картину изменений.</li>
+<li>Открывает сущности в дополнительных окнах.</li>
+<li>Получает уведомления и запросы на вмешательство.</li>
+</ul>
+<p>Главное окно не должно терять функциональность при открытии дополнительных окон.</p>
+<h3 id="32-окна-сущностей"><a class="anchor" href="#32-окна-сущностей" aria-label="Section link">#</a>3.2. Окна сущностей</h3><p>Окно сущности представляет собой отдельное представление конкретного объекта системы.</p>
+<p>Возможные типы:</p>
+<ul>
+<li>Артефакт.</li>
+<li>Диалог с агентом.</li>
+<li>Трасса выполнения Agent Run.</li>
+<li>Изменения и diff.</li>
+<li>Результат выполнения задачи.</li>
+<li>Другие сущности, для которых отдельное окно имеет практический смысл.</li>
+</ul>
+<p>Каждое окно должно иметь собственный маршрут и идентификатор открытой сущности.</p>
+<p>Окно должно открывать полноценное представление соответствующей сущности, а не просто копию участка главного окна с искусственно обрезанной навигацией.</p>
+<p>При этом в нём не требуется дублировать глобальную навигацию приложения.</p>
+<h3 id="33-окна-наблюдения"><a class="anchor" href="#33-окна-наблюдения" aria-label="Section link">#</a>3.3. Окна наблюдения</h3><p>Предусмотреть возможность создания компактных окон для постоянного наблюдения за выбранными процессами.</p>
+<p>Примеры:</p>
+<ul>
+<li>Общий прогресс активных задач.</li>
+<li>Состояние работающих агентов.</li>
+<li>Ход выполнения конкретного Agent Run.</li>
+<li>Ожидающие решения пользователя.</li>
+<li>Значимые события в выбранных WorkSession.</li>
+</ul>
+<p>Такие окна должны занимать минимум экранного пространства и позволять быстро оценивать ситуацию без переключения в основное приложение.</p>
+<p>Не превращать их в полноценные аналитические панели с большим количеством графиков и показателей.</p>
+<p>Важнее всего — понятный текущий статус, прогресс и наличие событий, требующих внимания.</p>
+<h2 id="4-открытие-дополнительных-окон"><a class="anchor" href="#4-открытие-дополнительных-окон" aria-label="Section link">#</a>4. Открытие дополнительных окон</h2><p>Предусмотреть единый механизм открытия сущности в отдельном окне.</p>
+<p>Основные способы:</p>
+<ul>
+<li>Контекстное действие «Открыть в новом окне».</li>
+<li>Специальная команда или действие в интерфейсе сущности.</li>
+<li>Открытие из уведомления или события.</li>
+<li>Открытие из списка результатов работы агента.</li>
+<li>Открытие через системные действия интерфейса, если это естественно для конкретной платформы.</li>
+</ul>
+<p>Не все переходы должны автоматически создавать новые окна. Обычная навигация внутри главного окна должна продолжать работать как раньше.</p>
+<p>Для каждой сущности определить разумное поведение по умолчанию:</p>
+<ul>
+<li>Открыть в текущем окне.</li>
+<li>Открыть в новом окне.</li>
+<li>При необходимости повторно использовать уже открытое окно.</li>
+</ul>
+<p>Не создавать дублирующие окна автоматически при каждом повторном нажатии на один и тот же элемент.</p>
+<p>Вместе с тем пользователь должен иметь возможность намеренно открыть одну сущность в нескольких окнах.</p>
+<h2 id="5-независимость-окон-и-общее-состояние"><a class="anchor" href="#5-независимость-окон-и-общее-состояние" aria-label="Section link">#</a>5. Независимость окон и общее состояние</h2><p>Каждое окно имеет собственное локальное состояние интерфейса:</p>
+<ul>
+<li>Текущая сущность и маршрут.</li>
+<li>Выбранное представление.</li>
+<li>Прокрутка и позиция просмотра.</li>
+<li>Размер и положение окна.</li>
+<li>Развёрнутое состояние.</li>
+<li>Локальные настройки отображения.</li>
+</ul>
+<p>При этом данные приложения остаются общими.</p>
+<p>Например, если пользователь согласовал артефакт в одном окне, другое окно с этим артефактом должно получить обновление.</p>
+<p>Если агент завершил работу, информация об этом должна появиться во всех соответствующих представлениях.</p>
+<p>Если пользователь переключил WorkSession в главном окне, дополнительные окна не должны самопроизвольно переключать свой контекст.</p>
+<p><strong>Окна независимы по состоянию представления, но не являются независимыми экземплярами данных или процессов.</strong></p>
+<p>Не допускать ситуации, когда разные окна показывают противоречащие друг другу состояния одной сущности из-за отсутствия синхронизации.</p>
+<p>Для редактируемых сущностей использовать существующие механизмы контроля конкурентных изменений, версионирования и сохранения. Не вводить собственную систему разрешения конфликтов специально для окон.</p>
+<h2 id="6-работа-с-worksession"><a class="anchor" href="#6-работа-с-worksession" aria-label="Section link">#</a>6. Работа с WorkSession</h2><p>Особенно важен сценарий одновременной работы с несколькими рабочими сессиями.</p>
+<p>Пользователь должен иметь возможность:</p>
+<ol>
+<li>Открыть WorkSession A в главном окне.</li>
+<li>Открыть WorkSession B в отдельном окне.</li>
+<li>Разместить окна на разных мониторах.</li>
+<li>Независимо просматривать агентов, изменения и диалоги каждой сессии.</li>
+<li>Переключаться между ними без потери локального состояния интерфейса.</li>
+</ol>
+<p>Каждое дополнительное окно должно сохранять собственную привязку к выбранной сущности и рабочему контексту.</p>
+<p>Открытие WorkSession в дополнительном окне не должно создавать новую WorkSession или новый Agent Run.</p>
+<p>Многооконность не должна менять ранее определённую модель WorkSession, Workstation и Agent Run.</p>
+<h2 id="7-окна-артефактов"><a class="anchor" href="#7-окна-артефактов" aria-label="Section link">#</a>7. Окна артефактов</h2><p>Отдельно проработать сценарии работы с артефактами.</p>
+<p>Например:</p>
+<ul>
+<li>Пользователь работает в основной WorkSession.</li>
+<li>Агент подготовил документ или другой артефакт.</li>
+<li>Пользователь открывает его в отдельном окне.</li>
+<li>В основном окне продолжает наблюдать за агентами и другими изменениями.</li>
+<li>В отдельном окне изучает документ, оставляет замечания или выполняет согласование.</li>
+</ul>
+<p>Окно артефакта должно поддерживать все предусмотренные для него операции.</p>
+<p>Возможность открыть артефакт отдельно не должна зависеть от того, какое представление в этот момент открыто в главном окне.</p>
+<p>Если для артефакта существуют несколько режимов просмотра, редактирования или согласования, предусмотреть их использование в отдельном окне.</p>
+<h2 id="8-окна-наблюдения-за-прогрессом"><a class="anchor" href="#8-окна-наблюдения-за-прогрессом" aria-label="Section link">#</a>8. Окна наблюдения за прогрессом</h2><p>Реализовать компактное представление, которое можно оставить открытым на отдельном мониторе.</p>
+<p>Оно должно давать ответ на несколько вопросов:</p>
+<ul>
+<li>Какие задачи сейчас выполняются?</li>
+<li>Какие агенты активны?</li>
+<li>Какой у них текущий статус?</li>
+<li>Есть ли заметный прогресс?</li>
+<li>Есть ли запросы, требующие вмешательства пользователя?</li>
+<li>Какие задачи завершились или столкнулись с проблемой?</li>
+</ul>
+<p>Не показывать подробные технические трассы и внутренние события по умолчанию.</p>
+<p>По нажатию на элемент пользователь должен иметь возможность перейти к соответствующей сущности в главном или отдельном окне.</p>
+<p>Это представление должно использовать существующие данные и события системы. Не создавать отдельный механизм мониторинга агентских циклов.</p>
+<h2 id="9-управление-окнами"><a class="anchor" href="#9-управление-окнами" aria-label="Section link">#</a>9. Управление окнами</h2><p>Обеспечить стандартное поведение настольного приложения:</p>
+<ul>
+<li>Перемещение окон между мониторами.</li>
+<li>Изменение размеров.</li>
+<li>Сворачивание и разворачивание.</li>
+<li>Закрытие отдельного окна без закрытия приложения.</li>
+<li>Независимое расположение окон.</li>
+<li>Корректное поведение при подключении и отключении мониторов.</li>
+<li>Восстановление окон после перезапуска.</li>
+</ul>
+<p>При восстановлении расположения учитывать, что ранее использовавшийся монитор может быть отключён или иметь другое разрешение.</p>
+<p>В таком случае окно должно открываться на доступном экране с разумными размерами и положением.</p>
+<p>Не допускать появления окон за пределами видимой области рабочего стола.</p>
+<h2 id="10-сохранение-состояния"><a class="anchor" href="#10-сохранение-состояния" aria-label="Section link">#</a>10. Сохранение состояния</h2><p>Предусмотреть сохранение конфигурации окон:</p>
+<ul>
+<li>Тип окна.</li>
+<li>Открытая сущность.</li>
+<li>Размер.</li>
+<li>Положение.</li>
+<li>Состояние развёрнутости.</li>
+<li>При необходимости — локальные параметры отображения.</li>
+</ul>
+<p>При повторном запуске приложения восстанавливать рабочее расположение окон.</p>
+<p>Восстановление должно быть устойчивым к изменению конфигурации мониторов.</p>
+<p>Не восстанавливать автоматически окна для сущностей, которые больше недоступны пользователю или были удалены, без понятной обработки такой ситуации.</p>
+<p>Не допускать создания множества одинаковых окон при повторных запусках.</p>
+<h2 id="11-техническая-архитектура"><a class="anchor" href="#11-техническая-архитектура" aria-label="Section link">#</a>11. Техническая архитектура</h2><p>Предпочтительно использовать штатные возможности Tauri для управления несколькими окнами.</p>
+<p>Нужно предусмотреть:</p>
+<ul>
+<li>Создание и закрытие окон из главного окна.</li>
+<li>Передачу параметров маршрута при создании окна.</li>
+<li>Уникальные идентификаторы окон.</li>
+<li>Передачу событий между окнами.</li>
+<li>Получение актуальных данных из существующих источников.</li>
+<li>Обработку закрытия окна и освобождение связанных ресурсов.</li>
+<li>Восстановление окон после перезапуска.</li>
+</ul>
+<p>Не передавать между окнами большие объёмы данных, если можно передать идентификатор сущности и получить актуальное состояние из существующего источника.</p>
+<p>Не создавать отдельную копию серверного состояния в каждом окне.</p>
+<p>Для обмена событиями использовать существующие механизмы приложения. Если их недостаточно, расширить их минимально необходимым образом.</p>
+<p>Особое внимание уделить корректной работе подписок: закрытое окно не должно оставлять активные подписки, обработчики или фоновые задачи, которые больше не нужны.</p>
+<h2 id="12-авторизация-и-безопасность"><a class="anchor" href="#12-авторизация-и-безопасность" aria-label="Section link">#</a>12. Авторизация и безопасность</h2><p>Дополнительные окна должны работать в том же пользовательском контексте, что и главное приложение.</p>
+<p>Не создавать отдельные сессии авторизации на каждое окно.</p>
+<p>Не допускать обхода существующих проверок доступа к сущностям через передачу их идентификаторов между окнами.</p>
+<p>Окно должно получать только те данные и выполнять только те операции, которые разрешены текущему пользователю.</p>
+<p>Закрытие окна не должно отзывать полномочия или останавливать Agent Run.</p>
+<h2 id="13-требования-к-интерфейсу"><a class="anchor" href="#13-требования-к-интерфейсу" aria-label="Section link">#</a>13. Требования к интерфейсу</h2><p>Многооконность должна органично вписываться в существующий визуальный язык Temporality.</p>
+<p>Не создавать отдельный дизайн для каждого окна без необходимости.</p>
+<p>При этом окна разных типов могут иметь различную компоновку, соответствующую назначению.</p>
+<p>Основные требования:</p>
+<ul>
+<li>Не дублировать глобальную навигацию в дополнительных окнах.</li>
+<li>Не перегружать окна служебными элементами.</li>
+<li>Не добавлять декоративные заголовки и панели только ради обозначения типа окна.</li>
+<li>Сохранять компактность интерфейса.</li>
+<li>Использовать уже существующие компоненты и представления.</li>
+<li>Не ухудшать интерфейс главного окна ради поддержки дополнительных окон.</li>
+</ul>
+<p>Дополнительное окно должно выглядеть как естественная часть приложения, а не как отдельное приложение внутри приложения.</p>
+<h2 id="14-сценарии-приёмочного-тестирования"><a class="anchor" href="#14-сценарии-приёмочного-тестирования" aria-label="Section link">#</a>14. Сценарии приёмочного тестирования</h2><h3 id="сценарий-1-две-worksession-на-двух-мониторах"><a class="anchor" href="#сценарий-1-две-worksession-на-двух-мониторах" aria-label="Section link">#</a>Сценарий 1. Две WorkSession на двух мониторах</h3><ol>
+<li>Открыть WorkSession A в главном окне.</li>
+<li>Открыть WorkSession B в отдельном окне.</li>
+<li>Разместить их на разных мониторах.</li>
+<li>Запустить агента в каждой сессии.</li>
+<li>Убедиться, что оба цикла выполняются независимо.</li>
+<li>Переключаться между окнами и проверять актуальность данных.</li>
+</ol>
+<p>Ожидаемый результат: оба рабочих пространства функционируют независимо, не мешая друг другу.</p>
+<h3 id="сценарий-2-согласование-артефакта"><a class="anchor" href="#сценарий-2-согласование-артефакта" aria-label="Section link">#</a>Сценарий 2. Согласование артефакта</h3><ol>
+<li>Открыть WorkSession.</li>
+<li>Перейти к подготовленному агентом артефакту.</li>
+<li>Открыть артефакт в отдельном окне.</li>
+<li>Продолжить работу в главном окне.</li>
+<li>Изменить или согласовать артефакт.</li>
+<li>Проверить обновление данных в других открытых представлениях.</li>
+</ol>
+<p>Ожидаемый результат: работа с артефактом не блокирует основное рабочее пространство, изменения синхронизируются.</p>
+<h3 id="сценарий-3-окно-наблюдения"><a class="anchor" href="#сценарий-3-окно-наблюдения" aria-label="Section link">#</a>Сценарий 3. Окно наблюдения</h3><ol>
+<li>Запустить несколько Agent Run.</li>
+<li>Открыть компактное окно наблюдения.</li>
+<li>Разместить его на дополнительном мониторе.</li>
+<li>Переключать WorkSession в главном окне.</li>
+<li>Проверить отображение прогресса и значимых событий.</li>
+</ol>
+<p>Ожидаемый результат: окно продолжает показывать актуальное состояние без необходимости держать открытую конкретную WorkSession.</p>
+<h3 id="сценарий-4-одна-сущность-в-двух-окнах"><a class="anchor" href="#сценарий-4-одна-сущность-в-двух-окнах" aria-label="Section link">#</a>Сценарий 4. Одна сущность в двух окнах</h3><ol>
+<li>Открыть артефакт в отдельном окне.</li>
+<li>Открыть тот же артефакт ещё в одном окне.</li>
+<li>Изменить его в первом окне.</li>
+<li>Проверить обновление второго окна.</li>
+<li>Проверить корректность конкурентного редактирования в соответствии с существующей моделью данных.</li>
+</ol>
+<p>Ожидаемый результат: не возникает неконтролируемого расхождения состояния.</p>
+<h3 id="сценарий-5-перезапуск-приложения"><a class="anchor" href="#сценарий-5-перезапуск-приложения" aria-label="Section link">#</a>Сценарий 5. Перезапуск приложения</h3><ol>
+<li>Открыть несколько окон разных типов.</li>
+<li>Разместить их на разных мониторах.</li>
+<li>Закрыть и повторно запустить приложение.</li>
+<li>Проверить восстановление конфигурации.</li>
+</ol>
+<p>Ожидаемый результат: пользователь возвращается к прежнему расположению рабочих окон.</p>
+<h3 id="сценарий-6-отключение-монитора"><a class="anchor" href="#сценарий-6-отключение-монитора" aria-label="Section link">#</a>Сценарий 6. Отключение монитора</h3><ol>
+<li>Открыть несколько окон.</li>
+<li>Отключить монитор, на котором находится дополнительное окно.</li>
+<li>Проверить поведение приложения.</li>
+<li>Перезапустить приложение.</li>
+</ol>
+<p>Ожидаемый результат: все окна остаются доступными, невидимые окна возвращаются на доступный монитор.</p>
+<h3 id="сценарий-7-закрытие-дополнительного-окна"><a class="anchor" href="#сценарий-7-закрытие-дополнительного-окна" aria-label="Section link">#</a>Сценарий 7. Закрытие дополнительного окна</h3><ol>
+<li>Запустить Agent Run.</li>
+<li>Открыть его трассу в отдельном окне.</li>
+<li>Закрыть окно трассы.</li>
+<li>Проверить выполнение Agent Run.</li>
+</ol>
+<p>Ожидаемый результат: закрытие окна не влияет на агентский цикл и остальные окна.</p>
+<h2 id="15-этапы-реализации"><a class="anchor" href="#15-этапы-реализации" aria-label="Section link">#</a>15. Этапы реализации</h2><h3 id="этап-1-исследование-и-базовая-инфраструктура"><a class="anchor" href="#этап-1-исследование-и-базовая-инфраструктура" aria-label="Section link">#</a>Этап 1. Исследование и базовая инфраструктура</h3><ul>
+<li>Изучить текущую реализацию Tauri.</li>
+<li>Определить механизм создания дополнительных окон.</li>
+<li>Реализовать общий механизм управления окнами.</li>
+<li>Реализовать передачу маршрутов и идентификаторов сущностей.</li>
+<li>Реализовать обмен событиями и синхронизацию данных.</li>
+</ul>
+<h3 id="этап-2-окна-сущностей"><a class="anchor" href="#этап-2-окна-сущностей" aria-label="Section link">#</a>Этап 2. Окна сущностей</h3><ul>
+<li>Реализовать открытие артефактов.</li>
+<li>Реализовать открытие диалогов и трасс.</li>
+<li>Добавить контекстные действия для открытия в отдельном окне.</li>
+<li>Проверить независимость состояния окон.</li>
+</ul>
+<h3 id="этап-3-окна-worksession-и-наблюдения"><a class="anchor" href="#этап-3-окна-worksession-и-наблюдения" aria-label="Section link">#</a>Этап 3. Окна WorkSession и наблюдения</h3><ul>
+<li>Реализовать открытие WorkSession в отдельном окне.</li>
+<li>Реализовать компактное окно наблюдения за агентами и задачами.</li>
+<li>Проверить работу с несколькими мониторами.</li>
+</ul>
+<h3 id="этап-4-сохранение-и-восстановление"><a class="anchor" href="#этап-4-сохранение-и-восстановление" aria-label="Section link">#</a>Этап 4. Сохранение и восстановление</h3><ul>
+<li>Реализовать сохранение расположения окон.</li>
+<li>Реализовать восстановление после перезапуска.</li>
+<li>Обработать изменение конфигурации мониторов.</li>
+<li>Проверить очистку ресурсов при закрытии окон.</li>
+</ul>
+<h2 id="16-критерии-завершения"><a class="anchor" href="#16-критерии-завершения" aria-label="Section link">#</a>16. Критерии завершения</h2><p>Работа считается завершённой, если:</p>
+<ol>
+<li>Приложение поддерживает несколько одновременно открытых окон.</li>
+<li>Главное окно остаётся основным местом навигации.</li>
+<li>Дополнительные окна могут отображать разные WorkSession.</li>
+<li>Артефакты можно открывать и согласовывать в отдельных окнах.</li>
+<li>Доступно компактное окно наблюдения за ходом выполнения задач.</li>
+<li>Состояние сущностей синхронизируется между окнами.</li>
+<li>Закрытие окна не влияет на выполнение Agent Run.</li>
+<li>Окна можно размещать на разных мониторах.</li>
+<li>Расположение окон восстанавливается после перезапуска.</li>
+<li>Реализация использует существующие механизмы приложения и не создаёт параллельную инфраструктуру.</li>
+</ol>
+<h2 id="17-требования-к-результату-работы-агента"><a class="anchor" href="#17-требования-к-результату-работы-агента" aria-label="Section link">#</a>17. Требования к результату работы агента</h2><p>Не ограничиваться реализацией технической возможности открыть второе окно.</p>
+<p>Нужно реализовать законченный пользовательский сценарий многооконной работы.</p>
+<p>В отчёте указать:</p>
+<ul>
+<li>Какие существующие механизмы были переиспользованы.</li>
+<li>Какие компоненты были изменены и добавлены.</li>
+<li>Как устроено взаимодействие окон.</li>
+<li>Как обеспечивается синхронизация данных.</li>
+<li>Как сохраняется и восстанавливается состояние.</li>
+<li>Какие сценарии проверены на macOS и Windows.</li>
+<li>Какие ограничения текущей архитектуры обнаружены.</li>
+</ul>
+<p>Если в процессе исследования выяснится, что отдельные требования конфликтуют с существующей архитектурой, сначала описать конфликт и предложить минимальное решение, не создавая параллельную систему.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="living-skills.html"><small>← Назад</small><strong>Living Skills — эволюционирующие capabilities в Temporality</strong></a>
+    <a class="pager-next" href="next-ux-audit.html"><small>Далее →</small><strong>Аудит UI/UX Desktop-клиента Temporality</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
