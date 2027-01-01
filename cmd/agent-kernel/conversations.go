@@ -326,6 +326,13 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	// транзакцией (§8.4): разрыв между ними и был корнем вечных
 	// зомби-«processing», блокировавших разговор.
 	if _, _, err := store.CompleteConversationTurnResponse(ctx, turn.ID, response); err != nil {
+		if errors.Is(err, workspace.ErrMessageSuperseded) {
+			// Вопрос вытеснили правкой, пока ход отвечал: ответ не публикуется,
+			// ход закрывается терминально — recovery-скан его не перезапустит.
+			_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnCancelled, "question superseded by an edit")
+			d.log.Info("web conversation turn superseded by edit", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID)
+			return
+		}
 		_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnRetryableFailed, err.Error())
 		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
 		d.log.Warn("web conversation turn response", "conversation", conversation.ID, "message", message.ID, "error", err)
@@ -935,10 +942,14 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 	// «Я не могу исправить сообщение в чате, чтобы перезапустить цикл
 	// разговора с этого шага, как это сделано сейчас во всех харнесах.»
 	//
-	// Правка переписывает текст сообщения, всё ПОСЛЕ него уходит из активной
-	// ветки (и из ленты, и из контекста модели), и ход запускается заново —
-	// ровно с этого шага. История не удаляется: вытесненные сообщения остаются
-	// в базе и видны через ListAllConversationMessages.
+	// При перезапуске правка порождает НОВЫЙ шаг: старое сообщение целиком —
+	// с его ходом и ответом — вытесняется вместе с хвостом, и добавляется
+	// свежее сообщение с исправленным текстом. Переиспользовать ту же строку
+	// нельзя: у сообщения может быть только один ход (UNIQUE
+	// conversation_id+message_id), и второй ход бы молча не запустился.
+	// Без перезапуска текст переписывается на месте. История не удаляется:
+	// вытесненные сообщения остаются в базе и видны через
+	// ListAllConversationMessages.
 	mux.HandleFunc("PATCH /v1/conversations/{id}/messages/{messageID}", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleWriter) {
 			return
@@ -980,15 +991,6 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeError(w, http.StatusUnprocessableEntity, errors.New("content must be the new message text"))
 			return
 		}
-		edited, err := store.UpdateConversationMessageContent(r.Context(), conversation.ID, messageID, requestUserID(r), req.Content)
-		if err != nil {
-			if errors.Is(err, workspace.ErrMessageNotEditable) {
-				writeError(w, http.StatusUnprocessableEntity, err)
-				return
-			}
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
 		// По умолчанию разговор перезапускается с этого шага: человек правит
 		// сообщение именно затем, чтобы получить другой ответ на него.
 		restart := true
@@ -999,50 +1001,117 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 		if req.SupersedeAfter != nil {
 			supersede = *req.SupersedeAfter
 		}
-		superseded := 0
-		if supersede {
-			superseded, err = store.SupersedeConversationMessagesAfter(r.Context(), conversation.ID, edited.Sequence)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, err)
-				return
-			}
-		}
 		// Идущий ход по этому сообщению обрывается: его ответ относится к
 		// прежней формулировке и в новую ветку не нужен.
 		if turns != nil {
 			turns.cancelTurn(conversation.ID, messageID)
 		}
-		if !restart {
+		superseded := 0
+		if restart {
+			// Перезапуск порождает НОВЫЙ шаг разговора: старая строка целиком —
+			// вместе с её ходом и ответом — уходит в историю вместе с хвостом.
+			// Переиспользовать ту же строку нельзя: у сообщения только один ход
+			// (UNIQUE conversation_id+message_id — второй не создать, а завершённый
+			// диспетчер не может claim'нуть), и детерминированный ID ответа
+			// столкнулся бы с вытесненным старым. Именно так правка переставала
+			// запускать разговор: ход молча не стартовал, сообщение зависало в
+			// «queued» без ответа.
+			var err error
+			superseded, err = store.SupersedeConversationMessagesAfter(r.Context(), conversation.ID, previous.Sequence-1)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+		} else {
+			// Правка формулировки без перезапуска: текст переписывается на месте,
+			// хвост после него вытесняется — инвариант «сообщение → ход → ответ»
+			// не задет.
+			edited, err := store.UpdateConversationMessageContent(r.Context(), conversation.ID, messageID, requestUserID(r), req.Content)
+			if err != nil {
+				if errors.Is(err, workspace.ErrMessageNotEditable) {
+					writeError(w, http.StatusUnprocessableEntity, err)
+					return
+				}
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			if supersede {
+				superseded, err = store.SupersedeConversationMessagesAfter(r.Context(), conversation.ID, edited.Sequence)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, err)
+					return
+				}
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"message": edited, "superseded": superseded, "restarted": false})
 			return
 		}
-		// Новый ход по тому же сообщению. Прежний ответ уже вытеснен, поэтому
-		// поиск «ответ уже есть» его не находит — модель отвечает заново.
-		turn, _, turnErr := store.CreateConversationTurn(r.Context(), &workspace.ConversationTurn{
-			ID:              stableConversationMessageID("turn-reedit", conversation.ID, edited.ID),
+		// Новый шаг: свежее сообщение человека с исправленным текстом —
+		// дальше ровно тот же путь, что у POST /messages: ход, диспетчер, ответ.
+		now := time.Now().UTC()
+		metadata := map[string]any{}
+		if len(previous.Metadata) > 0 {
+			_ = json.Unmarshal(previous.Metadata, &metadata)
+		}
+		metadata["edited_at"] = now.Format(time.RFC3339Nano)
+		metadata["edited_from"] = previous.ID
+		rawMetadata, err := json.Marshal(metadata)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		nextID := "msg-" + stableConversationKey("chat-edit", conversation.ID, previous.ID, string(req.Content))
+		next := workspace.ConversationMessage{
+			ID:              nextID,
+			OrganizationID:  previous.OrganizationID,
 			ConversationID:  conversation.ID,
-			MessageID:       edited.ID,
-			Sequence:        edited.Sequence,
-			ThroughSeq:      edited.Sequence,
+			ParentMessageID: previous.ParentMessageID,
+			SenderType:      "human",
+			SenderID:        previous.SenderID,
+			MessageType:     previous.MessageType,
+			Content:         req.Content,
+			Attachments:     previous.Attachments,
+			Source:          previous.Source,
+			SourceMessageID: nextID,
+			SourceThreadID:  previous.SourceThreadID,
+			Status:          "received",
+			Metadata:        rawMetadata,
+		}
+		created, duplicate, err := store.AppendConversationMessage(r.Context(), &next)
+		if err != nil {
+			writeConversationError(w, err)
+			return
+		}
+		// Повтор той же правки (ответ на первую попытку потерялся): шаг уже
+		// заведён, его ходом владеет первый запрос — дублировать запуск нельзя.
+		if duplicate {
+			writeJSON(w, http.StatusOK, map[string]any{"message": created, "superseded": superseded, "restarted": false, "duplicate": true})
+			return
+		}
+		turn, _, turnErr := store.CreateConversationTurn(r.Context(), &workspace.ConversationTurn{
+			ID:              stableConversationMessageID("turn", conversation.ID, created.ID),
+			ConversationID:  conversation.ID,
+			MessageID:       created.ID,
+			Sequence:        created.Sequence,
+			ThroughSeq:      created.Sequence,
 			Status:          workspace.TurnQueued,
 			ContextVersion:  1,
-			ContextSnapshot: buildTurnContext(r.Context(), store, conversation, edited),
+			ContextSnapshot: buildTurnContext(r.Context(), store, conversation, created),
 		})
 		if turnErr != nil {
 			writeError(w, http.StatusInternalServerError, turnErr)
 			return
 		}
 		if turns == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"message": edited, "turn": turn, "superseded": superseded, "restarted": false})
+			writeJSON(w, http.StatusOK, map[string]any{"message": created, "turn": turn, "superseded": superseded, "restarted": false})
 			return
 		}
-		if err := store.SetConversationMessageStatus(r.Context(), edited.ID, "queued"); err != nil {
+		if err := store.SetConversationMessageStatus(r.Context(), created.ID, "queued"); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		edited.Status = "queued"
-		turns.dispatch(conversation, edited)
-		writeJSON(w, http.StatusOK, map[string]any{"message": edited, "turn": turn, "superseded": superseded, "restarted": true})
+		created.Status = "queued"
+		turns.dispatch(conversation, created)
+		writeJSON(w, http.StatusOK, map[string]any{"message": created, "turn": turn, "superseded": superseded, "restarted": true})
 	})
 	mux.HandleFunc("POST /v1/conversations/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleWriter) {

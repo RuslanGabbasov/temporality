@@ -14,14 +14,18 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/temporality-project/temporality/controlplane"
+	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -117,7 +121,8 @@ func TestEditConversationMessageRefusesAgentAndForeign(t *testing.T) {
 	require.Error(t, err, "испорченное содержимое не принимается")
 }
 
-// Сообщение человека другого пользователя не правится даже через маршрут.
+// Сообщение человека другого пользователя не правится даже через маршрут;
+// правка БЕЗ перезапуска переписывает текст на месте.
 func TestEditMessageRouteChecksOwnership(t *testing.T) {
 	store := newMemoryConversationStore()
 	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "user-1", Status: "active"}
@@ -146,7 +151,8 @@ func TestEditMessageRouteChecksOwnership(t *testing.T) {
 	recorder := patch("stranger-token", `{"content":{"text":"подмена"}}`)
 	require.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
 
-	// Владелец — правит.
+	// Владелец правит с перезапуском (по умолчанию): старый шаг вытесняется,
+	// в активной ветке появляется НОВОЕ сообщение с исправленным текстом.
 	recorder = patch("owner-token", `{"content":{"text":"исправлено"}}`)
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 
@@ -156,20 +162,27 @@ func TestEditMessageRouteChecksOwnership(t *testing.T) {
 		Restarted  bool                          `json:"restarted"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+	require.NotEqual(t, "m1", response.Message.ID, "перезапуск порождает новый шаг, а не переписывает старую строку")
 	require.JSONEq(t, `{"text":"исправлено"}`, string(response.Message.Content))
-	require.Equal(t, workspace.MessageStatusEdited, response.Message.Status)
-	// Ходы в этом ядре не запущены, поэтому честно restarted=false, а не
-	// притворный успех.
-	require.False(t, response.Restarted)
+	require.False(t, response.Restarted, "ходы в этом ядре не запущены — честно restarted=false")
+	var metadata map[string]any
+	require.NoError(t, json.Unmarshal(response.Message.Metadata, &metadata))
+	require.Equal(t, "m1", metadata["edited_from"], "новый шаг помнит, какое сообщение он исправляет")
+	require.NotEmpty(t, metadata["edited_at"])
 
-	// Чужое сообщение не правится: подмена не применилась.
-	stored, err := store.GetConversationMessage(context.Background(), "conv-1", "m1")
+	// Старое сообщение вытеснено, но не удалено: история сохранена.
+	old, err := store.GetConversationMessage(context.Background(), "conv-1", "m1")
 	require.NoError(t, err)
-	require.JSONEq(t, `{"text":"исправлено"}`, string(stored.Content))
+	require.Equal(t, workspace.MessageStatusSuperseded, old.Status)
+	require.JSONEq(t, `{"text":"вопрос"}`, string(old.Content), "старая формулировка не переписывалась")
+	active, err := store.ListConversationMessages(context.Background(), "conv-1", 0, 100)
+	require.NoError(t, err)
+	require.Len(t, active, 1)
+	require.Equal(t, response.Message.ID, active[0].ID)
 
 	// Ответ агента через маршрут тоже не правится.
 	_, _, err = store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
-		ID: "a1", ConversationID: "conv-1", SenderType: "agent",
+		ID: "a1", ConversationID: "conv-1", ParentMessageID: response.Message.ID, SenderType: "agent",
 		MessageType: "text", Content: json.RawMessage(`{"text":"ответ"}`), Status: "completed",
 	})
 	require.NoError(t, err)
@@ -178,6 +191,36 @@ func TestEditMessageRouteChecksOwnership(t *testing.T) {
 	recorder = httptest.NewRecorder()
 	handler.ServeHTTP(recorder, req)
 	require.Equal(t, http.StatusUnprocessableEntity, recorder.Code, recorder.Body.String())
+}
+
+// Правка БЕЗ перезапуска переписывает текст на месте: инвариант
+// «сообщение → ход → ответ» не задет.
+func TestEditMessageRouteWithoutRestartEditsInPlace(t *testing.T) {
+	store := newMemoryConversationStore()
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "user-1", Status: "active"}
+	require.NoError(t, store.CreateConversation(context.Background(), &conversation))
+	_, _, err := store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: "m1", ConversationID: "conv-1", SenderType: "human", SenderID: "user-1",
+		MessageType: "text", Content: json.RawMessage(`{"text":"вопрос"}`), Status: "received",
+	})
+	require.NoError(t, err)
+
+	gate, err := controlplane.NewGate("owner-token:user-1:writer:*")
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	RegisterConversationRoutes(mux, gate, store, nil, nil, nil)
+	handler := gate.Authenticate(mux)
+	req := httptest.NewRequest(http.MethodPatch, "/v1/conversations/conv-1/messages/m1", strings.NewReader(`{"content":{"text":"опечатка исправлена"},"restart":false}`))
+	req.Header.Set("Authorization", "Bearer owner-token")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	stored, err := store.GetConversationMessage(context.Background(), "conv-1", "m1")
+	require.NoError(t, err)
+	require.Equal(t, "m1", stored.ID, "сообщение осталось тем же шагом")
+	require.Equal(t, workspace.MessageStatusEdited, stored.Status)
+	require.JSONEq(t, `{"text":"опечатка исправлена"}`, string(stored.Content))
 }
 
 // Вытеснение хвоста не трогает сообщения до исправленного и не трогает
@@ -207,4 +250,125 @@ func TestSupersedeConversationMessagesAfterIsIdempotent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, active, 1)
 	require.Equal(t, "m1", active[0].ID, "сообщение до исправленного не тронуто")
+}
+
+// ГЛАВНЫЙ РЕГРЕССОН правки: после ответа агента правка сообщения должна
+// запустить НОВЫЙ ход, а не застрять навсегда.
+//
+// Прежняя реализация переиспользовала ту же строку сообщения: у сообщения
+// может быть только один ход (UNIQUE conversation_id+message_id),
+// CreateConversationTurn возвращал старый ЗАВЕРШЁННЫЙ ход, диспетчер не мог
+// его claim'нуть и молча выходил — сообщение зависало в «queued» без ответа.
+func TestEditMessageRouteRestartRunsANewTurn(t *testing.T) {
+	store := newMemoryConversationStore()
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "user-1", AgentID: "lead", Status: "active"}
+	require.NoError(t, store.CreateConversation(context.Background(), &conversation))
+	first, _, err := store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: "m1", ConversationID: "conv-1", SenderType: "human", SenderID: "user-1",
+		MessageType: "text", Content: json.RawMessage(`{"text":"вопрос"}`), Status: "received",
+	})
+	require.NoError(t, err)
+
+	// Первый ход отработал: ход завершён, ответ на сообщение есть.
+	turn, _, err := store.CreateConversationTurn(context.Background(), &workspace.ConversationTurn{
+		ID: stableConversationMessageID("turn", "conv-1", "m1"), ConversationID: "conv-1", MessageID: "m1",
+		Sequence: first.Sequence, ThroughSeq: first.Sequence, Status: workspace.TurnQueued,
+	})
+	require.NoError(t, err)
+	_, _, err = store.CompleteConversationTurnResponse(context.Background(), turn.ID, &workspace.ConversationMessage{
+		ID: "resp-1", ConversationID: "conv-1", ParentMessageID: "m1", SenderType: "agent",
+		MessageType: "text", Content: json.RawMessage(`{"text":"первый ответ"}`), Source: "workspace_chat_response", SourceMessageID: "m1",
+	})
+	require.NoError(t, err)
+	_, answered := findWebTurnResponse(context.Background(), store, "conv-1", "m1")
+	require.True(t, answered, "первый ответ дан")
+
+	gate, err := controlplane.NewGate("owner-token:user-1:writer:*")
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	RegisterConversationRoutes(mux, gate, store, slog.Default(), kernelagent.NewTokenBus(),
+		func(_ context.Context, _ workspace.Conversation, _ []workspace.ConversationMessage, _ string) (string, error) {
+			return "новый ответ", nil
+		})
+	server := httptest.NewServer(gate.Authenticate(mux))
+	defer server.Close()
+
+	req, _ := http.NewRequest(http.MethodPatch, server.URL+"/v1/conversations/conv-1/messages/m1", strings.NewReader(`{"content":{"text":"исправленный вопрос"}}`))
+	req.Header.Set("Authorization", "Bearer owner-token")
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+
+	var edited struct {
+		Message    workspace.ConversationMessage `json:"message"`
+		Restarted  bool                          `json:"restarted"`
+		Superseded int                           `json:"superseded"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &edited))
+	require.True(t, edited.Restarted, "ход перезапущен, а не изображён")
+	require.NotEqual(t, "m1", edited.Message.ID, "перезапуск порождает новый шаг")
+	require.EqualValues(t, 2, edited.Superseded, "вытеснены вопрос и прежний ответ")
+
+	// Новый ход завершился ответом; старый ход остался в истории как был.
+	require.Eventually(t, func() bool {
+		newTurn, err := store.GetConversationTurnByMessage(context.Background(), "conv-1", edited.Message.ID)
+		return err == nil && newTurn.Status == workspace.TurnCompleted
+	}, 5*time.Second, 10*time.Millisecond, "новый ход существует и завершён")
+	_, answered = findWebTurnResponse(context.Background(), store, "conv-1", edited.Message.ID)
+	require.True(t, answered, "на исправленный вопрос дан новый ответ")
+	oldTurn, err := store.GetConversationTurnByMessage(context.Background(), "conv-1", "m1")
+	require.NoError(t, err)
+	require.Equal(t, turn.ID, oldTurn.ID)
+	require.Equal(t, workspace.TurnCompleted, oldTurn.Status, "старый ход не пострадал")
+
+	// Активная ветка: исправленный вопрос и новый ответ; старый шаг вытеснен.
+	active, err := store.ListConversationMessages(context.Background(), "conv-1", 0, 100)
+	require.NoError(t, err)
+	require.Len(t, active, 2)
+	require.Equal(t, edited.Message.ID, active[0].ID)
+	require.Equal(t, "agent", active[1].SenderType)
+
+	// Повторная правка УЖЕ исправленного сообщения работает столько раз,
+	// сколько нужно: каждый раз новый шаг, а не застрявший «queued».
+	req2, _ := http.NewRequest(http.MethodPatch, server.URL+"/v1/conversations/conv-1/messages/"+edited.Message.ID, strings.NewReader(`{"content":{"text":"ещё точнее"}}`))
+	req2.Header.Set("Authorization", "Bearer owner-token")
+	resp2, err := server.Client().Do(req2)
+	require.NoError(t, err)
+	defer resp2.Body.Close()
+	raw2, _ := io.ReadAll(resp2.Body)
+	require.Equal(t, http.StatusOK, resp2.StatusCode, string(raw2))
+	var second struct {
+		Message   workspace.ConversationMessage `json:"message"`
+		Restarted bool                          `json:"restarted"`
+	}
+	require.NoError(t, json.Unmarshal(raw2, &second))
+	require.True(t, second.Restarted)
+	require.NotEqual(t, edited.Message.ID, second.Message.ID)
+	require.Eventually(t, func() bool {
+		thirdTurn, err := store.GetConversationTurnByMessage(context.Background(), "conv-1", second.Message.ID)
+		return err == nil && thirdTurn.Status == workspace.TurnCompleted
+	}, 5*time.Second, 10*time.Millisecond, "повторная правка тоже завершается ответом")
+}
+
+// Вытесненное правкой сообщение защищено от смены статуса: запоздалая отмена
+// умирающего хода не воскресит его в активной ветке.
+func TestSetConversationMessageStatusDoesNotResurrectSuperseded(t *testing.T) {
+	store := newMemoryConversationStore()
+	conversation := workspace.Conversation{ID: "conv-1", Status: "active"}
+	require.NoError(t, store.CreateConversation(context.Background(), &conversation))
+	_, _, err := store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: "m1", ConversationID: "conv-1", SenderType: "human", SenderID: "user-1",
+		MessageType: "text", Content: json.RawMessage(`{"text":"вопрос"}`), Status: "received",
+	})
+	require.NoError(t, err)
+	_, err = store.SupersedeConversationMessagesAfter(context.Background(), "conv-1", 0)
+	require.NoError(t, err)
+
+	err = store.SetConversationMessageStatus(context.Background(), "m1", "cancelled")
+	require.ErrorIs(t, err, workspace.ErrNotFound, "вытесненное сообщение не меняет статус")
+	message, err := store.GetConversationMessage(context.Background(), "conv-1", "m1")
+	require.NoError(t, err)
+	require.Equal(t, workspace.MessageStatusSuperseded, message.Status)
 }

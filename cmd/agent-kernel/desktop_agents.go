@@ -1021,10 +1021,15 @@ type desktopEditMessageCommand struct {
 // serveEditMessage правит сообщение человека и перезапускает разговор с
 // этого шага.
 //
-// Порядок важен: сначала переписывается текст, потом из активной ветки уходит
-// всё, что было после сообщения, и только затем ставится новый ход. Прежний
-// ответ агента вытесняется вместе с хвостом, поэтому поиск «ответ уже есть»
-// его не находит и модель отвечает заново.
+// При перезапуске правка порождает НОВЫЙ шаг разговора: старое сообщение
+// целиком — с его ходом и ответом — вытесняется вместе с хвостом, и через
+// тот же путь, что у обычной отправки, добавляется свежее сообщение с
+// исправленным текстом. Переиспользовать ту же строку нельзя: у сообщения
+// может быть только один ход (UNIQUE conversation_id+message_id —
+// CreateConversationTurn вернёт старый завершённый ход, который диспетчер
+// не может claim'нуть, и разговор молча не запустится), а детерминированный
+// ID ответа столкнулся бы с вытесненным старым ответом.
+// Без перезапуска текст переписывается на месте — инварианты не задеты.
 func (d *desktopAPI) serveEditMessage(w http.ResponseWriter, req *http.Request, userID, messageID string, cmd desktopEditMessageCommand) {
 	ctx := req.Context()
 	messageID = strings.TrimSpace(messageID)
@@ -1038,16 +1043,6 @@ func (d *desktopAPI) serveEditMessage(w http.ResponseWriter, req *http.Request, 
 		writeError(w, http.StatusConflict, errors.New("conversations are not available"))
 		return
 	}
-	store, ok := d.conv.(interface {
-		GetConversationMessage(context.Context, string, string) (workspace.ConversationMessage, error)
-		UpdateConversationMessageContent(ctx context.Context, conversationID, messageID, ownerID string, content json.RawMessage) (workspace.ConversationMessage, error)
-		SupersedeConversationMessagesAfter(ctx context.Context, conversationID string, sequence int64) (int, error)
-		SetConversationMessageStatus(context.Context, string, string) error
-	})
-	if !ok {
-		writeError(w, http.StatusConflict, errors.New("message editing is not supported by the store"))
-		return
-	}
 	conversation, found := d.desktopThreadConversation(ctx, userID, strings.TrimSpace(cmd.AgentTaskID))
 	if !found {
 		writeError(w, http.StatusNotFound, workspace.ErrNotFound)
@@ -1057,7 +1052,7 @@ func (d *desktopAPI) serveEditMessage(w http.ResponseWriter, req *http.Request, 
 		writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
 		return
 	}
-	previous, err := store.GetConversationMessage(ctx, conversation.ID, messageID)
+	previous, err := d.conv.GetConversationMessage(ctx, conversation.ID, messageID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, workspace.ErrNotFound)
 		return
@@ -1073,55 +1068,112 @@ func (d *desktopAPI) serveEditMessage(w http.ResponseWriter, req *http.Request, 
 		writeError(w, http.StatusForbidden, errors.New("message belongs to another user"))
 		return
 	}
-	edited, err := store.UpdateConversationMessageContent(ctx, conversation.ID, messageID, userID, desktopConversationContent(text))
-	if err != nil {
-		if errors.Is(err, workspace.ErrMessageNotEditable) {
-			writeError(w, http.StatusUnprocessableEntity, err)
-			return
-		}
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	superseded, err := store.SupersedeConversationMessagesAfter(ctx, conversation.ID, edited.Sequence)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	if d.turns != nil {
-		d.turns.cancelTurn(conversation.ID, messageID)
-	}
 	restart := true
 	if cmd.Restart != nil {
 		restart = *cmd.Restart
 	}
-	response := map[string]any{"message": desktopDialogFromConversation(edited), "superseded": superseded, "restarted": false}
-	if restart && d.turns != nil {
-		turn := workspace.ConversationTurn{
-			ID:              stableConversationMessageID("turn-reedit", conversation.ID, edited.ID),
-			ConversationID:  conversation.ID,
-			MessageID:       edited.ID,
-			Sequence:        edited.Sequence,
-			ThroughSeq:      edited.Sequence,
-			Status:          workspace.TurnQueued,
-			ContextVersion:  1,
-			ContextSnapshot: buildTurnContext(ctx, d.conv, conversation, edited),
-		}
-		if _, _, err := d.conv.CreateConversationTurn(ctx, &turn); err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if err := store.SetConversationMessageStatus(ctx, edited.ID, "queued"); err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		edited.Status = "queued"
-		d.turns.dispatch(conversation, edited)
-		response["message"] = desktopDialogFromConversation(edited)
-		response["restarted"] = true
+	// Идущий ход по этому сообщению обрывается: его ответ относится к прежней
+	// формулировке и в новую ветку не нужен. Умирающий ход пишет только в
+	// СТАРУЮ строку — новый шаг с новыми идентификаторами ему недоступен.
+	if d.turns != nil {
+		d.turns.cancelTurn(conversation.ID, messageID)
 	}
+	if !restart {
+		// Правка формулировки без перезапуска: текст переписывается на месте.
+		edited, err := d.conv.UpdateConversationMessageContent(ctx, conversation.ID, messageID, userID, desktopConversationContent(text))
+		if err != nil {
+			if errors.Is(err, workspace.ErrMessageNotEditable) {
+				writeError(w, http.StatusUnprocessableEntity, err)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		superseded, err := d.conv.SupersedeConversationMessagesAfter(ctx, conversation.ID, edited.Sequence)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		_ = d.store.RecordAccessAudit(ctx, userID, "dialog_message.edited", "conversation", conversation.ID,
+			map[string]any{"message_id": messageID, "superseded": superseded, "restarted": false})
+		writeJSON(w, http.StatusOK, map[string]any{"message": desktopDialogFromConversation(edited), "superseded": superseded, "restarted": false})
+		return
+	}
+	// Перезапуск: старый шаг целиком уходит в историю вместе с хвостом.
+	superseded, err := d.conv.SupersedeConversationMessagesAfter(ctx, conversation.ID, previous.Sequence-1)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	// Новый шаг: свежее сообщение человека с исправленным текстом. Идентификатор
+	// детерминирован (разговор, прежнее сообщение, текст): повтор той же правки
+	// после сетевого сбоя возвращает уже созданный шаг, а не плодит второй.
+	now := time.Now().UTC()
+	metadata := map[string]any{}
+	if len(previous.Metadata) > 0 {
+		_ = json.Unmarshal(previous.Metadata, &metadata)
+	}
+	metadata["edited_at"] = now.Format(time.RFC3339Nano)
+	metadata["edited_from"] = previous.ID
+	rawMetadata, err := json.Marshal(metadata)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	nextID := "msg-" + stableConversationKey("desktop-edit", conversation.ID, previous.ID, text)
+	next := workspace.ConversationMessage{
+		ID:              nextID,
+		OrganizationID:  previous.OrganizationID,
+		ConversationID:  conversation.ID,
+		ParentMessageID: previous.ParentMessageID,
+		SenderType:      "human",
+		SenderID:        previous.SenderID,
+		MessageType:     previous.MessageType,
+		Content:         desktopConversationContent(text),
+		Attachments:     previous.Attachments,
+		Source:          previous.Source,
+		SourceMessageID: nextID,
+		SourceThreadID:  previous.SourceThreadID,
+		Status:          "received",
+		Metadata:        rawMetadata,
+	}
+	created, duplicate, err := d.conv.AppendConversationMessage(ctx, &next)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	// Повтор той же правки: шаг уже заведён, его ходом владеет первый запрос.
+	if duplicate {
+		writeJSON(w, http.StatusOK, map[string]any{"message": desktopDialogFromConversation(created), "superseded": superseded, "restarted": false, "duplicate": true})
+		return
+	}
+	turn := workspace.ConversationTurn{
+		ID:              stableConversationMessageID("turn", conversation.ID, created.ID),
+		ConversationID:  conversation.ID,
+		MessageID:       created.ID,
+		Sequence:        created.Sequence,
+		ThroughSeq:      created.Sequence,
+		Status:          workspace.TurnQueued,
+		ContextVersion:  1,
+		ContextSnapshot: buildTurnContext(ctx, d.conv, conversation, created),
+	}
+	if _, _, err := d.conv.CreateConversationTurn(ctx, &turn); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if d.turns == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"message": desktopDialogFromConversation(created), "superseded": superseded, "restarted": false})
+		return
+	}
+	if err := d.conv.SetConversationMessageStatus(ctx, created.ID, "queued"); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	created.Status = "queued"
+	d.turns.dispatch(conversation, created)
 	_ = d.store.RecordAccessAudit(ctx, userID, "dialog_message.edited", "conversation", conversation.ID,
-		map[string]any{"message_id": messageID, "superseded": superseded, "restarted": restart})
-	writeJSON(w, http.StatusOK, response)
+		map[string]any{"message_id": messageID, "new_message_id": created.ID, "superseded": superseded, "restarted": true})
+	writeJSON(w, http.StatusOK, map[string]any{"message": desktopDialogFromConversation(created), "superseded": superseded, "restarted": true})
 }
 
 // serveCancelAgentTask — остановка текущей генерации или операции потока

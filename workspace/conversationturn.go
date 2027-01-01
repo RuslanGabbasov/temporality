@@ -188,6 +188,16 @@ func (s *Store) CompleteConversationTurnResponse(ctx context.Context, turnID str
 	if err != nil {
 		return ConversationMessage{}, false, err
 	}
+	// Вопрос могли вытеснить правкой, пока ход отвечал: такой ответ относится
+	// к прежней формулировке — в активную ветку он попадать не должен.
+	if response.ParentMessageID != "" {
+		var parentStatus string
+		if err := tx.QueryRow(ctx,
+			`SELECT status FROM conversation_message WHERE id=$1`, response.ParentMessageID).Scan(&parentStatus); err == nil && parentStatus == MessageStatusSuperseded {
+			_ = tx.Rollback(ctx)
+			return ConversationMessage{}, false, ErrMessageSuperseded
+		}
+	}
 	created, duplicate, err := s.appendConversationMessageTx(ctx, tx, response)
 	if err != nil {
 		// The 23505 race already rolled the tx back inside the helper.
@@ -202,7 +212,7 @@ func (s *Store) CompleteConversationTurnResponse(ctx context.Context, turnID str
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE conversation_message SET status='completed', processed_at=now()
-		 WHERE id=$1 AND sender_type='human' AND status <> 'completed'`, response.ParentMessageID); err != nil {
+		 WHERE id=$1 AND sender_type='human' AND status <> 'completed' AND status <> 'superseded'`, response.ParentMessageID); err != nil {
 		_ = tx.Rollback(ctx)
 		return ConversationMessage{}, false, err
 	}
@@ -224,7 +234,7 @@ func (s *Store) closeTurn(ctx context.Context, turnID, humanMessageID string) er
 	if humanMessageID != "" {
 		_, _ = s.pool.Exec(ctx,
 			`UPDATE conversation_message SET status='completed', processed_at=now()
-			 WHERE id=$1 AND sender_type='human' AND status <> 'completed'`, humanMessageID)
+			 WHERE id=$1 AND sender_type='human' AND status <> 'completed' AND status <> 'superseded'`, humanMessageID)
 	}
 	_, err := s.pool.Exec(ctx,
 		`UPDATE conversation_turn SET status=$2, completed_at=COALESCE(completed_at, now()),

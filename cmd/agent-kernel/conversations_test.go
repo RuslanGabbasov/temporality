@@ -358,6 +358,11 @@ func (s *memoryConversationStore) SetConversationMessageStatus(_ context.Context
 	for conversationID, messages := range s.messages {
 		for i := range messages {
 			if messages[i].ID == id {
+				// Вытесненное правкой сообщение защищено — как в workspace.Store:
+				// запоздалая запись умирающего хода не воскресит его.
+				if messages[i].Status == workspace.MessageStatusSuperseded {
+					return workspace.ErrNotFound
+				}
 				messages[i].Status = status
 				s.messages[conversationID] = messages
 				return nil

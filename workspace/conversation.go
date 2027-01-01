@@ -987,6 +987,11 @@ func (s *Store) ListAllConversationMessages(ctx context.Context, conversationID 
 // свой вопрос).
 var ErrMessageNotEditable = errors.New("message cannot be edited")
 
+// ErrMessageSuperseded — ход отвечал на сообщение, которое правка уже
+// вытеснила: ответ принадлежит прежней формулировке и в активную ветку
+// попадать не должен.
+var ErrMessageSuperseded = errors.New("conversation message was superseded by an edit")
+
 // UpdateConversationMessageContent переписывает текст сообщения человека и
 // помечает его исправленным.
 //
@@ -1248,6 +1253,8 @@ func (s *Store) SetConversationProject(ctx context.Context, conversationID, proj
 }
 
 // SetConversationMessageStatus advances the durable processing lifecycle.
+// Вытесненное правкой сообщение защищено: его статус больше не меняется
+// (запоздалая отмена умирающего хода не воскресит его в активной ветке).
 // Terminal states stamp processed_at; callers should persist the outbound
 // response as a separate message before marking the inbound event completed.
 func (s *Store) SetConversationMessageStatus(ctx context.Context, id, status string) error {
@@ -1259,7 +1266,7 @@ func (s *Store) SetConversationMessageStatus(ctx context.Context, id, status str
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE conversation_message SET status=$2,
 		 processed_at=CASE WHEN $2 IN ('completed','failed','cancelled','retryable_failure') THEN now() ELSE processed_at END
-		 WHERE id=$1`, id, status)
+		 WHERE id=$1 AND status<>$3`, id, status, MessageStatusSuperseded)
 	if err != nil {
 		return err
 	}
