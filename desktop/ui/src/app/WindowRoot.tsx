@@ -6,9 +6,11 @@
 
 import { useEffect, useState } from "react";
 
+import { getDesktopClient } from "../api/client";
 import { App } from "../App";
 import { ReviewWindow } from "../features/attention/ReviewWindow";
 import { StorageWindow } from "../features/storage/StorageWindow";
+import { applyUiPreferences } from "./uiPreferences";
 import { resolveWindowRoute, type WindowRoute } from "./windowRoute";
 
 export function WindowRoot() {
@@ -23,6 +25,19 @@ export function WindowRoot() {
       cancelled = true;
     };
   }, []);
+
+  // Тема и локаль дочерних окон: applyUiPreferences() зовётся только в AppShell
+  // главного окна, а окнам согласования и хранилища без него не достаются
+  // переменные темы — все var(--color-*) остаются неопределёнными и интерфейс
+  // рисуется дефолтами браузера. Двойной вызов в главном окне безвреден.
+  useEffect(() => {
+    if (route === null || route.kind === "main") return;
+    applyUiPreferences();
+    void getDesktopClient()
+      .invoke<{ theme?: string; language?: string }>("get_settings")
+      .then((settings) => applyUiPreferences(settings))
+      .catch(() => undefined);
+  }, [route]);
 
   // Роль ещё определяется (invoke в Tauri асинхронный) — миг пустого окна
   // дешевле мига главного приложения, мелькающего перед нужным экраном.

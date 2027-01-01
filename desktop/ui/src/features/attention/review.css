@@ -10,6 +10,8 @@
   /* Попапы ui-core красят служебный текст веб-токеном --tm-text-3;
      в десктопе его нет — подставляем свой приглушённый цвет. */
   --tm-text-3: var(--color-text-muted);
+  /* Цитата-фрагмент в попапах замечаний красится веб-янтарём. */
+  --tm-amber: var(--color-amber);
 
   display: flex;
   flex-direction: column;
@@ -23,23 +25,36 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 10px 14px 8px;
   border-bottom: 1px solid var(--color-border);
   flex: none;
 }
 
+/* Название артефакта — главный текст тулбара: крупнее кнопок, до двух строк
+   (длинные названия обрезаются, а не растягивают тулбар на пол-экрана). */
 .review__bar-title {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 3px;
   min-width: 0;
-  font-size: 13px;
 }
 
 .review__bar-title strong {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+}
+
+.review__bar-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-text-muted);
 }
 
 .review__bar-actions {
@@ -90,6 +105,81 @@
   min-width: 0;
   overflow: auto;
   padding: 20px 26px 48px;
+}
+
+/* ── Оглавление документа (OutlineTree, порт веб-эталона carbon.scss) ────
+   Столбец между документом и примечаниями; сам компонент прячется, когда
+   в документе меньше двух заголовков, а в свёрнутом виде сжимается до шеврона. */
+.review__body .artifact-outline {
+  flex: 0 0 auto;
+  width: 190px;
+  overflow-y: auto;
+  border-left: 1px solid var(--color-border);
+  padding: 6px 0 10px 10px;
+  background: var(--color-surface);
+}
+
+.review__body .artifact-outline-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+  padding: 4px 6px;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  text-align: left;
+}
+
+.review__body .artifact-outline-title:hover {
+  color: var(--color-text);
+  background: var(--color-surface-2);
+}
+
+.review__body .artifact-outline-item {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  padding: 3px 6px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review__body .artifact-outline-item:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.review__body .artifact-outline-item.active {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+/* Свёрнутый: столбец сжимается до одного шеврона, текст получает ширину. */
+.review__body .artifact-outline.collapsed {
+  width: auto;
+  padding: 6px 4px 10px 6px;
+}
+
+.review__body .artifact-outline.collapsed .artifact-outline-title {
+  justify-content: center;
+  padding: 4px 6px;
 }
 
 .review__rail {

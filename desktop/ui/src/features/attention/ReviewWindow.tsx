@@ -15,7 +15,9 @@ import {
   AnnotationList,
   AnnotationNotePopover,
   FragmentNotePopup,
+  OutlineTree,
   type AnnotationKind,
+  type OutlineIconProps,
 } from "@temporality/ui-core";
 import { Badge, Button, Icon, Markdown, cx } from "../../design";
 import { useLocale } from "../../i18n";
@@ -44,6 +46,12 @@ const KIND_ICONS: Record<AnnotationKind, ReactNode> = {
   reject: <Icon name="close" size={15} />,
 };
 
+/** Шеврон оглавления: ui-core ждёт узкий проп-тип (size/style), десктопный
+ *  Icon требует name — адаптер связывает типы без лишнего перемонтирования. */
+function OutlineChevron(props: OutlineIconProps): ReactNode {
+  return <Icon name="chevronRight" size={props.size} style={props.style} />;
+}
+
 export function ReviewWindow({ artifactId }: ReviewWindowProps) {
   const { t } = useLocale();
   const [artifact, setArtifact] = useState<Artifact | null>(null);
@@ -51,6 +59,9 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
   const [error, setError] = useState<string | undefined>();
   const [decideError, setDecideError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  // Индекс примечаний сворачивается: документ важнее, а пустой рейл на весь
+  // экран — трата места (возврат — кнопка в тулбаре).
+  const [notesOpen, setNotesOpen] = useState(true);
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -120,13 +131,22 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
     );
   }
 
+  // created_by — id пользователя; когда человек не определён, kernel кладёт
+  // сюда id рана фонового задания вида bgtask-…-run (desktop_artifacts.go):
+  // машинный id в подписи артефакта не показываем.
+  const author =
+    artifact.created_by !== undefined && !isRunIdLike(artifact.created_by) ? artifact.created_by : undefined;
+
   return (
     <div className="review">
       <header className="review__bar">
         <div className="review__bar-title">
           <strong>{artifact.title}</strong>
-          <Badge tone="neutral">{t(`artifactKind.${artifact.kind}` as never)}</Badge>
-          {artifact.created_by !== undefined && <span className="muted">{artifact.created_by}</span>}
+          <div className="review__bar-meta">
+            <Badge tone="neutral">{t(`artifactKind.${artifact.kind}` as never)}</Badge>
+            <span>{formatDateTime(artifact.created_at)}</span>
+            {author !== undefined && <span>{author}</span>}
+          </div>
         </div>
         <div className="review__bar-actions">
           {versions.length > 1 && (
@@ -144,6 +164,21 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
                 </button>
               ))}
             </div>
+          )}
+          {notesOpen ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              title={t("review.hideNotes")}
+              aria-label={t("review.hideNotes")}
+              onClick={() => setNotesOpen(false)}
+            >
+              <Icon name="chevronRight" size={14} />
+            </Button>
+          ) : (
+            <Button size="sm" variant="ghost" onClick={() => setNotesOpen(true)}>
+              {t("review.notes", { count: notes.items.length })}
+            </Button>
           )}
           <Button size="sm" variant="primary" disabled={busy} onClick={() => void decide("approve")}>
             {t("attention.approve")}
@@ -166,26 +201,35 @@ export function ReviewWindow({ artifactId }: ReviewWindowProps) {
         <article className="review__content" ref={bodyRef}>
           <Markdown content={content} />
         </article>
-        <aside className="review__rail">
-          <AnnotationList
-            items={notes.items}
-            activeId={notes.activeId}
-            title={t("review.notes", { count: notes.items.length })}
-            kindLabel={(kind) => t(KIND_LABEL_KEYS[kind as AnnotationKind])}
-            meta={noteMeta}
-            onSelect={notes.focus}
-            renderActions={(item) => (
-              <button
-                type="button"
-                className="review__note-delete"
-                aria-label={t("review.deleteNote")}
-                onClick={() => void notes.remove(item.id)}
-              >
-                <Icon name="trash" size={13} />
-              </button>
-            )}
-          />
-        </aside>
+        <OutlineTree
+          content={content}
+          rootRef={bodyRef}
+          title={t("review.outline")}
+          toggleHint={t("review.outlineToggle")}
+          Icon={OutlineChevron}
+        />
+        {notesOpen && (
+          <aside className="review__rail">
+            <AnnotationList
+              items={notes.items}
+              activeId={notes.activeId}
+              title={t("review.notes", { count: notes.items.length })}
+              kindLabel={(kind) => t(KIND_LABEL_KEYS[kind as AnnotationKind])}
+              meta={noteMeta}
+              onSelect={notes.focus}
+              renderActions={(item) => (
+                <button
+                  type="button"
+                  className="review__note-delete"
+                  aria-label={t("review.deleteNote")}
+                  onClick={() => void notes.remove(item.id)}
+                >
+                  <Icon name="trash" size={13} />
+                </button>
+              )}
+            />
+          </aside>
+        )}
       </div>
 
       {notes.menu !== null && (
@@ -256,4 +300,22 @@ function formatClock(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/** «27.12.2026, 11:00» из ISO-даты; неразобранная дата — пустая строка. */
+function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString([], {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** id рана фонового задания (bgtask-…-run) — машинный, в интерфейсе не нужен. */
+function isRunIdLike(value: string): boolean {
+  return value.startsWith("bgtask-") || value.endsWith("-run");
 }

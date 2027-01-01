@@ -7,7 +7,7 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MockDesktopClient } from "../../api/mock";
 import { setDesktopClient } from "../../api/client";
@@ -141,5 +141,92 @@ describe("окно согласования (многооконность)", () 
     });
     await settle();
     expect(text()).toContain("Артефакт не загрузился");
+  });
+
+  it("тулбар двухстрочный: название, тип и дата; машинный id рана не показывается", async () => {
+    const original = client.invoke.bind(client);
+    client.invoke = (async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+      // created_by без пользователя — id рана фонового задания (kernel:
+      // OriginUser пуст → OriginRun) — сырой id в тулбаре не нужен.
+      if (cmd === "get_artifact") return { ...ARTIFACT, created_by: "bgtask-8d6c4b2a-run" } as T;
+      return original<T>(cmd, args);
+    }) as typeof client.invoke;
+    await render();
+    expect(container.querySelector(".review__bar-meta"), "метаданные второй строкой").not.toBeNull();
+    expect(text()).not.toContain("bgtask-8d6c4b2a-run");
+    expect(text()).toContain("2026"); // дата создания видна
+  });
+
+  it("рейл примечаний сворачивается и разворачивается из тулбара", async () => {
+    await render();
+    expect(container.querySelector(".review__rail")).not.toBeNull();
+    const hide = container.querySelector('button[aria-label="Скрыть примечания"]') as HTMLButtonElement | null;
+    expect(hide, "кнопка сворачивания на месте").not.toBeNull();
+    await act(async () => {
+      hide!.click();
+    });
+    expect(container.querySelector(".review__rail"), "рейл скрыт").toBeNull();
+    // Свёрнутый рейл — кнопка с числом примечаний в тулбаре.
+    expect(buttons("Примечания (0)").length).toBe(1);
+    await act(async () => {
+      buttons("Примечания (0)")[0]!.click();
+    });
+    expect(container.querySelector(".review__rail"), "рейл вернулся").not.toBeNull();
+  });
+
+  it("оглавление документа: разделы на месте, клик прокручивает", async () => {
+    const original = client.invoke.bind(client);
+    const doc = ["# Сводка", "", "Вводный абзац.", "", "## Бюджет", "", "Цифры.", "", "## Итоги", "", "Планы."].join("\n");
+    client.invoke = (async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+      // Без summary контентом становится content — он и попадает в outline.
+      if (cmd === "get_artifact") {
+        return { ...ARTIFACT, content: doc, versions: [{ id: "v2", version: 2, created_at: ARTIFACT.created_at }] } as T;
+      }
+      return original<T>(cmd, args);
+    }) as typeof client.invoke;
+    const scrollTo = vi.fn();
+    window.scrollTo = scrollTo as typeof window.scrollTo;
+    await render();
+    const items = [...container.querySelectorAll<HTMLElement>(".artifact-outline-item")];
+    expect(items.map((el) => el.textContent)).toEqual(["Сводка", "Бюджет", "Итоги"]);
+    // jsdom без раскладки: у заголовка нулевой rect — общий jumpToHeading
+    // выходит раньше скролла, мокаем как эталонные тесты ui-core.
+    const heading = container.querySelector(".review__content h2") as HTMLElement;
+    vi.spyOn(heading, "getBoundingClientRect").mockReturnValue({
+      top: 500,
+      bottom: 560,
+      width: 100,
+      height: 60,
+      left: 0,
+      right: 100,
+      x: 0,
+      y: 500,
+      toJSON: () => "",
+    } as DOMRect);
+    await act(async () => {
+      items.find((el) => el.textContent === "Бюджет")!.click();
+    });
+    expect(scrollTo).toHaveBeenCalledOnce();
+  });
+
+  it("presentation-блок в контенте рисуется живой презентацией, а не кодом", async () => {
+    const original = client.invoke.bind(client);
+    const ir = { title: "Итоги", content: [{ type: "heading", content: "План", props: { level: 2 } }] };
+    const fence = ["```presentation", JSON.stringify(ir), "```"].join("\n");
+    client.invoke = (async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+      if (cmd === "get_artifact") {
+        return {
+          ...ARTIFACT,
+          content: `${fence}\n\nПосле презентации.`,
+          versions: [{ id: "v2", version: 2, created_at: ARTIFACT.created_at }],
+        } as T;
+      }
+      return original<T>(cmd, args);
+    }) as typeof client.invoke;
+    await render();
+    expect(container.querySelector(".presentation-view"), "презентация отрендерена").not.toBeNull();
+    expect(container.querySelector(".presentation-heading")?.textContent).toBe("План");
+    expect(text()).toContain("После презентации.");
+    expect(text()).not.toContain("```presentation");
   });
 });
