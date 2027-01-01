@@ -2,6 +2,21 @@
 
 .markdown {
   line-height: 1.55;
+  /* Presentation-блоки ui-core (presentation.css) красятся веб-токенами --tm-*;
+     в десктопе их нет — подставляем свои. Область видимости — markdown-тело:
+     презентации рендерятся только внутри <Markdown>. */
+  --tm-bg: var(--color-bg);
+  --tm-border: var(--color-border);
+  --tm-elevated: var(--color-surface);
+  --tm-neutral: var(--color-text-muted);
+  --tm-surface: var(--color-surface-2);
+  --tm-success: var(--color-success);
+  --tm-teal: var(--color-accent);
+  --tm-text: var(--color-text);
+  --tm-text-2: var(--color-text);
+  --tm-text-3: var(--color-text-muted);
+  --tm-warning: var(--color-warning);
+  --tm-danger: var(--color-danger);
   /* Длинные неразрывные токены (id, пути, URL) переносятся в любом месте —
      слово не должно растягивать колонку тела (anywhere влияет и на
      min-content — флекс-колонка не раздувается). */

@@ -8,8 +8,12 @@ import {
   parseArtifactRef,
   MarkdownBody,
   MarkdownTable,
+  PresentationView,
+  SlotsProvider,
+  splitMarkdownBlocks,
   type MarkdownBodySlots,
   type MarkdownTextProps,
+  type PresentationSlots,
 } from "@temporality/ui-core";
 import { cx } from "./cx";
 import { highlightCode, languageFromClassName } from "./highlight";
@@ -17,6 +21,10 @@ import { MermaidDiagram } from "./MermaidDiagram";
 import { parseFragmentRef, type FragmentRef } from "./fragmentRef";
 import { parseStorageRef, type StorageRef } from "./storageRef";
 import "./markdown.css";
+// Presentation-блоки (```presentation fences в артефактах) рисуются общим
+// рендерером ui-core; его разметка стилизуется через presentation.css — тот
+// же подход, что у trace/preview.css.
+import "@temporality/ui-core/presentation/presentation.css";
 
 export interface MarkdownProps {
   content: string;
@@ -62,14 +70,43 @@ export const Markdown = memo(function Markdown({ content, className, onArtifactR
     () => ({ rootRef, onArtifactRef, onFragmentRef, onStorageRef }),
     [onArtifactRef, onFragmentRef, onStorageRef],
   );
+  // Presentation-блоки режутся до MarkdownBody (тот умеет только mermaid):
+  // невалидный fence парсер оставляет прозой — ничего не исчезает. Когда
+  // презентаций нет (обычный случай), DOM не меняется вовсе.
+  const blocks = useMemo(() => splitMarkdownBlocks(content), [content]);
+  const segmented = blocks.some((block) => block.kind === "presentation");
   return (
     <MarkdownEnvContext.Provider value={env}>
-      <MarkdownBody content={content} slots={MARKDOWN_SLOTS} className={cx("markdown", className)} rootRef={rootRef} />
+      {segmented ? (
+        <SlotsProvider components={PRESENTATION_SLOTS}>
+          <div className={cx("markdown", className)} ref={rootRef}>
+            {blocks.map((block, index) =>
+              block.kind === "presentation" ? (
+                <PresentationView key={block.id} document={block.ir} />
+              ) : (
+                // Вложенные .markdown сохраняют вертикальный ритм
+                // (`.markdown > * + *`) и внутри сегмента, и между сегментами.
+                <MarkdownBody key={`md-${index}`} content={block.text} slots={MARKDOWN_SLOTS} className="markdown" />
+              ),
+            )}
+          </div>
+        </SlotsProvider>
+      ) : (
+        <MarkdownBody content={content} slots={MARKDOWN_SLOTS} className={cx("markdown", className)} rootRef={rootRef} />
+      )}
     </MarkdownEnvContext.Provider>
   );
 });
 
 const MARKDOWN_SLOTS: MarkdownBodySlots = { Text: MarkdownSegment, Mermaid: MermaidDiagram };
+
+/** Слоты платформы для презентаций ui-core: диаграммы рисуются десктопным
+ *  MermaidDiagram (иначе IR-диаграммы упадут в сырой код), вложенный markdown —
+ *  тем же <Markdown>. Слоты объявлены после Markdown: замыкание живёт рендером. */
+const PRESENTATION_SLOTS: PresentationSlots = {
+  Markdown: ({ content }) => <Markdown content={content} />,
+  Mermaid: MermaidDiagram,
+};
 
 function MarkdownSegment({ content }: MarkdownTextProps) {
   const { rootRef, onArtifactRef, onFragmentRef, onStorageRef } = useContext(MarkdownEnvContext);

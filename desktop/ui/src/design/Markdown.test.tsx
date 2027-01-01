@@ -111,4 +111,27 @@ describe("Markdown", () => {
     const html = render("> цитата\n| A |\n|---|\n| 1 |");
     expect(html).toContain("<table>");
   });
+
+  it("renders presentation fences as live blocks, not code", () => {
+    // Артефакты хранят презентации ```presentation-fence'ом с IR-JSON
+    // (docs/presentation-engine.md): рендер — общий PresentationView ui-core.
+    const doc = { title: "Итоги", content: [{ type: "heading", content: "План", props: { level: 2 } }] };
+    const fence = "```presentation\n" + JSON.stringify(doc) + "\n```";
+    const html = render(`До\n\n${fence}\n\nПосле`);
+    expect(html).toContain("presentation-view");
+    expect(html).toContain("presentation-heading");
+    expect(html).toContain("План");
+    // Проза вокруг блока живёт обычным markdown-рендером.
+    expect(html).toContain("<p>До</p>");
+    expect(html).toContain("<p>После</p>");
+  });
+
+  it("keeps a broken presentation fence visible as plain markdown", () => {
+    // Битый JSON не должен исчезать: fence остаётся видимым текстом
+    // (docs/presentation-engine.md — honest text fallback).
+    const html = render("До\n\n```presentation\n{not json\n```\n\nПосле");
+    const text = html.replace(/<[^>]*>/g, "");
+    expect(text).toContain("{not json");
+    expect(html).not.toContain("presentation-view");
+  });
 });
