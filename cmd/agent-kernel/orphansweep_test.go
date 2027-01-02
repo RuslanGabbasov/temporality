@@ -474,9 +474,11 @@ func TestJournalRunOutcome(t *testing.T) {
 			journalRunEvent("run.failed", map[string]any{"turns": float64(2), "error_type": "empty_final_answer", "error": "the model produced no answer text"}),
 		}
 		store := &journalOutcomeStore{}
-		require.True(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "", &workspace.Run{}))
+		run := &workspace.Run{}
+		require.True(t, journalRunOutcome(context.Background(), journalEventsFetcher(events), store, "r", "", run))
 		require.Equal(t, "failed", store.status)
 		require.Equal(t, "empty_final_answer", store.runErr)
+		require.Equal(t, "empty_final_answer", run.Error)
 		require.Equal(t, 2, store.turns)
 		require.Empty(t, store.answer)
 	})

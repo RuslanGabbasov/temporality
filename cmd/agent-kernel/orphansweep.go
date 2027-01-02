@@ -273,6 +273,9 @@ func journalRunOutcome(ctx context.Context, fetch func(context.Context, string) 
 			}
 			run.Status = status
 			run.Turns = journalEventInt(ev.Data["turns"])
+			if runErr != "" {
+				run.Error = runErr
+			}
 			answer := strings.TrimSpace(storedAnswer)
 			if answer == "" {
 				answer = summary

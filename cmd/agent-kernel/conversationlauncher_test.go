@@ -447,3 +447,83 @@ func TestAssistantTaskControlToolsContract(t *testing.T) {
 }
 
 var errStubLaunch = errors.New("проект не определён")
+
+type stubTransportReader struct {
+	source  string
+	address string
+	err     error
+}
+
+func (s stubTransportReader) ConversationTransportSource(context.Context, string) (string, string, error) {
+	return s.source, s.address, s.err
+}
+
+type stubOutboxEnqueuer struct {
+	events []workspace.ConversationOutboxEvent
+}
+
+func (s *stubOutboxEnqueuer) EnqueueConversationOutboxEvent(_ context.Context, event *workspace.ConversationOutboxEvent) error {
+	s.events = append(s.events, *event)
+	return nil
+}
+
+// TestEnqueueRunAnswerDeliveryNormalizesDesktopTransport pins the fix for the
+// desktop outbox bug: desktop conversations bind source="desktop" for thread
+// lookup, have no external channel driver, and must land in conversation_outbox
+// on the local workspace transport (while external channels keep their driver
+// name so a temporarily offline driver still retries).
+func TestEnqueueRunAnswerDeliveryNormalizesDesktopTransport(t *testing.T) {
+	ctx := context.Background()
+	conv := workspace.Conversation{ID: "conv-desktop-1", OwnerID: "alice", OrganizationID: "org-1"}
+
+	for _, tc := range []struct {
+		name        string
+		reader      stubTransportReader
+		wantChannel string
+		wantAddress string
+	}{
+		{
+			name:        "desktop source normalizes to workspace",
+			reader:      stubTransportReader{source: "desktop", address: "task:dlg-1"},
+			wantChannel: workspaceConversationChannel,
+			wantAddress: conv.ID,
+		},
+		{
+			name:        "workspace_chat source normalizes to workspace",
+			reader:      stubTransportReader{source: "workspace_chat", address: "thread-x"},
+			wantChannel: workspaceConversationChannel,
+			wantAddress: conv.ID,
+		},
+		{
+			name:        "empty source normalizes to workspace",
+			reader:      stubTransportReader{source: "", address: ""},
+			wantChannel: workspaceConversationChannel,
+			wantAddress: conv.ID,
+		},
+		{
+			name:        "missing transport row defaults to workspace",
+			reader:      stubTransportReader{err: workspace.ErrNotFound},
+			wantChannel: workspaceConversationChannel,
+			wantAddress: conv.ID,
+		},
+		{
+			name:        "external channel stays untouched",
+			reader:      stubTransportReader{source: "slack", address: "C123"},
+			wantChannel: "slack",
+			wantAddress: "C123",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outbox := &stubOutboxEnqueuer{}
+			require.NoError(t, enqueueRunAnswerDeliveryWith(ctx, tc.reader, outbox, conv, "omni", "run-1"))
+			require.Len(t, outbox.events, 1)
+			require.Equal(t, workspace.OutboxRunAnswer, outbox.events[0].EventType)
+			var payload runAnswerPayload
+			require.NoError(t, json.Unmarshal(outbox.events[0].Payload, &payload))
+			require.Equal(t, tc.wantChannel, payload.Channel)
+			require.Equal(t, tc.wantAddress, payload.Address)
+			require.Equal(t, conv.ID, payload.ConversationID)
+			require.Equal(t, "run-1", payload.RunID)
+		})
+	}
+}

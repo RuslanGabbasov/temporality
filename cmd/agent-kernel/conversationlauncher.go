@@ -638,18 +638,40 @@ func (l *conversationTaskLauncher) AmendBackgroundTask(ctx context.Context, conv
 // or the web conversation record — and settles the task link. Idempotent by
 // the deterministic event id: a replayed launch re-enqueues the same row.
 func (l *conversationTaskLauncher) enqueueRunAnswerDelivery(ctx context.Context, conversation workspace.Conversation, projectID, runID string) error {
-	source, address, err := l.ws.ConversationTransportSource(ctx, conversation.ID)
+	return enqueueRunAnswerDeliveryWith(ctx, l.ws, l.ws, conversation, projectID, runID)
+}
+
+type conversationTransportSourceReader interface {
+	ConversationTransportSource(ctx context.Context, conversationID string) (string, string, error)
+}
+
+type conversationOutboxEnqueuer interface {
+	EnqueueConversationOutboxEvent(ctx context.Context, event *workspace.ConversationOutboxEvent) error
+}
+
+func enqueueRunAnswerDeliveryWith(
+	ctx context.Context,
+	transports conversationTransportSourceReader,
+	outbox conversationOutboxEnqueuer,
+	conversation workspace.Conversation,
+	projectID, runID string,
+) error {
+	source, address, err := transports.ConversationTransportSource(ctx, conversation.ID)
 	if errors.Is(err, workspace.ErrNotFound) {
 		// A talk without a transport row is a web conversation by definition.
 		source, address = workspaceConversationChannel, conversation.ID
 	} else if err != nil {
 		return err
+	} else if isWorkspaceConversationChannel(source) {
+		// Desktop dialogs bind source="desktop" for thread lookup, but have no
+		// external channel driver — their delivery is the conversation record.
+		source, address = workspaceConversationChannel, conversation.ID
 	}
 	event, err := runAnswerEventFor(conversation, source, address, projectID, runID)
 	if err != nil {
 		return err
 	}
-	return l.ws.EnqueueConversationOutboxEvent(ctx, &event)
+	return outbox.EnqueueConversationOutboxEvent(ctx, &event)
 }
 
 // runAnswerEventFor builds the durable delivery promise for one conversation

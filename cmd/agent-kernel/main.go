@@ -4059,10 +4059,11 @@ func main() {
 		})
 	})
 	// runJournal fetches one page of a run's journal events, oldest first —
-	// the channel answer watcher tails them for chat progress updates. It is
-	// declared before resolveRunState: that view-heal's journal fallback reads
-	// it at call time.
-	var runJournal func(ctx context.Context, runID string) ([]observation.Event, error)
+	// the channel answer watcher tails them for chat progress updates.
+	runJournal := newRunJournalFetcher(observationURL, activities.HTTP, runJournalBearer)
+	runJournalOutcome := func(ctx context.Context, runID string) ([]observation.Event, error) {
+		return fetchRunJournalOutcome(ctx, activities.HTTP, observationURL, runJournalBearer, runID)
+	}
 	// resolveRunState merges the stored run row with its live Temporal state:
 	// the AgentRun workflow does not write its result back, so the row alone
 	// stays "started" forever — the terminal status and the answer exist only
@@ -4091,11 +4092,11 @@ func main() {
 			return run, temporalRPCDeadlineError(tErr)
 		}
 		if tErr != nil || response.WorkflowExecutionInfo == nil {
-			return run, nil
+			return resolveMissingWorkflowRun(ctx, ws, runJournalOutcome, run), nil
 		}
 		previousStatus := run.Status
-		run.Status = workflowStatusName(response.WorkflowExecutionInfo.Status)
 		if response.WorkflowExecutionInfo.Status != enums.WORKFLOW_EXECUTION_STATUS_COMPLETED {
+			run.Status = workflowStatusName(response.WorkflowExecutionInfo.Status)
 			// Продолжение читает сохранённый итог предыдущего запуска.
 			if (run.Status == "cancelled" || run.Status == "failed") && previousStatus != run.Status {
 				_ = ws.UpdateRunStatus(ctx, run.ID, run.Status, run.Answer, run.Turns, run.Error)
@@ -4116,53 +4117,7 @@ func main() {
 			}
 			return run, nil
 		}
-		storedAnswer := run.Answer
-		run.Answer = result.Answer
-		run.Turns = result.Turns
-		run.Status = result.Status
-		if result == (agent.RunResult{}) {
-			// Пустой результат закрытого workflow — не «ран ничего не сделал», а
-			// рассинхрон чтения (22 фоновых рана из разговоров, 2026-12..2027-01:
-			// строка навсегда читалась completed/0 ходов/без ответа, хотя журнал
-			// нёс run.completed status=turn_limit turns=9 с полным отчётом).
-			// Честный терминал берём из журнала; в строку не пишем пустоту —
-			// в том числе не затираем ответ, уже записанный в строку ранее.
-			if runJournal != nil && journalRunOutcome(ctx, runJournal, ws, run.ID, storedAnswer, &run) {
-				return run, nil
-			}
-		}
-		if run.Status == "" {
-			run.Status = "completed"
-		}
-		_ = ws.UpdateRunStatus(ctx, run.ID, run.Status, run.Answer, run.Turns, "")
-		return run, nil
-	}
-	// runJournal fetches one page of a run's journal events, oldest first —
-	// the channel answer watcher tails them for chat progress updates.
-	// runJournal fetches one page of a run's journal events, oldest first —
-	// the channel answer watcher tails them for chat progress updates.
-	runJournal = func(ctx context.Context, runID string) ([]observation.Event, error) {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet,
-			observationURL+"/v1/observations/events?run="+url.QueryEscape(runID)+"&limit=500", nil)
-		if err != nil {
-			return nil, err
-		}
-		request.Header.Set("Authorization", "Bearer "+os.Getenv("TEMPORALITY_API_TOKEN"))
-		response, err := activities.HTTP.Do(request)
-		if err != nil {
-			return nil, err
-		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("journal events returned HTTP %d", response.StatusCode)
-		}
-		var page struct {
-			Events []observation.Event `json:"events"`
-		}
-		if err := json.NewDecoder(response.Body).Decode(&page); err != nil {
-			return nil, err
-		}
-		return page.Events, nil
+		return resolveCompletedWorkflowRun(ctx, ws, runJournalOutcome, run, result), nil
 	}
 	mux.HandleFunc("GET /v1/workspace/runs/{runID}", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleReader) {

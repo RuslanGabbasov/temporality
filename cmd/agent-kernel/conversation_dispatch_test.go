@@ -1003,6 +1003,11 @@ func TestMatrixTaskResultStaysInOriginThreadOnRetry(t *testing.T) {
 		{"failed", "", "failed", "Запуск завершился с ошибкой без итогового ответа."},
 		{"failed", "Исчерпана очередь", "failed", "Запуск завершился с ошибкой.\n\nИсчерпана очередь"},
 		{"completed", " \n", "failed", "Запуск завершился без итогового ответа."},
+		{"turn_limit", "", "failed", "Задача остановлена по лимиту ходов (turn_limit) без итогового ответа."},
+		{"turn_limit", "Частичный отчёт", "failed", "Задача остановлена по лимиту ходов (turn_limit), результат может быть неполным.\n\nЧастичный отчёт"},
+		{"time_limit", "Промежуточный итог", "failed", "Задача остановлена по лимиту времени (time_limit), результат может быть неполным.\n\nПромежуточный итог"},
+		{"token_limit", "", "failed", "Задача остановлена по лимиту токенов (token_limit) без итогового ответа."},
+		{"budget_limit", "", "failed", "Задача остановлена по лимиту бюджета (budget_limit) без итогового ответа."},
 	} {
 		t.Run(tc.wantAnswer, func(t *testing.T) {
 			checkMatrixTaskResultStaysInOriginThreadOnRetry(t, tc.status, tc.answer, tc.wantStatus, tc.wantAnswer)
@@ -1379,6 +1384,170 @@ func TestRedeliverStalledResultsSettlesMissingRunFailed(t *testing.T) {
 	messages, err := store.ListConversationMessages(ctx, "conv-1", 0, 10)
 	require.NoError(t, err)
 	require.Empty(t, messages, "no result message without a run")
+}
+
+// TestOutboxLoopDeliversLegacyDesktopChannelAndWaitsPastTwoHours pins
+// backwards-compatible handling of already-enqueued outbox rows carrying
+// channel="desktop": they must route directly to deliverWorkspaceTaskResult
+// without looking up an external channel driver, publish desktopNotify, and
+// wait past 2h while the run is still active.
+func TestOutboxLoopDeliversLegacyDesktopChannelAndWaitsPastTwoHours(t *testing.T) {
+	ctx := context.Background()
+	store := &workspaceResultStore{
+		fakeOutboxStore:              &fakeOutboxStore{retries: map[string]time.Duration{}},
+		fakeConversationInboundStore: newFakeConversationInboundStore(),
+	}
+	meta, err := json.Marshal(map[string]string{"desktop_thread": "task:dlg-1"})
+	require.NoError(t, err)
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: "conv-1", OwnerID: "alice", Metadata: meta}))
+	require.NoError(t, store.LinkConversationTask(ctx, "conv-1", "origin-1", "task-1", "run-1", "omni", "active"))
+	require.NoError(t, store.LinkConversationTask(ctx, "conv-1", "origin-2", "task-2", "run-long", "omni", "active"))
+
+	lookupCalled := false
+	loop := &conversationOutboxLoop{
+		store: store,
+		lookup: func(channel string) *channelInboundLoop {
+			lookupCalled = true
+			return nil
+		},
+		resolveRun: func(_ context.Context, _, runID string) (workspace.Run, error) {
+			if runID == "run-long" {
+				return workspace.Run{ID: "run-long", TaskID: "task-2", ProjectID: "omni", Status: "running"}, nil
+			}
+			return workspace.Run{ID: "run-1", TaskID: "task-1", ProjectID: "omni", Status: "completed", Answer: "Отчёт готов", AgentID: "agent-1"}, nil
+		},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	// 1. Активный десктопный ран старше 2 часов не умирает по таймауту.
+	longPayload, err := json.Marshal(runAnswerPayload{
+		RunID: "run-long", Project: "omni", Channel: "desktop",
+		Address: "task:dlg-1", ConversationID: "conv-1",
+	})
+	require.NoError(t, err)
+	loop.deliver(ctx, workspace.ConversationOutboxEvent{
+		ID: "ev-desktop-long", EventType: workspace.OutboxRunAnswer, Payload: longPayload,
+		CreatedAt: time.Now().Add(-3 * time.Hour),
+	})
+	require.False(t, lookupCalled, "desktop channel must never look up an external driver")
+	require.Empty(t, store.failures)
+	require.Equal(t, 1, store.retryCount("ev-desktop-long"))
+
+	// 2. Завершённый десктопный ран с legacy channel="desktop" доставляется и
+	// публикует desktop-оповещение.
+	donePayload, err := json.Marshal(runAnswerPayload{
+		RunID: "run-1", Project: "omni", Channel: "desktop",
+		Address: "task:dlg-1", ConversationID: "conv-1",
+	})
+	require.NoError(t, err)
+	bus, unsubscribe := desktopWorkosBus.subscribe()
+	defer unsubscribe()
+	loop.deliver(ctx, workspace.ConversationOutboxEvent{
+		ID: "ev-desktop-done", EventType: workspace.OutboxRunAnswer, Payload: donePayload,
+		CreatedAt: time.Now(),
+	})
+	require.False(t, lookupCalled)
+	require.Equal(t, []string{"ev-desktop-done"}, store.completed)
+	links, err := store.ListConversationTasks(ctx, "conv-1")
+	require.NoError(t, err)
+	require.Equal(t, "completed", links[0].Status)
+	messages, err := store.ListConversationMessages(ctx, "conv-1", 0, 10)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Equal(t, "Отчёт готов", conversationMessageText(messages[0].Content))
+	select {
+	case env := <-bus:
+		require.Equal(t, "workos/conversation-task-result/run-1", env.EventID)
+		require.Equal(t, "dlg-1", env.Data["thread_id"])
+		require.Equal(t, "completed", env.Data["status"])
+	default:
+		t.Fatal("expected desktop notification for legacy channel=desktop outbox row")
+	}
+}
+
+func TestConversationTaskStatusAndRecordResultForLimits(t *testing.T) {
+	require.Equal(t, "completed", conversationTaskStatusForRun("completed"))
+	require.Equal(t, "cancelled", conversationTaskStatusForRun("cancelled"))
+	for _, limitStatus := range []string{"failed", "turn_limit", "time_limit", "token_limit", "budget_limit"} {
+		require.Equal(t, "failed", conversationTaskStatusForRun(limitStatus), "status %s must map to failed", limitStatus)
+	}
+
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name           string
+		run            workspace.Run
+		wantTaskStatus string
+		wantEventState string
+		wantContains   []string
+	}{
+		{
+			name:           "turn_limit with answer keeps answer and warns",
+			run:            workspace.Run{ID: "run-lim-1", TaskID: "task-lim-1", ProjectID: "omni", AgentID: "agent-1", Status: "turn_limit", Answer: "Собранный прототип"},
+			wantTaskStatus: "failed",
+			wantEventState: "failed",
+			wantContains:   []string{"лимиту ходов (turn_limit)", "неполным", "Собранный прототип"},
+		},
+		{
+			name:           "turn_limit without answer explains limit",
+			run:            workspace.Run{ID: "run-lim-2", TaskID: "task-lim-2", ProjectID: "omni", AgentID: "agent-1", Status: "turn_limit", Error: "достигнут предел 10 ходов"},
+			wantTaskStatus: "failed",
+			wantEventState: "failed",
+			wantContains:   []string{"лимиту ходов (turn_limit)", "без итогового ответа", "достигнут предел 10 ходов"},
+		},
+		{
+			name:           "failed without answer preserves status and error",
+			run:            workspace.Run{ID: "run-fail-1", TaskID: "task-fail-1", ProjectID: "omni", AgentID: "agent-1", Status: "failed", Error: "provider timeout"},
+			wantTaskStatus: "failed",
+			wantEventState: "failed",
+			wantContains:   []string{"Задача завершилась со статусом failed", "provider timeout"},
+		},
+		{
+			name:           "completed without answer keeps fallback line",
+			run:            workspace.Run{ID: "run-empty-1", TaskID: "task-empty-1", ProjectID: "omni", AgentID: "agent-1", Status: "completed"},
+			wantTaskStatus: "completed",
+			wantEventState: "completed",
+			wantContains:   []string{"Задача завершилась со статусом completed"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &workspaceResultStore{
+				fakeOutboxStore:              &fakeOutboxStore{retries: map[string]time.Duration{}},
+				fakeConversationInboundStore: newFakeConversationInboundStore(),
+			}
+			meta, err := json.Marshal(map[string]string{"desktop_thread": "task:dlg-lim"})
+			require.NoError(t, err)
+			require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: "conv-lim", OwnerID: "alice", Metadata: meta}))
+			require.NoError(t, store.LinkConversationTask(ctx, "conv-lim", "origin-1", tc.run.TaskID, tc.run.ID, "omni", "active"))
+
+			bus, unsubscribe := desktopWorkosBus.subscribe()
+			defer unsubscribe()
+
+			recordConversationRunResult(ctx, store, slog.New(slog.NewTextHandler(io.Discard, nil)), runAnswerPayload{
+				RunID: tc.run.ID, Project: "omni", Channel: workspaceConversationChannel,
+				Address: "conv-lim", ConversationID: "conv-lim",
+			}, tc.run)
+
+			links, err := store.ListConversationTasks(ctx, "conv-lim")
+			require.NoError(t, err)
+			require.Len(t, links, 1)
+			require.Equal(t, tc.wantTaskStatus, links[0].Status)
+
+			messages, err := store.ListConversationMessages(ctx, "conv-lim", 0, 10)
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			body := conversationMessageText(messages[0].Content)
+			for _, sub := range tc.wantContains {
+				require.Contains(t, body, sub)
+			}
+
+			select {
+			case env := <-bus:
+				require.Equal(t, tc.wantEventState, env.Data["status"])
+			default:
+				t.Fatal("expected desktop notify event")
+			}
+		})
+	}
 }
 
 // newOutboxTransportLoop builds the transport half of a channel loop for

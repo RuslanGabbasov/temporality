@@ -54,8 +54,7 @@ func (s *Store) PurgeMatrixBodies(ctx context.Context, now time.Time) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE conversation_task t
 		SET status=CASE WHEN r.status='cancelled' THEN 'cancelled'
-			WHEN r.status IN ('completed','turn_limit','time_limit','token_limit','budget_limit')
-				AND btrim(r.answer) <> '' THEN 'completed' ELSE 'failed' END,
+			WHEN r.status='completed' AND btrim(r.answer) <> '' THEN 'completed' ELSE 'failed' END,
 			completed_at=$2
 		FROM workspace_run r, conversation_message m, conversation c
 		WHERE c.id=t.conversation_id AND c.metadata ? 'matrix_room_id' AND c.metadata ? 'root_event_id'

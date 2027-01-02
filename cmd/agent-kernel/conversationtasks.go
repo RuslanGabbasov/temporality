@@ -77,13 +77,26 @@ func resolveConversationTask(ctx context.Context, store conversationTaskStore, c
 // expired budget degrades to the stored row instead of failing the read.
 const conversationDetailResolveBudget = 6 * time.Second
 
-// conversationTaskStatusForRun maps a run's terminal status onto the
-// conversation link's terminal status (everything else counts as completed).
-func conversationTaskStatusForRun(runStatus string) string {
+// isRunLimitStatus reports whether a run's terminal status represents hitting
+// a runtime budget cap rather than clean completion (matches desktop's
+// desktopRunOutcomeStatus and UI RUN_LIMIT_STATUSES).
+func isRunLimitStatus(runStatus string) bool {
 	switch runStatus {
-	case "failed":
+	case "turn_limit", "time_limit", "token_limit", "budget_limit":
+		return true
+	default:
+		return false
+	}
+}
+
+// conversationTaskStatusForRun maps a run's terminal status onto the
+// conversation link's terminal status: budget/limit stops count as failed so
+// the UI never presents an unfinished run as cleanly completed.
+func conversationTaskStatusForRun(runStatus string) string {
+	switch {
+	case runStatus == "failed" || isRunLimitStatus(runStatus):
 		return "failed"
-	case "cancelled":
+	case runStatus == "cancelled":
 		return "cancelled"
 	}
 	return "completed"

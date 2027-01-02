@@ -40,6 +40,36 @@ type conversationTurnStore interface {
 // itself (the task_result message and the settled task link).
 const workspaceConversationChannel = "workspace"
 
+// isWorkspaceConversationChannel reports whether channel names an in-process
+// conversation transport without an external channel driver (web/desktop
+// talks). External drivers (matrix, telegram, slack, …) still go through
+// lookup so a temporarily offline driver keeps its retry backlog.
+func isWorkspaceConversationChannel(channel string) bool {
+	switch strings.TrimSpace(channel) {
+	case "", workspaceConversationChannel, "desktop", "workspace_chat":
+		return true
+	default:
+		return false
+	}
+}
+
+// runLimitReasonRU returns a short Russian description for a run terminal
+// status caused by hitting a runtime budget cap.
+func runLimitReasonRU(status string) string {
+	switch status {
+	case "turn_limit":
+		return "лимиту ходов (turn_limit)"
+	case "time_limit":
+		return "лимиту времени (time_limit)"
+	case "token_limit":
+		return "лимиту токенов (token_limit)"
+	case "budget_limit":
+		return "лимиту бюджета (budget_limit)"
+	default:
+		return ""
+	}
+}
+
 // runAnswerPayload carries an outbox run_answer event: the durable promise to
 // deliver one agent run's final answer to the chat it was requested from.
 type runAnswerPayload struct {
@@ -218,7 +248,7 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 	case matrixPendingReply:
 		step, stepErr = loop.reconcileMatrixPendingReply(ctx, event, typed)
 	case runAnswerPayload:
-		if typed.Channel == workspaceConversationChannel {
+		if isWorkspaceConversationChannel(typed.Channel) {
 			step, stepErr = l.deliverWorkspaceTaskResult(ctx, typed)
 		} else if typed.MatrixReply != nil && loop.journal != nil {
 			step, stepErr = l.deliverMatrixResultWithProgress(ctx, event.ID, loop, typed)
@@ -252,7 +282,7 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 		// (ран может жить часами), даже после перезапуска Kernel.
 		runAnswer, isRunAnswer := payload.(runAnswerPayload)
 		if event.EventType != matrixPendingReplyEvent && (!isRunAnswer ||
-			(runAnswer.MatrixReply == nil && runAnswer.Channel != workspaceConversationChannel)) && time.Since(event.CreatedAt) > 2*time.Hour {
+			(runAnswer.MatrixReply == nil && !isWorkspaceConversationChannel(runAnswer.Channel))) && time.Since(event.CreatedAt) > 2*time.Hour {
 			l.fail(ctx, event, errors.New("run answer delivery gave up after 2h"))
 			return
 		}
@@ -350,9 +380,10 @@ func (l *conversationOutboxLoop) resolveEventTransport(event workspace.Conversat
 		if err := json.Unmarshal(event.Payload, &p); err != nil {
 			return nil, nil, fmt.Errorf("decode run_answer payload: %w", err)
 		}
-		if p.Channel == workspaceConversationChannel {
-			// Web conversations have no transport loop: the delivery is the
-			// conversation record itself (see deliverWorkspaceTaskResult).
+		if isWorkspaceConversationChannel(p.Channel) {
+			// Web and desktop conversations have no external transport loop:
+			// the delivery is the conversation record itself (see
+			// deliverWorkspaceTaskResult).
 			return nil, p, nil
 		}
 		channel, payload = p.Channel, p
@@ -560,18 +591,22 @@ func (l *channelInboundLoop) deliverMatrixTaskResult(ctx context.Context, payloa
 	case "cancelled":
 		taskStatus = "cancelled"
 		run.Answer = "Задача отменена."
-	case "completed", "turn_limit", "time_limit", "token_limit", "budget_limit":
+	case "completed":
 	default:
 		taskStatus = "failed"
 	}
 	// Пустой итог завершённого запуска тоже доставляем в тред.
 	if strings.TrimSpace(run.Answer) == "" {
-		if taskStatus == "completed" {
+		if reason := runLimitReasonRU(run.Status); reason != "" {
+			run.Answer = fmt.Sprintf("Задача остановлена по %s без итогового ответа.", reason)
+		} else if taskStatus == "completed" {
 			run.Answer = "Запуск завершился без итогового ответа."
 		} else {
 			run.Answer = "Запуск завершился с ошибкой без итогового ответа."
 		}
 		taskStatus = "failed"
+	} else if reason := runLimitReasonRU(run.Status); reason != "" {
+		run.Answer = fmt.Sprintf("Задача остановлена по %s, результат может быть неполным.\n\n%s", reason, run.Answer)
 	} else if taskStatus == "failed" {
 		run.Answer = "Запуск завершился с ошибкой.\n\n" + run.Answer
 	}
@@ -715,9 +750,11 @@ func (l *channelInboundLoop) recordConversationRunResult(ctx context.Context, pa
 
 func recordConversationRunResult(ctx context.Context, store conversationRunResultStore, log *slog.Logger, payload runAnswerPayload, run workspace.Run) {
 	conversation := workspace.Conversation{}
-	if resolver, canResolve := any(store).(conversationIngressStore); canResolve {
-		if resolved, err := resolver.ResolveConversationSource(ctx, "", payload.Channel, payload.Address); err == nil {
-			conversation = resolved
+	if payload.Address != "" && !isWorkspaceConversationChannel(payload.Channel) {
+		if resolver, canResolve := any(store).(conversationIngressStore); canResolve {
+			if resolved, err := resolver.ResolveConversationSource(ctx, "", payload.Channel, payload.Address); err == nil {
+				conversation = resolved
+			}
 		}
 	}
 	if payload.ConversationID != "" && conversation.ID == "" {
@@ -756,11 +793,21 @@ func recordConversationRunResult(ctx context.Context, store conversationRunResul
 	// honest status line when it did not. Idempotent — the (source,
 	// source_message_id) pair pins it to the run.
 	text := run.Answer
-	if text == "" {
-		text = fmt.Sprintf("Задача завершилась со статусом %s", run.Status)
-		if run.Error != "" {
-			text += ": " + run.Error
+	limitReason := runLimitReasonRU(run.Status)
+	if strings.TrimSpace(text) == "" {
+		if limitReason != "" {
+			text = fmt.Sprintf("Задача остановлена по %s без итогового ответа.", limitReason)
+			if strings.TrimSpace(run.Error) != "" {
+				text += "\n\n" + strings.TrimSpace(run.Error)
+			}
+		} else {
+			text = fmt.Sprintf("Задача завершилась со статусом %s", run.Status)
+			if strings.TrimSpace(run.Error) != "" {
+				text += ": " + strings.TrimSpace(run.Error)
+			}
 		}
+	} else if limitReason != "" {
+		text = fmt.Sprintf("Задача остановлена по %s, результат может быть неполным.\n\n%s", limitReason, text)
 	}
 	content, err := json.Marshal(map[string]string{"text": presentation.StripFences(text)})
 	if err != nil {
@@ -785,7 +832,7 @@ func recordConversationRunResult(ctx context.Context, store conversationRunResul
 	// bus-событие, и открытый диалог перечитывает историю сразу. Все пути
 	// долечивания (outbox, amend, чтение §11.3) проходят через эту точку —
 	// оповещение не зависит от того, какая из них сработала.
-	if payload.Channel == workspaceConversationChannel {
+	if isWorkspaceConversationChannel(payload.Channel) {
 		desktopNotifyConversationResult(conversation, task.TaskID, payload, run)
 	}
 }
