@@ -70,6 +70,7 @@ export function SessionOverview({
 
   const needsAnswer = useMemo(() => waiting.filter((item) => !item.resolved), [waiting]);
   const readyToReview = useMemo(() => runs.filter((run) => run.status === "completed"), [runs]);
+  const blocked = useMemo(() => runs.filter((run) => run.status === "blocked"), [runs]);
   const working = useMemo(() => runs.filter((run) => run.status === "running"), [runs]);
   const changesNeedingReview = useMemo(
     () => streams.filter((stream) => stream.state === "needs-review" && stream.files.length > 0),
@@ -176,10 +177,32 @@ export function SessionOverview({
       {/* 3. Результаты агентов: что готово и ждёт проверки (§13.2 п.5). */}
       <section className="overview__block">
         <h3>{t("overview.results")}</h3>
-        {readyToReview.length === 0 && working.length === 0 ? (
+        {readyToReview.length === 0 && blocked.length === 0 && working.length === 0 ? (
           <p className="muted overview__none">{t("overview.noResults")}</p>
         ) : (
           <>
+            {blocked.map((run) => (
+              <article key={run.run_id} className="overview__row">
+                <span className="overview__icon overview__icon--warn" aria-hidden="true">
+                  <Icon name="sparkle" size={14} />
+                </span>
+                <div className="overview__body">
+                  <div className="overview__title">
+                    {run.title === "" ? t("overview.agentWork") : run.title}
+                    <Badge tone="warning" title={run.error}>
+                      {t("agentStatus.awaiting_approval")}
+                    </Badge>
+                  </div>
+                  {run.error !== undefined && run.error !== "" && (
+                    <div className="overview__sub overview__sub--warn">{run.error}</div>
+                  )}
+                  {openRun === run.run_id && <RunOutcome run={run} detail={runDetail} />}
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => openAgent(run)}>
+                  {openRun === run.run_id ? t("overview.collapseRun") : t("overview.openDialog")}
+                </Button>
+              </article>
+            ))}
             {(showAllResults ? readyToReview : readyToReview.slice(0, 2)).map((run) => (
               <article key={run.run_id} className="overview__row">
                 <span className="overview__icon overview__icon--ok" aria-hidden="true">

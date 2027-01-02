@@ -15,7 +15,7 @@ import { MockDesktopClient } from "../../api/mock";
 import { setDesktopClient } from "../../api/client";
 import { setLocale } from "../../i18n";
 import { SessionWorkspace } from "./SessionWorkspace";
-import type { DialogMessage, WorkSession } from "../../api/types";
+import type { AgentRun, DialogMessage, WorkSession } from "../../api/types";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 Element.prototype.scrollIntoView = Element.prototype.scrollIntoView ?? (() => undefined);
@@ -185,5 +185,79 @@ describe("прогресс в чате, пока агент отвечает", (
     }
     expect(container.querySelector(".chat__working"), "ответ пришёл — ждать больше нечего").toBeNull();
     expect(text()).toContain("Готово: разобрал и починил.");
+  });
+
+  it("заблокированный фоновый ран диалога показывает «Ждёт подтверждения» и причину вместо «Работает»", async () => {
+    const blockedRun: AgentRun = {
+      run_id: "bgtask-ccc-run",
+      task_id: "bgtask-ccc",
+      project: "rd",
+      agent_id: "agent-1",
+      title: "Разбор документации",
+      status: "blocked",
+      started_at: "2026-12-29T12:00:00Z",
+      dialog_id: "at-1",
+      error: "Разрешить локальный инструмент «shell» на вашей машине?",
+    };
+    const internals = client as unknown as {
+      agentTasks: Array<{
+        id: string;
+        agent_id: string;
+        title: string;
+        status: "idle";
+        artifact_ids: string[];
+        created_at: string;
+        updated_at: string;
+      }>;
+      agentRuns: AgentRun[];
+      dialogs: Record<string, DialogMessage[]>;
+    };
+    internals.agentTasks = [
+      {
+        id: "at-1",
+        agent_id: "agent-1",
+        title: "Инструменты персональной эффективности",
+        status: "idle",
+        artifact_ids: [],
+        created_at: "2026-12-29T11:00:00Z",
+        updated_at: "2026-12-29T12:00:00Z",
+      },
+    ];
+    internals.agentRuns = [blockedRun];
+    internals.dialogs["at-1"] = [
+      {
+        id: "u-1",
+        role: "user",
+        content: "Разбери md-файлы в репозитории",
+        created_at: "2026-12-29T12:00:00Z",
+        done: true,
+        attachment_ids: [],
+        linked_task_ids: ["bgtask-ccc-run"],
+      },
+    ];
+
+    await render();
+
+    const statusEl = container.querySelector(".chat__status--blocked") as HTMLElement | null;
+    expect(statusEl, "шапка диалога перешла в blocked").not.toBeNull();
+    expect(statusEl!.textContent).toContain("Ждёт подтверждения");
+    expect(statusEl!.getAttribute("title")).toBe(blockedRun.error);
+    expect(container.querySelector(".chat__status--running")).toBeNull();
+
+    const runCard = container.querySelector(".msg__run--blocked") as HTMLElement | null;
+    expect(runCard, "карточка запуска в ленте помечена blocked").not.toBeNull();
+    expect(runCard!.textContent).toContain("Ждёт подтверждения");
+    expect(runCard!.getAttribute("title")).toBe(blockedRun.error);
+    expect(runCard!.querySelector(".msg__run-reason")?.textContent).toContain(blockedRun.error);
+
+    expect(container.querySelector(".ws-progress__spinner--blocked"), "спиннер прогресса в состоянии ожидания").not.toBeNull();
+    expect(container.querySelector(".ws-progress__title")?.textContent).toBe("Ждёт подтверждения");
+    expect(container.querySelector(".ws-progress__blocked-reason")?.textContent).toContain(blockedRun.error);
+    const blockedStep = container.querySelector(".ws-progress__step--blocked") as HTMLElement | null;
+    expect(blockedStep, "шаг прогресса честно сообщает об ожидании подтверждения").not.toBeNull();
+    expect(blockedStep!.textContent).toContain("Ждёт подтверждения");
+    expect(blockedStep!.textContent).toContain(blockedRun.error);
+    const activeSteps = [...container.querySelectorAll(".ws-progress__step--active")];
+    expect(activeSteps.some((el) => el.textContent?.includes("Работает"))).toBe(false);
   });
 });

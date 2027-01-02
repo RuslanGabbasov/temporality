@@ -27,9 +27,20 @@ let client: MockDesktopClient;
 let root: Root;
 let container: HTMLElement;
 
+// Сессия без ожидающих подтверждений в MockDesktopClient (на wsess-sync в моке
+// привязан approval-4 с session_id: "wsess-sync").
 const session = {
-  id: "wsess-sync",
+  id: "wsess-defect",
   title: "Исправление авторизации",
+  created_at: "2026-12-20T10:00:00Z",
+  updated_at: "2026-12-20T10:00:00Z",
+  last_activity_at: "2026-12-27T10:00:00Z",
+  links: [],
+} as unknown as WorkSession;
+
+const sessionWithApproval = {
+  id: "wsess-sync",
+  title: "Переработка архитектуры синхронизации",
   created_at: "2026-12-20T10:00:00Z",
   updated_at: "2026-12-20T10:00:00Z",
   last_activity_at: "2026-12-27T10:00:00Z",
@@ -60,18 +71,18 @@ async function settle(): Promise<void> {
   }
 }
 
-async function render(folder?: string): Promise<void> {
+async function render(folder?: string, target: WorkSession = session): Promise<void> {
   if (folder !== undefined) {
     globalThis.localStorage?.setItem(
       "temporality.desktop.workspace.environment",
-      JSON.stringify({ "wsess-sync": { folders: [folder], checkoutPath: folder } }),
+      JSON.stringify({ [target.id]: { folders: [folder], checkoutPath: folder } }),
     );
   }
   await act(async () => {
     root.render(
       <SessionWorkspace
-        session={session}
-        sessions={[session]}
+        session={target}
+        sessions={[target]}
         projects={[]}
         home="/Users/dev"
         onSessionChanged={() => undefined}
@@ -108,6 +119,12 @@ describe("обзор рабочей сессии (§4.2)", () => {
   it("ничего не ждёт решения — так и сказано, без пустых панелей", async () => {
     await render("/Users/dev/Projects/backend");
     expect(text()).toContain("Ничего не ждёт вашего решения");
+  });
+
+  it("запрос, привязанный к сессии по session_id, виден в обзоре, а не теряется", async () => {
+    await render("/Users/dev/Projects/backend", sessionWithApproval);
+    expect(text()).toContain("Какую ветку использовать для реализации синхронизации?");
+    expect(text()).not.toContain("Ничего не ждёт вашего решения");
   });
 
   it("из обзора есть переход к изменениям и к терминалам", async () => {

@@ -374,9 +374,9 @@ export function SessionWorkspace({
 
   // Запросы, требующие решения человека, относятся к этой сессии, если связаны
   // с её запусками или её задачами.
-  const sessionRunIdSet = useMemo(
-    () => new Set([...sessionRunIds(session), ...linkedRunIds]),
-    [session, linkedRunIds],
+  const sessionRunRefs = useMemo(
+    () => [...new Set([...sessionRunIds(session), ...linkedRunIds, ...sessionRuns.map((run) => run.run_id)])].filter((id) => id !== ""),
+    [session, linkedRunIds, sessionRuns],
   );
   const sessionTaskIds = useMemo(() => new Set(dialogs.map((dialog) => dialog.id)), [dialogs]);
   const { items: waitingItems } = useWaitingState();
@@ -384,15 +384,27 @@ export function SessionWorkspace({
     () =>
       waitingItems.filter((item) => {
         if (item.resolved) return false;
-        const requestId = item.link?.request_id ?? "";
-        const taskId = item.link?.task_id ?? "";
-        if (requestId !== "" && [...sessionRunIdSet].some((id) => requestId.includes(id))) return true;
-        if (taskId !== "" && sessionTaskIds.has(taskId)) return true;
+        if (item.request?.session_id === session.id) return true;
+        const requestId = item.link?.request_id ?? item.request?.id ?? "";
+        const reqRunId = item.request?.run_id ?? "";
+        const taskId = item.link?.task_id ?? item.request?.task_id ?? "";
+        const matchesRun = (id: string): boolean =>
+          reqRunId === id ||
+          reqRunId.startsWith(`req-${id}-`) ||
+          (id.startsWith("convrun-") && reqRunId.startsWith(`req-${id.slice("convrun-".length)}-`)) ||
+          (reqRunId.startsWith("convrun-") && id.startsWith(`req-${reqRunId.slice("convrun-".length)}-`));
+        if (requestId !== "" && sessionRunRefs.some((id) => requestId.includes(id))) return true;
+        if (reqRunId !== "" && (sessionRunRefs.some(matchesRun) || [...sessionTaskIds].some(matchesRun))) {
+          return true;
+        }
+        if (taskId !== "" && (sessionTaskIds.has(taskId) || sessionRunRefs.some(matchesRun))) {
+          return true;
+        }
         // Запрос без привязки к сессии показывать в её обзоре нельзя: это
         // смешение контекстов (§6 ТЗ next-ux-refactoring2).
         return false;
       }),
-    [waitingItems, sessionRunIdSet, sessionTaskIds],
+    [waitingItems, session.id, sessionRunRefs, sessionTaskIds],
   );
   // Фрагмент кода, который человек открыл из чата: по нему вкладка «Изменения»
   // открывает нужный файл на нужной строке, а не показывает всё подряд.

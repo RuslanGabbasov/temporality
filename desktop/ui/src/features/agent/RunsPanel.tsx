@@ -40,8 +40,9 @@ const MATCH: Record<RunsFilter, (status: AgentRunStatus) => boolean> = {
   failed: (status) => status === "failed" || status === "cancelled",
 };
 
-const STATUS_TONE: Record<AgentRunStatus, "accent" | "success" | "danger" | "neutral"> = {
+const STATUS_TONE: Record<AgentRunStatus, "accent" | "warning" | "success" | "danger" | "neutral"> = {
   running: "accent",
+  blocked: "warning",
   completed: "success",
   failed: "danger",
   cancelled: "neutral",
@@ -106,6 +107,7 @@ export function RunsPanel({ onOpenDialog }: RunsPanelProps) {
 
   const visible = useMemo(() => runs.filter((run) => MATCH[filter](run.status)), [runs, filter]);
   const runningCount = useMemo(() => runs.filter((run) => run.status === "running").length, [runs]);
+  const blockedCount = useMemo(() => runs.filter((run) => run.status === "blocked").length, [runs]);
 
   return (
     <section className="runs" aria-label={t("runs.title")}>
@@ -113,7 +115,11 @@ export function RunsPanel({ onOpenDialog }: RunsPanelProps) {
         <div>
           <h1>{t("runs.title")}</h1>
           <p className="muted">
-            {runningCount > 0 ? t("runs.runningNow", { count: runningCount }) : t("runs.subtitle")}
+            {runningCount > 0
+              ? t("runs.runningNow", { count: runningCount })
+              : blockedCount > 0
+                ? t("runs.awaitingApprovalNow", { count: blockedCount })
+                : t("runs.subtitle")}
           </p>
         </div>
         <div className="runs__head-actions">
@@ -157,18 +163,33 @@ export function RunsPanel({ onOpenDialog }: RunsPanelProps) {
                   aria-expanded={open}
                   onClick={() => setOpenId((prev) => (prev === run.run_id ? undefined : run.run_id))}
                 >
-                  <span className="runs__row-icon" aria-hidden="true">
-                    <Icon name={run.status === "running" ? "sparkle" : "check"} size={14} />
+                  <span
+                    className={cx("runs__row-icon", run.status === "blocked" && "runs__row-icon--warn")}
+                    aria-hidden="true"
+                  >
+                    <Icon name={run.status === "running" || run.status === "blocked" ? "sparkle" : "check"} size={14} />
                   </span>
                   <span className="runs__row-body">
                     <span className="runs__row-title">{run.title === "" ? t("overview.agentWork") : run.title}</span>
                     <span className="muted runs__row-meta">
-                      <Badge tone={STATUS_TONE[run.status]}>{t(`agentStatus.${run.status}` as never)}</Badge>
+                      <Badge
+                        tone={STATUS_TONE[run.status]}
+                        title={run.status === "blocked" ? run.error : undefined}
+                      >
+                        {run.status === "blocked"
+                          ? t("agentStatus.awaiting_approval")
+                          : t(`agentStatus.${run.status}` as never)}
+                      </Badge>
                       {run.project !== undefined && run.project !== "" && <span>{run.project}</span>}
                       {run.started_at !== undefined && (
                         <span>{new Date(run.started_at).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
                       )}
                     </span>
+                    {run.status === "blocked" && run.error !== undefined && run.error !== "" && (
+                      <span className="runs__row-reason" title={run.error}>
+                        {run.error}
+                      </span>
+                    )}
                   </span>
                   <Icon name={open ? "chevronUp" : "chevronDown"} size={14} className="runs__row-chevron" />
                 </button>
@@ -176,7 +197,7 @@ export function RunsPanel({ onOpenDialog }: RunsPanelProps) {
                 {open && (
                   <div className="runs__detail">
                     {run.error !== undefined && run.error !== "" && (
-                      <p className="runs__error">{run.error}</p>
+                      <p className={cx("runs__error", run.status === "blocked" && "runs__error--warn")}>{run.error}</p>
                     )}
                     {detailLoading ? (
                       <p className="muted">{t("runs.traceLoading")}</p>

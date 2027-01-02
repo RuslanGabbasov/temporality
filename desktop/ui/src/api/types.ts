@@ -663,7 +663,7 @@ export interface AgentRun {
   dialog_id?: string;
 }
 
-export type AgentRunStatus = "running" | "completed" | "failed" | "cancelled";
+export type AgentRunStatus = "running" | "blocked" | "completed" | "failed" | "cancelled";
 
 /**
  * Источник превью строки трейса: ядро кладёт его в каждую tool-запись

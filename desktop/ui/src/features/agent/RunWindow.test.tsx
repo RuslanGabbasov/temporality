@@ -154,4 +154,26 @@ describe("окно трассы запуска (многооконность)", 
     await render("run-1");
     expect(text()).toContain("Запуск не загрузился: ядро недоступно");
   });
+
+  it("заблокированный ран показывает бейдж «Ждёт подтверждения» и предупреждение с причиной", async () => {
+    const blockedRun: AgentRun = {
+      ...RUN,
+      status: "blocked",
+      error: "Разрешить локальный инструмент «shell» на вашей машине?",
+    };
+    const original = client.invoke.bind(client);
+    client.invoke = (async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+      if (cmd === "list_agent_runs") return [blockedRun] as T;
+      if (cmd === "get_agent_run") return { ...blockedRun, trace: [] } as T;
+      return original<T>(cmd, args);
+    }) as typeof client.invoke;
+
+    await render("run-1");
+    const badge = [...container.querySelectorAll(".badge")].find((el) => el.textContent?.trim() === "Ждёт подтверждения");
+    expect(badge, "бейдж «Ждёт подтверждения» на месте").not.toBeUndefined();
+    expect(badge!.getAttribute("title")).toBe(blockedRun.error);
+    const warn = container.querySelector(".runwindow__error--warn") as HTMLElement | null;
+    expect(warn, "причина выведена в warning-блоке").not.toBeNull();
+    expect(warn!.textContent).toContain(blockedRun.error);
+  });
 });

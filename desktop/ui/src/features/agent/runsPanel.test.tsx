@@ -58,6 +58,18 @@ const failed: AgentRun = {
   error: "стенд недоступен",
 };
 
+const blocked: AgentRun = {
+  run_id: "bgtask-ccc-run",
+  task_id: "bgtask-ccc",
+  project: "rd",
+  agent_id: "agent-1",
+  title: "Анализ документов проекта",
+  status: "blocked",
+  started_at: "2026-12-29T11:00:00Z",
+  dialog_id: "dialog-test",
+  error: "Разрешить локальный инструмент «shell» на вашей машине?",
+};
+
 const DETAIL: AgentRunDetail = {
   run_id: "run-shell",
   task_id: "bgtask-shell",
@@ -187,5 +199,32 @@ describe("работа агентов и трасса фоновых ранов 
 
     await act(async () => buttons("Открыть диалог")[0]!.click());
     expect(opened, "переход из запуска в диалог").toEqual(["dialog-test"]);
+  });
+
+  it("заблокированный запуск показывает «Ждёт подтверждения», причину и не увеличивает счётчик «В работе»", async () => {
+    const internals = client as unknown as { agentRuns: AgentRun[] };
+    internals.agentRuns = [blocked, finished, failed];
+    await render();
+
+    expect(text(), "подзаголовок сообщает о ждущих подтверждения").toContain("ждут подтверждения: 1");
+    const filters = (): HTMLElement[] => [...container.querySelectorAll(".runs__filter")] as HTMLElement[];
+    // Фильтр «В работе» не должен показывать счётчик running, когда есть только blocked.
+    expect(filters()[1]!.querySelector(".badge")).toBeNull();
+
+    const badge = [...container.querySelectorAll(".badge")].find((el) => el.textContent?.trim() === "Ждёт подтверждения");
+    expect(badge, "бейдж «Ждёт подтверждения» отрисован").not.toBeUndefined();
+    expect(badge!.getAttribute("title")).toBe(blocked.error);
+
+    const rowReason = container.querySelector(".runs__row-reason") as HTMLElement | null;
+    expect(rowReason, "причина блокировки видна прямо в строке").not.toBeNull();
+    expect(rowReason!.textContent).toContain(blocked.error);
+    expect(rowReason!.getAttribute("title")).toBe(blocked.error);
+
+    const row = container.querySelector(".runs__row-main") as HTMLElement;
+    await act(async () => row.click());
+    await settle();
+    const detailError = container.querySelector(".runs__error--warn") as HTMLElement | null;
+    expect(detailError, "в раскрытой карточке причина выделена предупреждением").not.toBeNull();
+    expect(detailError!.textContent).toContain(blocked.error);
   });
 });

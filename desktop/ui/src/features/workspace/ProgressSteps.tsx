@@ -30,7 +30,9 @@ export function ProgressSteps({ stream, runs, status }: ProgressStepsProps) {
   const [detail, setDetail] = useState<AgentRunDetail | null>(null);
   const [traceOpen, setTraceOpen] = useState(false);
 
-  const run = runs.find((item) => item.status === "running") ?? runs[runs.length - 1];
+  const run = runs.find((item) => item.status === "running" || item.status === "blocked") ?? runs[runs.length - 1];
+  const blocked = run?.status === "blocked";
+  const blockedReason = blocked && run?.error !== undefined && run.error !== "" ? run.error : undefined;
 
   useEffect(() => {
     if (!traceOpen || run === undefined) return;
@@ -46,6 +48,7 @@ export function ProgressSteps({ stream, runs, status }: ProgressStepsProps) {
   const headline =
     stream?.label ??
     stream?.tool ??
+    (blocked ? t("agentStatus.awaiting_approval") : undefined) ??
     (run?.title ?? undefined) ??
     t(status === "waiting" ? "progress.waiting" : "progress.working");
 
@@ -64,7 +67,14 @@ export function ProgressSteps({ stream, runs, status }: ProgressStepsProps) {
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className={cx("ws-progress__spinner", stream !== undefined && "ws-progress__spinner--live")} aria-hidden="true" />
+        <span
+          className={cx(
+            "ws-progress__spinner",
+            stream !== undefined && "ws-progress__spinner--live",
+            blocked && "ws-progress__spinner--blocked",
+          )}
+          aria-hidden="true"
+        />
         <span className="ws-progress__title">{headline}</span>
         <Icon name={open ? "chevronUp" : "chevronDown"} size={14} className="ws-progress__chevron" />
       </button>
@@ -77,21 +87,34 @@ export function ProgressSteps({ stream, runs, status }: ProgressStepsProps) {
           {stream?.shown !== undefined && stream.shown !== "" && (
             <p className="ws-progress__live">{stream.shown}</p>
           )}
+          {blockedReason !== undefined && (
+            <p className="ws-progress__blocked-reason" title={blockedReason}>
+              {blockedReason}
+            </p>
+          )}
           {run !== undefined && (
             <ol className="ws-progress__steps">
               {milestones.length > 0 ? (
-                milestones.map((entry, index) => (
-                  <li
-                    key={`${entry.occurred_at}-${index}`}
-                    className={cx(
-                      "ws-progress__step",
-                      entry.event.endsWith("completed") && "ws-progress__step--done",
-                      entry.event.endsWith("started") && "ws-progress__step--active",
-                    )}
-                  >
-                    {entry.text ?? entry.event}
-                  </li>
-                ))
+                <>
+                  {milestones.map((entry, index) => (
+                    <li
+                      key={`${entry.occurred_at}-${index}`}
+                      className={cx(
+                        "ws-progress__step",
+                        entry.event.endsWith("completed") && "ws-progress__step--done",
+                        entry.event.endsWith("started") && "ws-progress__step--active",
+                      )}
+                    >
+                      {entry.text ?? entry.event}
+                    </li>
+                  ))}
+                  {blocked && (
+                    <li className="ws-progress__step ws-progress__step--blocked">
+                      {t("agentStatus.awaiting_approval")}
+                      {blockedReason !== undefined ? `: ${blockedReason}` : ""}
+                    </li>
+                  )}
+                </>
               ) : (
                 <>
                   <li className="ws-progress__step ws-progress__step--done">
@@ -105,7 +128,13 @@ export function ProgressSteps({ stream, runs, status }: ProgressStepsProps) {
                   {run.status === "completed" && (
                     <li className="ws-progress__step ws-progress__step--done">{t("progress.done")}</li>
                   )}
-                  {run.status === "completed" ? null : (
+                  {blocked && (
+                    <li className="ws-progress__step ws-progress__step--blocked">
+                      {t("agentStatus.awaiting_approval")}
+                      {blockedReason !== undefined ? `: ${blockedReason}` : ""}
+                    </li>
+                  )}
+                  {run.status === "completed" || blocked ? null : (
                     <li className="ws-progress__step ws-progress__step--active">
                       {t(status === "waiting" ? "progress.waiting" : "progress.working")}
                     </li>

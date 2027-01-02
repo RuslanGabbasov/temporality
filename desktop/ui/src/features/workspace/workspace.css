@@ -500,7 +500,10 @@
   background: var(--color-success);
 }
 
-.chat__status--blocked .chat__status-dot,
+.chat__status--blocked .chat__status-dot {
+  background: var(--color-warning);
+}
+
 .chat__status--failed .chat__status-dot {
   background: var(--color-danger);
 }
@@ -608,6 +611,13 @@
   color: var(--color-accent);
 }
 
+.msg__run--blocked {
+  border-color: var(--color-warning);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  flex-wrap: wrap;
+}
+
 .msg__run--failed {
   border-color: var(--color-danger);
   color: var(--color-danger);
@@ -621,6 +631,15 @@
 
 .msg__run-status {
   color: var(--color-text-muted);
+}
+
+.msg__run-reason {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--color-warning);
 }
 
 /* Ответ агента размечен: заголовки, списки, код, таблицы. Своим сообщениям
@@ -861,6 +880,20 @@
   animation: ws-spin 0.9s linear infinite;
 }
 
+.ws-progress__spinner--blocked {
+  border-color: var(--color-warning-soft);
+  border-top-color: var(--color-warning);
+}
+
+.ws-progress__blocked-reason {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--color-warning);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @keyframes ws-spin {
   to {
     transform: rotate(360deg);
@@ -919,6 +952,15 @@
 
 .ws-progress__step--active::before {
   border-color: var(--color-accent);
+}
+
+.ws-progress__step--blocked {
+  color: var(--color-warning);
+}
+
+.ws-progress__step--blocked::before {
+  background: var(--color-warning);
+  border-color: var(--color-warning);
 }
 
 .ws-progress__trace-toggle {
@@ -1518,6 +1560,10 @@
 
 .overview__sub--error {
   color: var(--color-danger);
+}
+
+.overview__sub--warn {
+  color: var(--color-warning);
 }
 
 .overview__actions {

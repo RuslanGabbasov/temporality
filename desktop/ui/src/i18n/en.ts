@@ -2,6 +2,7 @@
 import { en2 } from "./dict2";
 
 const base = {
+  "agentStatus.awaiting_approval": "Awaiting approval",
   "agentStatus.blocked": "Blocked",
   "agentStatus.completed": "Completed",
   "agentStatus.failed": "Failed",

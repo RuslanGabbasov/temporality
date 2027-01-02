@@ -2,6 +2,7 @@
 import { ru2 } from "./dict2";
 
 const base = {
+  "agentStatus.awaiting_approval": "Ждёт подтверждения",
   "agentStatus.blocked": "Заблокирована",
   "agentStatus.completed": "Завершена",
   "agentStatus.failed": "Ошибка",

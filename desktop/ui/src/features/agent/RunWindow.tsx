@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { AgentRun, AgentRunDetail, WorkSession } from "../../api/types";
-import { Badge, Icon, Markdown } from "../../design";
+import { Badge, Icon, Markdown, cx } from "../../design";
 import { useLocale } from "../../i18n";
 import { useReloadOnStateSnapshot } from "../../app/useAsync";
 import { openDialogInWindow } from "../../app/openInWindow";
@@ -23,8 +23,9 @@ import "./runs.css";
 /** Как часто ран перечитывается сам, пока окно открыто (как в панели ранов). */
 const REFRESH_MS = 15000;
 
-const STATUS_TONE: Record<AgentRun["status"], "accent" | "success" | "danger" | "neutral"> = {
+const STATUS_TONE: Record<AgentRun["status"], "accent" | "warning" | "success" | "danger" | "neutral"> = {
   running: "accent",
+  blocked: "warning",
   completed: "success",
   failed: "danger",
   cancelled: "neutral",
@@ -97,7 +98,11 @@ export function RunWindow({ runId }: { runId: string }) {
         <div className="runwindow__title">
           <h1>{run.title === "" ? t("overview.agentWork") : run.title}</h1>
           <div className="runwindow__meta">
-            <Badge tone={STATUS_TONE[run.status]}>{t(`agentStatus.${run.status}` as never)}</Badge>
+            <Badge tone={STATUS_TONE[run.status]} title={run.status === "blocked" ? run.error : undefined}>
+              {run.status === "blocked"
+                ? t("agentStatus.awaiting_approval")
+                : t(`agentStatus.${run.status}` as never)}
+            </Badge>
             {run.project !== undefined && run.project !== "" && <span>{run.project}</span>}
             {run.started_at !== undefined && (
               <span>
@@ -123,7 +128,9 @@ export function RunWindow({ runId }: { runId: string }) {
         )}
       </header>
 
-      {run.error !== undefined && run.error !== "" && <p className="runwindow__error">{run.error}</p>}
+      {run.error !== undefined && run.error !== "" && (
+        <p className={cx("runwindow__error", run.status === "blocked" && "runwindow__error--warn")}>{run.error}</p>
+      )}
       {detail?.answer !== undefined && detail.answer !== "" && (
         <Markdown content={detail.answer} className="runwindow__answer" />
       )}

@@ -17,6 +17,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MockDesktopClient } from "../../api/mock";
 import { setDesktopClient } from "../../api/client";
 import { setLocale } from "../../i18n";
+import { waitingStore } from "../attention/store";
+import type { WaitingItem } from "../attention/aggregate";
 import { SessionWorkspace } from "./SessionWorkspace";
 import type { AgentRun, AgentRunDetail, AgentTask, DialogMessage, WorkSession } from "../../api/types";
 
@@ -100,6 +102,16 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   setDesktopClient(null);
+  const store = waitingStore as unknown as {
+    state: { loading: boolean; items: WaitingItem[]; error?: string; notice: null };
+    loading?: Promise<void>;
+    overlays: Map<string, unknown>;
+    listeners: Set<() => void>;
+  };
+  store.state = { loading: false, items: [], error: undefined, notice: null };
+  store.loading = Promise.resolve();
+  store.overlays.clear();
+  for (const listener of store.listeners) listener();
 });
 
 async function settle(): Promise<void> {
@@ -236,5 +248,88 @@ describe("результаты агентов в обзоре (§4.2, §6, §8.2
     const active = container.querySelector('[role="tab"][aria-selected="true"]');
     expect(active?.textContent?.trim(), "открылась вкладка диалога").toBe("Диалог");
     expect(text(), "переписка диалога на экране").toContain("сделай макеты");
+  });
+
+  it("заблокированный запуск и локальная карточка согласования видны в обзоре сессии", async () => {
+    const blockedRun: AgentRun = {
+      run_id: "bgtask-ccc554585048de052c38b7b7de59d424-run",
+      task_id: "dialog-mine",
+      agent_id: "agent-1",
+      title: "Разбор документации по инструментам",
+      status: "blocked",
+      started_at: "2026-12-29T12:00:00Z",
+      error: "Разрешить локальный инструмент «shell» на вашей машине?",
+    };
+    const internals = client as unknown as {
+      agentTasks: AgentTask[];
+      agentRuns: AgentRun[];
+      dialogs: Record<string, DialogMessage[]>;
+    };
+    internals.agentTasks = [...internals.agentTasks, myDialog];
+    internals.agentRuns = [blockedRun, foreignRun];
+    internals.dialogs["dialog-mine"] = [message("dm-1", "проверь md-файлы", [blockedRun.run_id])];
+
+    const store = waitingStore as unknown as {
+      state: { loading: boolean; items: WaitingItem[]; error?: string; notice: null };
+      loading?: Promise<void>;
+      overlays: Map<string, unknown>;
+      listeners: Set<() => void>;
+    };
+    const approvalItem: WaitingItem = {
+      id: "hitl:hreq-local-1",
+      kind: "hitl",
+      title: "Разрешить локальный инструмент «shell» на вашей машине?",
+      detail: "command=grep -n '^#' README.md",
+      created_at: "2026-12-29T12:01:00Z",
+      critical: false,
+      resolved: false,
+      request: {
+        id: "hreq-local-1",
+        requester: "agent-1",
+        reason: "Разрешить локальный инструмент «shell» на вашей машине?",
+        effect_summary: "command=grep -n '^#' README.md",
+        affected_resources: ["approve", "reject"],
+        risks: ["approve", "reject"],
+        reviewer_summaries: [],
+        risk: "R2",
+        run_id: "req-bgtask-ccc554585048de052c38b7b7de59d424-run-turn-02-call_e9a8",
+        created_at: "2026-12-29T12:01:00Z",
+        critical: false,
+      },
+    };
+    const foreignApproval: WaitingItem = {
+      ...approvalItem,
+      id: "hitl:hreq-foreign-run",
+      title: "Чужое подтверждение из другой сессии",
+      request: {
+        ...approvalItem.request!,
+        id: "hreq-foreign-run",
+        // Без дефиса — не должно привязаться к blockedRun.
+        run_id: "req-bgtask-ccc554585048de052c38b7b7de59d424-run2-turn-01-call_1",
+      },
+    };
+    store.state = { loading: false, items: [approvalItem, foreignApproval], error: undefined, notice: null };
+    store.loading = Promise.resolve();
+    store.overlays.clear();
+    for (const listener of store.listeners) listener();
+
+    await render();
+
+    // Блок «Что ждёт решения» содержит локальную карточку этого рана и не содержит чужую.
+    expect(text(), "локальная карточка попала в «Что ждёт решения»").toContain("command=grep -n '^#' README.md");
+    expect(text(), "чужая карточка не попадает в обзор").not.toContain("Чужое подтверждение из другой сессии");
+
+    // Блок «Результаты агентов» показывает blocked-запуск с бейджем и причиной.
+    const resultsRow = [...container.querySelectorAll(".overview__row")].find((el) =>
+      el.textContent?.includes("Разбор документации по инструментам"),
+    );
+    expect(resultsRow, "заблокированный ран попал в «Результаты агентов»").not.toBeUndefined();
+    const badge = [...resultsRow!.querySelectorAll(".badge")].find(
+      (el) => el.textContent?.trim() === "Ждёт подтверждения",
+    );
+    expect(badge, "бейдж «Ждёт подтверждения» отрисован").not.toBeUndefined();
+    expect(badge!.getAttribute("title")).toBe(blockedRun.error);
+    const reasonEl = resultsRow!.querySelector(".overview__sub--warn");
+    expect(reasonEl?.textContent).toContain(blockedRun.error);
   });
 });

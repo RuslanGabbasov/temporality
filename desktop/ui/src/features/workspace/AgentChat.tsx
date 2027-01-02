@@ -393,6 +393,16 @@ export function AgentChat({
       ? false
       : run.task_id === dialog.id || runOwners?.[run.run_id] === dialog.id,
   );
+  // У десктопного диалога собственный статус остаётся «idle», пока его
+  // фоновый ран ждёт подтверждения локального инструмента — в шапке и ленте
+  // важно честно показать блокировку и её причину.
+  const blockedRun = dialogRuns.find((item) => item.status === "blocked");
+  const blockedReason = blockedRun?.error ?? dialog?.blocked_reason;
+  const chatStatus = running
+    ? "running"
+    : blockedRun !== undefined || dialog?.status === "blocked"
+      ? "blocked"
+      : dialog?.status;
 
   return (
     <aside className="chat" aria-label={t("chat.label")}>
@@ -418,9 +428,16 @@ export function AgentChat({
         <div className="chat__head-meta">
           {agentName !== undefined && <span className="muted">{agentName}</span>}
           {dialog !== undefined && (
-            <span className={cx("chat__status", `chat__status--${running ? "running" : dialog.status}`)}>
+            <span
+              className={cx("chat__status", chatStatus !== undefined && `chat__status--${chatStatus}`)}
+              title={chatStatus === "blocked" && blockedReason !== undefined && blockedReason !== "" ? blockedReason : undefined}
+            >
               <span className="chat__status-dot" aria-hidden="true" />
-              {running ? t("chat.workingNow") : t(`agentStatus.${dialog.status}` as never)}
+              {running
+                ? t("chat.workingNow")
+                : blockedRun !== undefined
+                  ? t("agentStatus.awaiting_approval")
+                  : t(`agentStatus.${dialog.status}` as never)}
             </span>
           )}
         </div>
@@ -520,13 +537,23 @@ export function AgentChat({
                     {message.linked_task_ids.map((taskId) => {
                       const run = runs.find((item) => item.run_id === taskId || item.task_id === taskId);
                       const status = run?.status ?? "running";
+                      const statusLabel =
+                        status === "blocked"
+                          ? t("agentStatus.awaiting_approval")
+                          : t(`agentStatus.${status}` as never);
+                      const reason = status === "blocked" && run?.error !== undefined && run.error !== "" ? run.error : undefined;
                       return (
-                        <span key={taskId} className={cx("msg__run", `msg__run--${status}`)}>
+                        <span
+                          key={taskId}
+                          className={cx("msg__run", `msg__run--${status}`)}
+                          title={reason}
+                        >
                           <Icon name={status === "completed" ? "check" : "sparkle"} size={12} aria-hidden="true" />
                           <span className="msg__run-title">
                             {run?.title !== undefined && run.title !== "" ? run.title : t("chat.backgroundRun")}
                           </span>
-                          <span className="msg__run-status">{t(`agentStatus.${status}` as never)}</span>
+                          <span className="msg__run-status">{statusLabel}</span>
+                          {reason !== undefined && <span className="msg__run-reason">{reason}</span>}
                         </span>
                       );
                     })}
