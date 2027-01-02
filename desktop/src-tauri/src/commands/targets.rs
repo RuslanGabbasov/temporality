@@ -147,7 +147,10 @@ pub async fn delete_execution_target(
 pub async fn reinstate_workstation(state: State<'_, AppState>) -> Result<(), String> {
     let api = server::api(&state).ok_or(SERVER_REQUIRED)?;
     let node_id = state.runtime.node().id.as_str().to_string();
-    call_api(&state, api.reinstate_workstation_node(&node_id)).await
+    call_api(&state, api.reinstate_workstation_node(&node_id)).await?;
+    // Сразу выводим цикл heartbeat из паузы 409, не дожидаясь WS-события.
+    state.core.node_heartbeat_wake.notify_one();
+    Ok(())
 }
 
 /// `POST /v1/desktop/ssh/host-key` — отпечаток host key SSH-сервера (§15.1):

@@ -42,6 +42,10 @@ pub struct CoreServices {
     pub forwarder_started: AtomicBool,
     /// Фоновый тик разбора очереди уже запущен.
     pub sync_tick_started: AtomicBool,
+    /// Фоновый цикл heartbeat локального узла уже запущен (один на приложение).
+    pub node_heartbeat_started: AtomicBool,
+    /// Пробуждение цикла heartbeat (переподключение, регистрация узла, возврат из отзыва, отключение).
+    pub node_heartbeat_wake: Arc<tokio::sync::Notify>,
 }
 
 pub struct AppState {
@@ -116,6 +120,8 @@ impl AppState {
             diagnostics,
             forwarder_started: AtomicBool::new(false),
             sync_tick_started: AtomicBool::new(false),
+            node_heartbeat_started: AtomicBool::new(false),
+            node_heartbeat_wake: Arc::new(tokio::sync::Notify::new()),
         });
 
         let (node_id, client_id) = load_or_create_identity();
