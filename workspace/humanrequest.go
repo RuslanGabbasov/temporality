@@ -379,13 +379,36 @@ func (s *Store) ListHumanRequestSessions(ctx context.Context, requestIDs []strin
 		return result, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT h.id, l.session_id, ws.title
-		 FROM human_request h
+		`WITH req AS (
+			SELECT id, run_id, task_id,
+			       CASE WHEN left(run_id, 4) = 'req-' THEN substr(run_id, 5) ELSE '' END AS local_req
+			FROM human_request
+			WHERE id = ANY($1)
+		 )
+		 SELECT h.id, l.session_id, ws.title
+		 FROM req h
 		 JOIN workspace_work_session_link l ON (
-		      (l.kind IN ('run','dialog') AND h.run_id <> '' AND l.ref_id = h.run_id)
+		      (l.kind IN ('run','dialog') AND h.run_id <> '' AND (
+		          l.ref_id = h.run_id
+		          OR (l.kind = 'dialog' AND h.local_req <> '' AND (
+		              l.ref_id = 'convrun-' || substr(h.local_req, 9)
+		              OR EXISTS (
+		                  SELECT 1
+		                  FROM conversation_task ct
+		                  JOIN conversation c ON c.id = ct.conversation_id
+		                  WHERE ct.run_id <> ''
+		                    AND starts_with(h.local_req, ct.run_id || '-')
+		                    AND COALESCE(c.metadata->>'desktop_thread', '') <> ''
+		                    AND l.ref_id IN (
+		                        c.metadata->>'desktop_thread',
+		                        regexp_replace(c.metadata->>'desktop_thread', '^(task|agent):', '')
+		                    )
+		              )
+		              OR (left(l.ref_id, 5) = 'task:' AND starts_with(h.local_req, substr(l.ref_id, 6) || '-'))
+		          ))
+		      ))
 		   OR (l.kind IN ('task','dialog') AND h.task_id <> '' AND l.ref_id = h.task_id))
 		 JOIN workspace_work_session ws ON ws.id = l.session_id
-		 WHERE h.id = ANY($1)
 		 ORDER BY h.id, ws.last_activity_at DESC`, requestIDs)
 	if err != nil {
 		return nil, err

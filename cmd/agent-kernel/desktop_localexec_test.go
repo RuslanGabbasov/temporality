@@ -49,7 +49,7 @@ func (f *fakeLocalExecStore) ListExecutionNodes(_ context.Context, owner string)
 	return out, nil
 }
 
-func (f *fakeLocalExecStore) RevokeExecutionNode(context.Context, string) error { return nil }
+func (f *fakeLocalExecStore) RevokeExecutionNode(context.Context, string) error    { return nil }
 func (f *fakeLocalExecStore) ReinstateExecutionNode(context.Context, string) error { return nil }
 
 func (f *fakeLocalExecStore) TouchNodeHeartbeat(context.Context, string, time.Time) error {
@@ -211,6 +211,7 @@ func TestDesktopToolRequestAwaitingCarriesSupervisorRisk(t *testing.T) {
 	store.mu.Unlock()
 	require.Len(t, rows, 1)
 	require.Equal(t, "hreq-req-1", rows[0].ID)
+	require.Equal(t, "operator", rows[0].ResolvedUser, "карточка локального исполнения адресована владельцу узла")
 	require.Equal(t, "command=npm run dev\nSupervisor: оценка риска: R2; факторы: side_effects, production; "+
 		"tool: tool 'shell' performs exec operation; policy: команда вне allowlist", rows[0].Context)
 	require.Contains(t, sink.types(), "human.requested")
@@ -227,7 +228,57 @@ func TestDesktopToolRequestAwaitingCarriesSupervisorRisk(t *testing.T) {
 	rows = append([]*workspace.HumanRequest(nil), store.human...)
 	store.mu.Unlock()
 	require.Len(t, rows, 2)
+	require.Equal(t, "operator", rows[1].ResolvedUser)
 	require.Equal(t, "command=ls", rows[1].Context)
+}
+
+func TestLocalExecAwaitingRoutesHitlToOwnerOnly(t *testing.T) {
+	// Регрессия живого инцидента: awaiting_human локального инструмента создавал
+	// human_request с пустым resolved_user, из-за чего ListHumanRequests(..., userID, true)
+	// не возвращал карточку в «Ждёт меня» и в списки статусов запусков.
+	server, d, store, _ := newDesktopExecTestServer(t)
+	desktopExecRegisterNode(t, server, "node-1")
+
+	req := desktopExecTestReq{
+		RequestID: "req-bgtask-demo-run-turn-02-call_1",
+		NodeID:    "node-1",
+		AgentID:   "agent-1",
+		ArgsJSON:  `{"command":"grep -n '^#' README.md"}`,
+	}
+	req.Project = "rd"
+	req.TaskID = "bgtask-demo"
+	status, resp := desktopExecPost(t, server, "internaltoken", "/v1/desktop/tool-requests", req.body(t))
+	require.Equal(t, 201, status, resp)
+
+	status, resp = desktopExecPost(t, server, "operatortoken", "/v1/desktop/tool-requests/"+req.RequestID+"/stream",
+		`{"stream":"status","chunk":"awaiting_human","risk":{"level":"R2","reasons":["policy: команда вне allowlist"]}}`)
+	require.Equal(t, 200, status, resp)
+
+	store.mu.Lock()
+	require.Len(t, store.human, 1)
+	created := *store.human[0]
+	store.mu.Unlock()
+	require.Equal(t, "hreq-"+req.RequestID, created.ID)
+	require.Equal(t, req.RequestID, created.RunID)
+	require.Equal(t, "operator", created.ResolvedUser)
+	require.Equal(t, "bgtask-demo", created.TaskID)
+	require.Equal(t, "rd", created.ProjectID)
+	require.Equal(t, "agent-1", created.AgentID)
+	require.Equal(t, workspace.HumanStatusPending, created.Status)
+
+	// Владелец узла видит карточку в HITL-списке с контекстом и run_id.
+	ownerRows, err := d.collectHitlRequests(context.Background(), "operator")
+	require.NoError(t, err)
+	require.Len(t, ownerRows, 1)
+	require.Equal(t, "hreq-"+req.RequestID, ownerRows[0].Request.ID)
+	require.Equal(t, req.RequestID, ownerRows[0].Request.RunID)
+	require.Equal(t, "bgtask-demo", ownerRows[0].Request.TaskID)
+	require.Contains(t, ownerRows[0].Request.EffectSummary, "grep -n '^#' README.md")
+
+	// Чужой пользователь карточку не получает.
+	otherRows, err := d.collectHitlRequests(context.Background(), "other")
+	require.NoError(t, err)
+	require.Empty(t, otherRows)
 }
 
 func TestDesktopRiskSummaryClipsAndCaps(t *testing.T) {

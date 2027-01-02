@@ -58,3 +58,27 @@ func TestThreadRefIsWrittenOnlyWhenEmpty(t *testing.T) {
 		}
 	}
 }
+
+// TestListHumanRequestSessionsMatchesLocalExecRequests guards the SQL join in
+// ListHumanRequestSessions: local execution requests carry synthetic run_id
+// values ("req-<id>-..." for background/task runs and "req-convrun-<conv>-
+// ..." for conversation turns) and must resolve back to their work session
+// without LIKE wildcard hazards ("_" in ids).
+func TestListHumanRequestSessionsMatchesLocalExecRequests(t *testing.T) {
+	raw, err := os.ReadFile("humanrequest.go")
+	require.NoError(t, err)
+	source := string(raw)
+
+	start := strings.Index(source, "func (s *Store) ListHumanRequestSessions(")
+	require.Greater(t, start, 0)
+	end := strings.Index(source[start:], "func (s *Store) AnswerHumanRequest(")
+	require.Greater(t, end, 0)
+	body := source[start : start+end]
+
+	require.Contains(t, body, "left(run_id, 4) = 'req-'")
+	require.Contains(t, body, "l.ref_id = 'convrun-' || substr(h.local_req, 9)")
+	require.Contains(t, body, "starts_with(h.local_req, ct.run_id || '-')")
+	require.Contains(t, body, "regexp_replace(c.metadata->>'desktop_thread', '^(task|agent):', '')")
+	require.Contains(t, body, "starts_with(h.local_req, substr(l.ref_id, 6) || '-')")
+	require.NotContains(t, body, " LIKE ", "use starts_with instead of LIKE to avoid wildcard matching on '_'")
+}

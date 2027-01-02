@@ -6,8 +6,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/observation"
@@ -441,4 +443,172 @@ func TestDesktopFindRunMatchesRunID(t *testing.T) {
 	// Ран другого агента по тому же id не подходит под фильтр агента.
 	_, ok = server.api.desktopFindRun(context.Background(), "alice", "agent-9", "run-1")
 	require.False(t, ok)
+}
+
+func TestHreqMatchesRun(t *testing.T) {
+	require.True(t, hreqMatchesRun("run-1", "run-1"))
+	require.True(t, hreqMatchesRun("req-run-1-turn-02-call_abc", "run-1"))
+	require.True(t, hreqMatchesRun("req-bgtask-ccc-run-turn-02-call_x", "bgtask-ccc-run"))
+	// Без разделительного дефиса после runID совпадений быть не должно.
+	require.False(t, hreqMatchesRun("req-run-10-turn-01", "run-1"))
+	require.False(t, hreqMatchesRun("req-run-1-turn-01", "run-10"))
+	require.False(t, hreqMatchesRun("req-run-10-a", "run-1"))
+	require.False(t, hreqMatchesRun("", "run-1"))
+	require.False(t, hreqMatchesRun("run-1", ""))
+}
+
+func TestDesktopAgentTasksPendingApprovalMarksRunBlocked(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	base := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+
+	// Обычный running без открытых запросов — остаётся running.
+	store.addRun(workspace.Run{
+		ID: "wr-plain", RunID: "run-plain", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "running", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(time.Minute),
+	})
+	// Локальное согласование с синтетическим RunID "req-<runID>-...".
+	store.addRun(workspace.Run{
+		ID: "wr-local", RunID: "bgtask-local-run", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "running", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(2 * time.Minute),
+	})
+	// Граница дефиса: "req-run-10-turn-01" не должно совпадать с "run-1",
+	// а "req-run-1-turn-01" не должно совпадать с "run-10".
+	store.addRun(workspace.Run{
+		ID: "wr-ten", RunID: "run-10", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "running", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(3 * time.Minute),
+	})
+	store.addRun(workspace.Run{
+		ID: "wr-one-exact", RunID: "run-1-only", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "running", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(3 * time.Minute),
+	})
+	// Завершённый ран с висящей hreq не откатывается в blocked.
+	store.addRun(workspace.Run{
+		ID: "wr-done", RunID: "run-done", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "completed", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(4 * time.Minute),
+	})
+	// Ран с уже закрытой (answered) hreq остаётся running.
+	store.addRun(workspace.Run{
+		ID: "wr-answered", RunID: "run-answered", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "running", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(5 * time.Minute),
+	})
+	// Пустой Question — причина берётся из Context.
+	store.addRun(workspace.Run{
+		ID: "wr-ctx", RunID: "run-ctx", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "running", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(6 * time.Minute),
+	})
+	// Пустые Question и Context — BlockedReason остаётся пустым (не "cancelled"!).
+	store.addRun(workspace.Run{
+		ID: "wr-empty", RunID: "run-empty", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "running", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(7 * time.Minute),
+	})
+	// Длинный кириллический вопрос (>180 рун) обрезается по рунам UTF-8.
+	store.addRun(workspace.Run{
+		ID: "wr-long", RunID: "run-long", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "running", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(8 * time.Minute),
+	})
+
+	longQuestion := strings.Repeat("Ждёт подтверждения ", 15) // 285 рун
+	store.human["hreq-direct"] = workspace.HumanRequest{
+		ID: "hreq-direct", RunID: "run-1", AgentID: "agent-1",
+		Question: "Подтвердите запуск команды", Status: workspace.HumanStatusPending,
+		ResolvedUser: "alice", CreatedAt: base.Add(10 * time.Minute),
+	}
+	store.human["hreq-local"] = workspace.HumanRequest{
+		ID: "hreq-local", RunID: "req-bgtask-local-run-turn-02-call_x", AgentID: "agent-1",
+		Question: "Разрешить локальный инструмент «shell» на вашей машине?",
+		Status:   workspace.HumanStatusDelivered, ResolvedUser: "alice",
+		CreatedAt: base.Add(11 * time.Minute),
+	}
+	// Запрос с RunID="req-run-10-turn-01" относится к run-10 и не должен
+	// ложно матчить run-1 (без разделительного дефиса).
+	store.human["hreq-prefix-false"] = workspace.HumanRequest{
+		ID: "hreq-prefix-false", RunID: "req-run-10-turn-01", AgentID: "agent-1",
+		Question: "Запрос для run-10", Status: workspace.HumanStatusPending,
+		ResolvedUser: "alice", CreatedAt: base.Add(20 * time.Minute),
+	}
+	store.human["hreq-done"] = workspace.HumanRequest{
+		ID: "hreq-done", RunID: "run-done", AgentID: "agent-1",
+		Question: "Поздний вопрос", Status: workspace.HumanStatusPending,
+		ResolvedUser: "alice", CreatedAt: base.Add(12 * time.Minute),
+	}
+	store.human["hreq-answered"] = workspace.HumanRequest{
+		ID: "hreq-answered", RunID: "run-answered", AgentID: "agent-1",
+		Question: "Уже отвечено", Status: workspace.HumanStatusAnswered,
+		ResolvedUser: "alice", CreatedAt: base.Add(13 * time.Minute),
+	}
+	store.human["hreq-ctx"] = workspace.HumanRequest{
+		ID: "hreq-ctx", RunID: "req-run-ctx-turn-01", AgentID: "agent-1",
+		Question: "   ", Context: "command=grep -n '^#' README.md",
+		Status: workspace.HumanStatusPending, ResolvedUser: "alice",
+		CreatedAt: base.Add(14 * time.Minute),
+	}
+	store.human["hreq-empty"] = workspace.HumanRequest{
+		ID: "hreq-empty", RunID: "req-run-empty-turn-01", AgentID: "agent-1",
+		Question: " ", Context: "",
+		Status: workspace.HumanStatusPending, ResolvedUser: "alice",
+		CreatedAt: base.Add(15 * time.Minute),
+	}
+	store.human["hreq-long"] = workspace.HumanRequest{
+		ID: "hreq-long", RunID: "req-run-long-turn-01", AgentID: "agent-1",
+		Question: longQuestion, Status: workspace.HumanStatusPending,
+		ResolvedUser: "alice", CreatedAt: base.Add(16 * time.Minute),
+	}
+	// Чужой пользователь не влияет на список alice.
+	store.human["hreq-foreign"] = workspace.HumanRequest{
+		ID: "hreq-foreign", RunID: "run-plain", AgentID: "agent-1",
+		Question: "Чужой запрос", Status: workspace.HumanStatusPending,
+		ResolvedUser: "bob", CreatedAt: base.Add(17 * time.Minute),
+	}
+
+	server := newDesktopTestServer(t, store, "")
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-tasks")
+	require.Equal(t, 200, status, body)
+
+	var payload struct {
+		AgentTasks []desktopAgentTask `json:"agent_tasks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	byID := map[string]desktopAgentTask{}
+	for _, task := range payload.AgentTasks {
+		byID[task.ID] = task
+	}
+
+	require.Equal(t, "blocked", byID["run-1"].Status)
+	require.Equal(t, "Подтвердите запуск команды", byID["run-1"].BlockedReason,
+		"запрос req-run-10-turn-01 не должен перебивать точный run-1")
+
+	require.Equal(t, "blocked", byID["bgtask-local-run"].Status)
+	require.Equal(t, "Разрешить локальный инструмент «shell» на вашей машине?", byID["bgtask-local-run"].BlockedReason)
+
+	require.Equal(t, "blocked", byID["run-10"].Status)
+	require.Equal(t, "Запрос для run-10", byID["run-10"].BlockedReason)
+	require.Equal(t, "running", byID["run-1-only"].Status, "запрос req-run-10-turn-01 не матчит run-1-only без дефиса")
+	require.Empty(t, byID["run-1-only"].BlockedReason)
+	require.Equal(t, "running", byID["run-plain"].Status)
+	require.Empty(t, byID["run-plain"].BlockedReason)
+
+	require.Equal(t, "completed", byID["run-done"].Status, "терминальный статус не перезаписывается")
+	require.Equal(t, "running", byID["run-answered"].Status, "закрытый запрос не блокирует")
+
+	require.Equal(t, "blocked", byID["run-ctx"].Status)
+	require.Equal(t, "command=grep -n '^#' README.md", byID["run-ctx"].BlockedReason)
+
+	require.Equal(t, "blocked", byID["run-empty"].Status)
+	require.Empty(t, byID["run-empty"].BlockedReason, "пустая причина не должна превращаться в cancelled")
+
+	require.Equal(t, "blocked", byID["run-long"].Status)
+	require.True(t, utf8.ValidString(byID["run-long"].BlockedReason))
+	require.True(t, strings.HasSuffix(byID["run-long"].BlockedReason, "…"))
+	require.Equal(t, 181, utf8.RuneCountInString(byID["run-long"].BlockedReason))
+	require.Equal(t, string([]rune(longQuestion)[:180])+"…", byID["run-long"].BlockedReason)
 }

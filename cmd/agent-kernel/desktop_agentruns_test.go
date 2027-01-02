@@ -5,6 +5,7 @@ package main
 // ответ агента в карточке и отказ по чужому рану.
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/workspace"
 )
 
 func desktopRunEvent(eventType, runID, actor, project, task string, at time.Time, data map[string]any) observation.Event {
@@ -751,4 +753,119 @@ func TestDesktopAgentRunActivityWithoutJournal(t *testing.T) {
 	server := newDesktopTestServer(t, store, "")
 	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/bgtask-1-run/activity")
 	require.Equal(t, 404, status, body)
+}
+
+func TestDesktopAgentRunsAndDetailPendingApprovalBlocked(t *testing.T) {
+	base := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	journal := &desktopTestJournal{events: []observation.Event{
+		// Работающий ран с локальным подтверждением (req-<runID>-...).
+		desktopRunEvent("run.started", "bgtask-ccc-run", "alice", "rd", "bgtask-ccc", base, map[string]any{"title": "Разбор инструментов", "agent_id": "agent-1", "task_id": "bgtask-ccc"}),
+		// Работающий ран без запросов.
+		desktopRunEvent("run.started", "bgtask-free-run", "alice", "rd", "bgtask-free", base.Add(time.Minute), map[string]any{"title": "Свободный запуск", "agent_id": "agent-1", "task_id": "bgtask-free"}),
+		// Префикс без дефиса: req-bgtask-cc-run-turn-01 не должен матчить bgtask-ccc-run.
+		desktopRunEvent("run.started", "bgtask-prefix-run", "alice", "rd", "bgtask-prefix", base.Add(2*time.Minute), map[string]any{"title": "Проверка префикса", "agent_id": "agent-1", "task_id": "bgtask-prefix"}),
+		// Завершённый ран с висячей карточкой не откатывается в blocked.
+		desktopRunEvent("run.started", "bgtask-done-run", "alice", "rd", "bgtask-done", base.Add(3*time.Minute), map[string]any{"title": "Готовый запуск", "agent_id": "agent-1", "task_id": "bgtask-done"}),
+		desktopRunEvent("run.completed", "bgtask-done-run", "alice", "rd", "bgtask-done", base.Add(4*time.Minute), map[string]any{"turns": 1}),
+		// Ран с уже закрытым запросом.
+		desktopRunEvent("run.started", "bgtask-ans-run", "alice", "rd", "bgtask-ans", base.Add(5*time.Minute), map[string]any{"title": "После ответа", "agent_id": "agent-1", "task_id": "bgtask-ans"}),
+	}}
+	store := newDesktopTestStore()
+	store.human["hreq-ccc-old"] = workspace.HumanRequest{
+		ID: "hreq-ccc-old", RunID: "req-bgtask-ccc-run-turn-01-call_old",
+		Question: "Старый вопрос", Status: workspace.HumanStatusPending,
+		ResolvedUser: "alice", CreatedAt: base.Add(time.Minute),
+	}
+	store.human["hreq-ccc"] = workspace.HumanRequest{
+		ID: "hreq-ccc", RunID: "req-bgtask-ccc-run-turn-02-call_e9a8",
+		Question: "Разрешить локальный инструмент «shell» на вашей машине?",
+		Status:   workspace.HumanStatusPending, ResolvedUser: "alice",
+		CreatedAt: base.Add(2 * time.Minute),
+	}
+	// Чужой пользователь — игнорируется.
+	store.human["hreq-bob"] = workspace.HumanRequest{
+		ID: "hreq-bob", RunID: "req-bgtask-free-run-turn-01-call_bob",
+		Question: "Чужое подтверждение", Status: workspace.HumanStatusPending,
+		ResolvedUser: "bob", CreatedAt: base.Add(3 * time.Minute),
+	}
+	// Префикс без дефиса — не совпадает с bgtask-prefix-run, но и короткий
+	// req-bgtask-cc-run не должен совпадать с bgtask-ccc-run.
+	store.human["hreq-short-prefix"] = workspace.HumanRequest{
+		ID: "hreq-short-prefix", RunID: "req-bgtask-cc-run-turn-01-call_1",
+		Question: "Ложный префикс", Status: workspace.HumanStatusPending,
+		ResolvedUser: "alice", CreatedAt: base.Add(10 * time.Minute),
+	}
+	// Запрос с общим префиксом без разделителя-дефиса (req-bgtask-prefix-run_extra)
+	// не должен матчить bgtask-prefix-run.
+	store.human["hreq-prefix-nodash"] = workspace.HumanRequest{
+		ID: "hreq-prefix-nodash", RunID: "req-bgtask-prefix-run_extra-turn-01",
+		Question: "Ложный префикс без дефиса", Status: workspace.HumanStatusPending,
+		ResolvedUser: "alice", CreatedAt: base.Add(10 * time.Minute),
+	}
+	store.human["hreq-done"] = workspace.HumanRequest{
+		ID: "hreq-done", RunID: "bgtask-done-run",
+		Question: "Поздний вопрос", Status: workspace.HumanStatusPending,
+		ResolvedUser: "alice", CreatedAt: base.Add(11 * time.Minute),
+	}
+	store.human["hreq-ans"] = workspace.HumanRequest{
+		ID: "hreq-ans", RunID: "req-bgtask-ans-run-turn-01-call_1",
+		Question: "Уже закрыто", Status: workspace.HumanStatusAnswered,
+		ResolvedUser: "alice", CreatedAt: base.Add(12 * time.Minute),
+	}
+
+	server := newDesktopTestServer(t, store, journal.server(t).URL)
+
+	// Список запусков.
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs")
+	require.Equal(t, 200, status, body)
+	var list struct {
+		AgentRuns []desktopAgentRun `json:"agent_runs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	byRun := map[string]desktopAgentRun{}
+	for _, run := range list.AgentRuns {
+		byRun[run.RunID] = run
+	}
+	require.Len(t, byRun, 5)
+	require.Equal(t, "blocked", byRun["bgtask-ccc-run"].Status)
+	require.Equal(t, "Разрешить локальный инструмент «shell» на вашей машине?", byRun["bgtask-ccc-run"].Error)
+	require.Equal(t, "running", byRun["bgtask-free-run"].Status)
+	require.Empty(t, byRun["bgtask-free-run"].Error)
+	require.Equal(t, "running", byRun["bgtask-prefix-run"].Status)
+	require.Empty(t, byRun["bgtask-prefix-run"].Error)
+	require.Equal(t, "completed", byRun["bgtask-done-run"].Status)
+	require.Empty(t, byRun["bgtask-done-run"].Error)
+	require.Equal(t, "running", byRun["bgtask-ans-run"].Status)
+
+	// Детальная карточка заблокированного рана.
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/bgtask-ccc-run")
+	require.Equal(t, 200, status, body)
+	var detail desktopAgentRunDetail
+	require.NoError(t, json.Unmarshal([]byte(body), &detail))
+	require.Equal(t, "blocked", detail.Status)
+	require.Equal(t, "Разрешить локальный инструмент «shell» на вашей машине?", detail.Error)
+
+	// Детальная карточка свободного рана остаётся running.
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/bgtask-free-run")
+	require.Equal(t, 200, status, body)
+	detail = desktopAgentRunDetail{}
+	require.NoError(t, json.Unmarshal([]byte(body), &detail))
+	require.Equal(t, "running", detail.Status)
+	require.Empty(t, detail.Error)
+
+	// Дедупликация при дублирующихся owners и изоляция чужих ResolvedUser.
+	indexed := server.api.desktopPendingApprovalsForOwners(context.Background(), []string{"alice", "alice", ""})
+	hreq, ok := desktopPendingApprovalForRun(indexed, "bgtask-ccc-run")
+	require.True(t, ok)
+	require.Equal(t, "hreq-ccc", hreq.ID)
+	_, ok = desktopPendingApprovalForRun(indexed, "bgtask-free-run")
+	require.False(t, ok)
+	_, ok = desktopPendingApprovalForRun(indexed, "bgtask-prefix-run")
+	require.False(t, ok)
+
+	// Запрос чужого владельца подхватывается только если он передан в owners.
+	withBob := server.api.desktopPendingApprovalsForOwners(context.Background(), []string{"alice", "bob"})
+	bobReq, ok := desktopPendingApprovalForRun(withBob, "bgtask-free-run")
+	require.True(t, ok)
+	require.Equal(t, "hreq-bob", bobReq.ID)
 }

@@ -42,9 +42,9 @@ const (
 	// desktopAgentRunTraceLimit — потолок записей трейса (после слияния
 	// tool-пар): при переполнении срез по границе хода и честная пометка
 	// trace_truncated в карточке.
-	desktopAgentRunTracePageSize = 500
+	desktopAgentRunTracePageSize    = 500
 	desktopAgentRunTraceEventsLimit = 5000
-	desktopAgentRunTraceLimit = 1200
+	desktopAgentRunTraceLimit       = 1200
 	// Пагинация событий для Activity UI: страница журнала за один проход.
 	desktopAgentRunActivityPageSize = 500
 	// Потолок событий рана в ответе Activity UI: свёртка видит весь журнал,
@@ -70,7 +70,7 @@ type desktopAgentRun struct {
 	Project     string `json:"project,omitempty"`
 	AgentID     string `json:"agent_id,omitempty"`
 	Title       string `json:"title"`
-	Status      string `json:"status"` // running | completed | failed | cancelled
+	Status      string `json:"status"` // running | blocked | completed | failed | cancelled
 	Actor       string `json:"actor,omitempty"`
 	StartedAt   string `json:"started_at,omitempty"`
 	CompletedAt string `json:"completed_at,omitempty"`
@@ -409,11 +409,21 @@ func (d *desktopAPI) collectAgentRuns(ctx context.Context, owners []string) []de
 			started[run] = ev
 		}
 	}
+	pendingApprovals := d.desktopPendingApprovalsForOwners(ctx, owners)
 	runs := []desktopAgentRun{}
 	for runID, ev := range started {
 		status := statuses[runID]
 		if status == "" {
 			status = "running"
+		}
+		errNote := notes[runID]
+		if status == "running" {
+			if hreq, ok := desktopPendingApprovalForRun(pendingApprovals, runID); ok {
+				status = "blocked"
+				if reason := desktopTruncateReason(desktopHumanRequestReason(hreq), 180); reason != "" {
+					errNote = reason
+				}
+			}
 		}
 		runs = append(runs, desktopAgentRun{
 			RunID:       runID,
@@ -425,7 +435,7 @@ func (d *desktopAPI) collectAgentRuns(ctx context.Context, owners []string) []de
 			Actor:       ev.Context.Actor.ID,
 			StartedAt:   ev.OccurredAt.Format(time.RFC3339Nano),
 			CompletedAt: desktopRFC3339(completedAt[runID]),
-			Error:       notes[runID],
+			Error:       errNote,
 		})
 	}
 	sort.SliceStable(runs, func(i, k int) bool {
@@ -538,6 +548,15 @@ func (d *desktopAPI) collectAgentRunDetail(ctx context.Context, owners []string,
 			detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
 		case "agent.summary":
 			detail.Answer = desktopEventText(ev, "answer")
+		}
+	}
+	if detail.Status == "running" {
+		pendingApprovals := d.desktopPendingApprovalsForOwners(ctx, owners)
+		if hreq, ok := desktopPendingApprovalForRun(pendingApprovals, runID); ok {
+			detail.Status = "blocked"
+			if reason := desktopTruncateReason(desktopHumanRequestReason(hreq), 180); reason != "" {
+				detail.Error = reason
+			}
 		}
 	}
 	// Трейс, старые сверху: сырые события (уже asc) сливаются в записи

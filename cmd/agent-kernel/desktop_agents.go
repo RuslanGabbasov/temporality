@@ -259,8 +259,9 @@ func (d *desktopAPI) registerDesktopAgentRoutes(mux *http.ServeMux, gate *contro
 
 // collectAgentTasks: раны пользователя (ListRunsByActor) + делегированные
 // WorkTask с Delegation kind=agent. Статусы ранов — по таблице соответствия
-// run.status → AgentStatus протокола; заблокированный/отменённый ран несёт
-// blocked_reason.
+// run.status → AgentStatus протокола; работающий ран с открытым запросом
+// подтверждения (human_request) переходит в blocked с причиной; отменённый
+// или упавший ран несёт blocked_reason.
 func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]desktopAgentTask, error) {
 	runs, err := d.store.ListRunsByActor(ctx, userID, desktopRunLimit)
 	if err != nil {
@@ -274,6 +275,7 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 	// Скрытые пользователем потоки (архивирование §3.2) не показываются, но
 	// остаются в seen — связанные разговоры не должны всплыть отдельно.
 	hidden := d.hiddenDialogSet(ctx, userID)
+	pendingApprovals := d.desktopPendingApprovalsForUser(ctx, userID)
 
 	seen := map[string]bool{}
 	out := []desktopAgentTask{}
@@ -305,9 +307,21 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 				item.ExpectedResult = delegation.Delegation.ExpectedResult
 			}
 		}
+		awaitingApproval := false
+		approvalReason := ""
+		if !desktopAgentRunTerminal[run.Status] && status == "running" {
+			if hreq, ok := desktopPendingApprovalForRun(pendingApprovals, id); ok {
+				status = "blocked"
+				item.Status = status
+				awaitingApproval = true
+				approvalReason = desktopTruncateReason(desktopHumanRequestReason(hreq), 180)
+			}
+		}
 		switch {
 		case run.Error != "":
 			item.BlockedReason = run.Error
+		case awaitingApproval:
+			item.BlockedReason = approvalReason
 		case status == "blocked":
 			item.BlockedReason = "cancelled"
 		}
@@ -511,6 +525,120 @@ func desktopAgentRunStatus(status string) string {
 
 var desktopAgentRunTerminal = map[string]bool{
 	"completed": true, "failed": true, "cancelled": true,
+}
+
+// hreqMatchesRun проверяет, относится ли открытый human_request к указанному
+// рану: либо напрямую по RunID (ask_human), либо по синтетическому id запроса
+// локального исполнения ("req-" + runID + "-..."). Завершающий дефис
+// обязателен, чтобы "run-1" не совпадал с "req-run-10-...".
+func hreqMatchesRun(reqRunID, runID string) bool {
+	if reqRunID == "" || runID == "" {
+		return false
+	}
+	return reqRunID == runID || strings.HasPrefix(reqRunID, "req-"+runID+"-")
+}
+
+// desktopTruncateReason аккуратно обрезает причину блокировки по рунам UTF-8,
+// не разрывая многобайтовые символы.
+func desktopTruncateReason(text string, maxRunes int) string {
+	text = strings.TrimSpace(text)
+	if text == "" || maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) <= maxRunes {
+		return text
+	}
+	return string(runes[:maxRunes]) + "…"
+}
+
+// desktopHumanRequestReason выбирает человекочитаемую причину ожидания из
+// human_request: сначала Question, при его пустоте — Context.
+func desktopHumanRequestReason(row workspace.HumanRequest) string {
+	if reason := strings.TrimSpace(row.Question); reason != "" {
+		return reason
+	}
+	return strings.TrimSpace(row.Context)
+}
+
+// desktopIndexPendingApprovals индексирует самые свежие открытые human_request
+// по их RunID (при совпадении меток времени — детерминированно по ID).
+func desktopIndexPendingApprovals(rows []workspace.HumanRequest) map[string]workspace.HumanRequest {
+	byRun := make(map[string]workspace.HumanRequest, len(rows))
+	for _, row := range rows {
+		if row.RunID == "" {
+			continue
+		}
+		prev, exists := byRun[row.RunID]
+		if !exists || row.CreatedAt.After(prev.CreatedAt) || (row.CreatedAt.Equal(prev.CreatedAt) && row.ID > prev.ID) {
+			byRun[row.RunID] = row
+		}
+	}
+	return byRun
+}
+
+// desktopPendingApprovalForRun ищет самый свежий открытый human_request,
+// блокирующий ран runID.
+func desktopPendingApprovalForRun(byRun map[string]workspace.HumanRequest, runID string) (workspace.HumanRequest, bool) {
+	var best workspace.HumanRequest
+	found := false
+	for reqRunID, row := range byRun {
+		if !hreqMatchesRun(reqRunID, runID) {
+			continue
+		}
+		if !found || row.CreatedAt.After(best.CreatedAt) || (row.CreatedAt.Equal(best.CreatedAt) && row.ID > best.ID) {
+			best = row
+			found = true
+		}
+	}
+	return best, found
+}
+
+// desktopPendingApprovalsForUser загружает открытые human_request пользователя
+// для проброса blocked-статуса в списки запусков. Ошибка не ломает список.
+func (d *desktopAPI) desktopPendingApprovalsForUser(ctx context.Context, userID string) map[string]workspace.HumanRequest {
+	if userID == "" {
+		return nil
+	}
+	rows, err := d.store.ListHumanRequests(ctx, "", "", userID, true)
+	if err != nil {
+		if d.log != nil {
+			d.log.Warn("desktop: list human requests failed", "user", userID, "error", err)
+		}
+		return nil
+	}
+	return desktopIndexPendingApprovals(rows)
+}
+
+// desktopPendingApprovalsForOwners загружает открытые human_request по всем
+// кандидатам-владельцам с дедупликацией по ID.
+func (d *desktopAPI) desktopPendingApprovalsForOwners(ctx context.Context, owners []string) map[string]workspace.HumanRequest {
+	seenOwners := make(map[string]bool, len(owners))
+	seenRows := make(map[string]bool)
+	rows := []workspace.HumanRequest{}
+	for _, owner := range owners {
+		if owner == "" || seenOwners[owner] {
+			continue
+		}
+		seenOwners[owner] = true
+		list, err := d.store.ListHumanRequests(ctx, "", "", owner, true)
+		if err != nil {
+			if d.log != nil {
+				d.log.Warn("desktop: list human requests failed", "owner", owner, "error", err)
+			}
+			continue
+		}
+		for _, row := range list {
+			if row.ID != "" {
+				if seenRows[row.ID] {
+					continue
+				}
+				seenRows[row.ID] = true
+			}
+			rows = append(rows, row)
+		}
+	}
+	return desktopIndexPendingApprovals(rows)
 }
 
 func desktopAgentWorkStatus(status string) string {

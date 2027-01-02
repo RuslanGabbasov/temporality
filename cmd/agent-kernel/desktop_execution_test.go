@@ -36,6 +36,7 @@ type desktopExecTestReq struct {
 	Timeout     *int64
 	OperationID string
 	Project     string
+	TaskID      string
 }
 
 func (r desktopExecTestReq) body(t *testing.T) string {
@@ -87,6 +88,9 @@ func (r desktopExecTestReq) body(t *testing.T) string {
 	}
 	if r.Project != "" {
 		fields["project"] = r.Project
+	}
+	if r.TaskID != "" {
+		fields["task_id"] = r.TaskID
 	}
 	raw, err := json.Marshal(fields)
 	require.NoError(t, err)

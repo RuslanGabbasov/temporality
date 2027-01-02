@@ -201,6 +201,7 @@ var _ desktopStore = (*desktopExecFakeStore)(nil)
 func (*desktopExecFakeStore) GetWorkSession(context.Context, string) (*workspace.WorkSession, error) {
 	return nil, workspace.ErrNotFound
 }
+
 var _ desktopRuntimeStore = (*desktopExecFakeStore)(nil)
 
 func (f *desktopExecFakeStore) RecordAccessAudit(_ context.Context, actor, action, entityKind, entityID string, _ map[string]any) error {
@@ -217,6 +218,28 @@ func (f *desktopExecFakeStore) CreateHumanRequest(_ context.Context, r *workspac
 	defer f.mu.Unlock()
 	f.human = append(f.human, r)
 	return nil
+}
+
+func (f *desktopExecFakeStore) ListHumanRequests(_ context.Context, project, status, resolvedUser string, onlyOpen bool) ([]workspace.HumanRequest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []workspace.HumanRequest{}
+	for _, row := range f.human {
+		if project != "" && row.ProjectID != project {
+			continue
+		}
+		if status != "" && row.Status != status {
+			continue
+		}
+		if resolvedUser != "" && row.ResolvedUser != resolvedUser {
+			continue
+		}
+		if onlyOpen && row.Status != workspace.HumanStatusPending && row.Status != workspace.HumanStatusDelivered {
+			continue
+		}
+		out = append(out, *row)
+	}
+	return out, nil
 }
 
 func (f *desktopExecFakeStore) actions() []string {

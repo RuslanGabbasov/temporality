@@ -421,14 +421,16 @@ func (d *desktopAPI) requestHumanApproval(ctx context.Context, rec *desktopExecR
 		context = strings.TrimSpace(context + "\n" + summary)
 	}
 	row := &workspace.HumanRequest{
-		ID:        hreqID,
-		RunID:     requestID,
-		ProjectID: rec.payload.Project,
-		AgentID:   rec.payload.AgentID,
-		Question:  question,
-		Context:   context,
-		Options:   []string{"approve", "reject"},
-		Status:    workspace.HumanStatusPending,
+		ID:           hreqID,
+		RunID:        requestID,
+		ProjectID:    rec.payload.Project,
+		AgentID:      rec.payload.AgentID,
+		TaskID:       rec.payload.TaskID,
+		ResolvedUser: rec.userID,
+		Question:     question,
+		Context:      context,
+		Options:      []string{"approve", "reject"},
+		Status:       workspace.HumanStatusPending,
 	}
 	if err := creator.CreateHumanRequest(ctx, row); err != nil {
 		d.log.Warn("local exec human request create", "request", requestID, "error", err)
@@ -1106,7 +1108,7 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 			LastSeenAt: node.LastSeenAt,
 		}, now); reason == "heartbeat_stale" {
 			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
-				Code: agent.ExecutorUnavailableCode,
+				Code:    agent.ExecutorUnavailableCode,
 				Message: "execution node is unavailable: heartbeat is stale; the desktop app is not connected",
 			})
 			return
